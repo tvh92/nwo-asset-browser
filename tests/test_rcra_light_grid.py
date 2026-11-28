@@ -139,6 +139,13 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(cell['weight'], 0.0)
         lum = np.asarray(cell['axis_rgb']) @ G.LUMINANCE
         self.assertGreater(lum[2], 2 * lum[3])   # more light from above than from below at street level
+        # Under open sky (light from above >= OPEN_SKY x the probe's 1.17): a plaza cell, lit from below by sunlit ground
+        sunlit = G.street_cell(self.source, probe, sky=1.17)
+        self.assertEqual((sunlit['cells'], sunlit['candidates']), (65717, 18190))
+        self.assertEqual(sunlit['position'], [1114.5, -156.5, 2196.5])
+        lum = np.asarray(sunlit['axis_rgb']) @ G.LUMINANCE
+        self.assertGreaterEqual(lum[2], G.OPEN_SKY * 1.17)
+        self.assertGreater(lum[3], 2 * (np.asarray(cell['axis_rgb']) @ G.LUMINANCE)[3])   # twice the shaded cell's
 
 
 if __name__ == '__main__':

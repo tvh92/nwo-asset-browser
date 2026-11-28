@@ -264,7 +264,12 @@ def environment(source, path, sun_direction, width=2048, cache_dir=None):
     equi = cube_sample(faces, turn_about_up(blender_to_game(dirs), turn)).astype(np.float32)
     metered = meter_environment(equi)   # the level as the probe saw it, sunlight included
     from nwo.games.rcra import light_grid
-    cell = light_grid.street_cell(source, atm['probe'], cache_dir=cache_dir)
+    h = equi.shape[0]
+    lat = (0.5 - (np.arange(h) + 0.5) / h) * np.pi
+    omega = (np.cos(lat) * (np.pi / h) * (2 * np.pi / width))[:, None]
+    # The probe's diffuse light from above, rounded so every equirect width picks the same street cell
+    sky = round(float(((equi @ LUMINANCE) * np.maximum(dirs[..., 2], 0.0) * omega).sum() / np.pi), 2)
+    cell = light_grid.street_cell(source, atm['probe'], cache_dir=cache_dir, sky=sky)
     grid = None
     intensity = atm['light_grid_intensity']   # m_LightGridIntensity: the whole ambient, grid and probe (see the module)
     if cell is not None:

@@ -200,8 +200,9 @@ class InstallTests(unittest.TestCase):
         mean = env['equirect'].reshape(-1, 3).mean(0)
         self.assertTrue(mean[2] > mean[0], mean)   # still the blue Megalopolis day sky, relit by the light grid
         grid = env['light_grid']
-        self.assertEqual(grid['position'], [861.5, -117.5, 1891.5])
-        self.assertTrue(0.1 < grid['reflection_scale'] < 0.3 and grid['fit_rms'] < 0.08, grid)
+        self.assertEqual(grid['position'], [1114.5, -156.5, 2196.5])   # the open-sky street cell
+        self.assertEqual(grid['sky'], 1.17)
+        self.assertTrue(0.1 < grid['reflection_scale'] < 0.3 and grid['fit_rms'] < 0.1, grid)
         self.assertAlmostEqual(grid['intensity'], 0.6, places=6)
         # The world's diffuse light straight up and down is the street cell's x LightGridIntensity (within the fit's
         # error).
@@ -212,7 +213,9 @@ class InstallTests(unittest.TestCase):
         radiance = env['equirect'].reshape(-1, 3).astype(np.float64)
         for z, axis in ((1.0, 2), (-1.0, 3)):
             diffuse = (np.maximum(d[:, 2] * z, 0) * omega) @ radiance / np.pi
-            np.testing.assert_allclose(diffuse, grid['intensity'] * np.asarray(grid['axis_rgb'][axis]), rtol=0.2)
+            want = grid['intensity'] * np.asarray(grid['axis_rgb'][axis])
+            self.assertAlmostEqual(diffuse @ A.LUMINANCE, want @ A.LUMINANCE, delta=0.2 * (want @ A.LUMINANCE))
+            np.testing.assert_allclose(diffuse, want, rtol=0.35)   # the fit keeps some of the blue probe below
 
 
 if __name__ == '__main__':

@@ -21,8 +21,11 @@ m_LightGridIntensity, the atmosphere's LightGridIntensity (nwo.games.rcra.atmosp
 
 **The spot** (``street_cell``): a model has no place in the level, so the light comes from one stored cell that stands on a
 surface (a blocked cell directly below it, in the same brick), across every grid of the probe's level folder and time of
-day: the one nearest the median log luminance of all such cells in each of the six directions. That choice is a
-presentation choice; the cell's values are the game's.
+day, and stands under open sky: its light from above is at least OPEN_SKY x the probe's diffuse light from above (the
+probe is captured in the open). Of those, the one nearest the median log luminance in each of the six directions. The
+median of every ground cell is a shaded spot in a dense city (Megalopolis day: 0.22 from below), while a model shown in
+the key light stands in the sun, lit from below by sunlit ground. That choice is a presentation choice; the cell's
+values are the game's.
 
 Not reproduced: the GPU fill passes (the chosen cell is a stored one, so they do not change it), the trilinear blend and
 bleed term between cells, the lookup words' probe weight (taken as 0: not traced), and the local probes and screen-space
@@ -45,7 +48,8 @@ BLOCKED, FILL, STORED = 0x83F80000, 0x8008003F, 0x83F8003F
 BLEED_MASK = 0xFFFFC03F
 DIRECTIONS = ('+X', '-X', '+Y', '-Y', '+Z', '-Z')
 LUMINANCE = np.array([0.2126, 0.7152, 0.0722])
-VERSION = 1               # bump when street_cell's choice changes; it names the cache files
+VERSION = 2               # bump when street_cell's choice changes; it names the cache files
+OPEN_SKY = 0.75           # a street cell under open sky: light from above >= this x the probe's (presentation choice)
 NOTE = ('Light grid: the level\'s bounce light at one stored cell standing on a surface, the one nearest the median of '
         'all such cells (the model has no place in the level). Not reproduced: the trilinear blend and bleed term between '
         'cells, the lookup\'s probe weight (0), and the local probes and screen-space reflections '
@@ -206,20 +210,29 @@ def axis_colours(found):
     return decode(f[..., 0], f[..., 1], f[..., 2]) * (found['scale'][:, None, None] / 63.0)
 
 
-def pick(found):
-    """Index of the cell nearest the median log luminance in all six directions."""
-    lum = np.log(np.maximum(axis_colours(found) @ LUMINANCE, 1e-4))
-    return int(np.argmin(((lum - np.median(lum, 0)) ** 2).sum(1)))
+def pick(found, sky=None):
+    """(index, candidates): the cell nearest the median log luminance in all six directions, among the cells whose light
+    from above (+Y luminance) is at least OPEN_SKY x ``sky`` (all cells when ``sky`` is None or none qualifies)."""
+    lum = axis_colours(found) @ LUMINANCE
+    candidates = np.arange(len(lum))
+    if sky is not None:
+        open_sky = np.nonzero(lum[:, 2] >= OPEN_SKY * float(sky))[0]
+        if len(open_sky):
+            candidates = open_sky
+    log = np.log(np.maximum(lum[candidates], 1e-4))
+    return int(candidates[np.argmin(((log - np.median(log, 0)) ** 2).sum(1))]), len(candidates)
 
 
-def street_cell(source, probe_path, cache_dir=None):
+def street_cell(source, probe_path, cache_dir=None, sky=None):
     """The light-grid cell that lights a model for the atmosphere probe at ``probe_path`` (see the module), or None when
-    its level has no light grid: dict(fields (6, 3) summed-field units, scale, weight, position (game), grid path,
-    cells (how many it was chosen from), axis_rgb (6, 3), sha256 of the grids' bytes)."""
+    its level has no light grid. ``sky`` is the probe's diffuse light from above (luminance, no 1 / pi); with it the
+    cell stands under open sky. dict(fields (6, 3) summed-field units, scale, weight, position (game), grid path, cells
+    (how many ground cells), candidates (how many it was chosen from), sky, axis_rgb (6, 3), grids)."""
     paths = grids_for_probe(source, probe_path)
     if not paths:
         return None
-    ident = hashlib.sha256(json.dumps([[p, sorted(source.resolve(p))] for p in paths]).encode()).hexdigest()[:24]
+    ident = hashlib.sha256(json.dumps([[p, sorted(source.resolve(p))] for p in paths]
+                                      + [None if sky is None else round(float(sky), 6)]).encode()).hexdigest()[:24]
     cache = Path(cache_dir) / f'light_grid_street_v{VERSION}_{ident}.json' if cache_dir else None
     if cache is not None and cache.is_file():
         try:
@@ -229,9 +242,10 @@ def street_cell(source, probe_path, cache_dir=None):
     found = ground_cells(source, paths)
     if found is None:
         return None
-    i = pick(found)
+    i, candidates = pick(found, sky)
     record = dict(fields=found['fields'][i].tolist(), scale=float(found['scale'][i]), weight=float(found['weight'][i]),
                   position=found['position'][i].tolist(), grid=paths[int(found['grid'][i])], cells=len(found['scale']),
+                  candidates=candidates, sky=None if sky is None else float(sky),
                   axis_rgb=axis_colours({k: v[i:i + 1] for k, v in found.items()})[0].tolist(), grids=paths)
     if cache is not None:
         cache.parent.mkdir(parents=True, exist_ok=True)
@@ -313,6 +327,7 @@ def world(cell, probe_equirect, turn, intensity=1.0, coarse=(32, 16)):
     lobe_light = (_lobe_field(full, fit['lobes']) @ fit['weights']).reshape(h, w, 3)
     out = (intensity * (fit['k'] * probe_equirect.astype(np.float64) + lobe_light)).astype(np.float32)
     record = dict(grid=cell['grid'], position=cell['position'], probe_weight=weight, cells=cell['cells'],
+                  candidates=cell.get('candidates'), sky=cell.get('sky'),
                   axis_rgb=cell['axis_rgb'], reflection_scale=fit['k'], fit_rms=fit['rms'], fit_max=fit['max'],
                   intensity=float(intensity))
     return out, record
