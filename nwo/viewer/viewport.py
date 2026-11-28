@@ -78,7 +78,7 @@ def atmosphere_maps(spec):
     return dict(sh=E.sh_irradiance(equi), bands=E.prefiltered_bands(equi), sun_direction=env['sun_direction'],
                 colour_correction=lut,
                 sun=env['sun_irradiance'], strength=1.0,
-                exposure=float(np.log2(A.exposure(adapted))), adapted_ev=adapted + A.EV_OFFSET,
+                exposure=float(np.log2(A.display_exposure(adapted))), adapted_ev=adapted + A.EV_OFFSET,
                 view_transform=review['view_transform'], hdri=A.label(spec['path']), sha256=env['sha256'],
                 residual=equi, atmosphere=record)
 

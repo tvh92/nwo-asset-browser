@@ -4,18 +4,17 @@ Blender only (blender_convert.py --scene --atmosphere bake.npz).
 ``apply_lighting`` turns the scene's review lighting into the atmosphere's: the world's environment image becomes the
 atmosphere's probe (equirectangular, Blender directions, world strength 1, no sun cap) and the review HDRI sun lamp
 becomes the key light (irradiance pi x KeyLightColor x KeyLightIntensity, visible in glossy rays: the game's key light
-has a specular term) that casts no shadows (a presentation choice: the game's gallery viewer shows models without
-self-shadowing; the probe still occludes). ``apply_display`` exposes by the game's metering of the probe as captured
-(the record's 'metered': atmosphere.meter_environment, a level camera turned through a full circle, no model;
-adapted_log2), so every model and camera in one atmosphere gets the same exposure, the viewer's, and shows the result through Rift Apart's display
-transform as compositor nodes: the
-exposure 0.18 / adapted luminance, then the game's own 32^3 ACES lookup (nwo.games.rcra.display) with the
+has a specular term) that casts shadows, as the game's key light does in play. ``apply_display`` exposes by the
+game's metering of the probe as captured (the record's 'metered': atmosphere.meter_environment, a level camera turned
+through a full circle, no model; adapted_log2) plus atmosphere.PRESENTATION_EV (atmosphere.display_exposure), so
+every model and camera in one atmosphere gets the same exposure, the viewer's, and shows the result through Rift
+Apart's display transform as compositor nodes: the exposure, then the game's own 32^3 ACES lookup (nwo.games.rcra.display) with the
 atmosphere's colour-correction LUT mixed in at weight 1 (one fully active atmosphere), sampled trilinearly at its log2
 coordinate, as CS_ToneMap does; the view transform is Raw, so Blender adds nothing after it.
 The group's Exposure input can be changed by hand.
-``apply_fill`` then adds a presentation light that is not the game's: a soft, neutral sun shining up from below at a
-third of the key light's strength (it is added after the metering, so it brightens the shot; its strength can be
-changed on the lamp).
+``apply_fill`` can add a presentation light that is not the game's: a soft, neutral sun shining up from below at a
+third of the key light's strength. The export no longer adds it: the open-sky light-grid cell and the presentation
+exposure light the model's underside as in-game screenshots show.
 Not reproduced in the .blend: bloom, vignette and film grain. ``check`` validates a reopened file.
 """
 import json
@@ -83,14 +82,14 @@ def apply_lighting(scene, bake_path):
     data.energy = float(irradiance.max())
     data.color = tuple(float(c) for c in irradiance / irradiance.max())
     data.angle = 0.00925   # the review sun's 0.53 degrees: the game's sun diameter is not read
-    data.use_shadow = False   # presentation: the game's gallery viewer shows models without self-shadowing
+    data.use_shadow = True   # the game's key light casts shadows in play
     key.rotation_mode = 'QUATERNION'
     key.rotation_quaternion = Vector(tuple(float(c) for c in bake['sun_direction'])).to_track_quat('Z', 'Y')
     key['lighting_role'] = KEY_ROLE
     if 'shared_lighting' in scene:
         del scene['shared_lighting']   # no longer the review lighting; check() validates this file instead
     record.update(probe_image=PROBE_IMAGE, key_light=KEY_NAME, sun_energy=data.energy, sun_colour=list(data.color),
-                  key_cast_shadow=False)
+                  key_cast_shadow=True)
     scene['rcra_atmosphere'] = json.dumps(record, sort_keys=True)
     return record
 
@@ -163,7 +162,7 @@ def apply_display(scene, bake_path):
         lut = bake['colour_correction'] if bake['colour_correction'].size else None
     measured = record['metered']
     adapted = A.adapted_log2(measured, record['anchor'], record['range'])
-    exposure = A.exposure(adapted)
+    exposure = A.display_exposure(adapted)
     group = build_group(lut)
     tree = bpy.data.node_groups.get(TREE_NAME) or bpy.data.node_groups.new(TREE_NAME, 'CompositorNodeTree')
     tree.nodes.clear()

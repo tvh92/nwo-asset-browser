@@ -170,7 +170,7 @@ if args.blend:
             lighting = rcra_atmosphere_blender.apply_lighting(scene, args.atmosphere)
             bpy.ops.file.pack_all()
             display = rcra_atmosphere_blender.apply_display(scene, args.atmosphere)
-            fill = rcra_atmosphere_blender.apply_fill(scene)   # a presentation light, after the metering
+            fill = None   # rcra_atmosphere_blender.apply_fill is no longer part of the default look
             if additive:
                 import numpy as np
                 from nwo.export import rcra_coverage

@@ -29,10 +29,16 @@ What the lighting is made of:
   light-grid world, which holds no direct sunlight), from a level camera turned through a full circle
   (``meter_environment``), so every model and camera in one atmosphere gets the same exposure: in the game the frame
   is mostly the level, and metering a frame the model fills would brighten dark models and darken pale ones.
+  The display exposes PRESENTATION_EV above that (``display_exposure``): the probe sees an open, sunlit plaza, while
+  the game meters the player's frame, whose centre holds a character, shade and dark windows. In-game screenshots of
+  Megalopolis by day (a toxic crab on the street, 2026-11-28) put the game's exposure 1 to 2.5 EV above the probe's
+  metering; +1.5 EV is a presentation value from them, not decoded data. The exposure formula itself is the game's
+  (CS_AverageLumFinalize writes 1 / (adapted x 2^bias) and CS_ToneMap multiplies by m_AcesMiddleGray).
 
 The model has no place in the level, so the environment is turned about the vertical until the key light comes from the
-review lighting's sun azimuth (``environment``): the same side of the model is lit as under the review HDRI. That turn
-is a presentation choice.
+review lighting's sun azimuth turned KEY_TURN_DEGREES further (``environment``): from the camera's side, 45 degrees
+round, so the lit side faces the camera and the shell-like surfaces catch the key light's highlight. That turn is a
+presentation choice.
 
 - **Colour correction:** the ColorCorrection SourcePath (block offset 768) is a 32^3 or 33^3 R8G8B8A8_UNORM LUT
   (``read_lut``). Every frame the game blends the active atmospheres (0x1411d3500); its texture-field callback
@@ -73,11 +79,14 @@ LUMINANCE = np.array([0.2126, 0.7152, 0.0722])
 REFERENCE_FOV = 40.0    # meter_environment's level camera: vertical field of view (degrees), 3:2, 16 turns
 REFERENCE_ASPECT = 1.5
 REFERENCE_TURNS = 16
+PRESENTATION_EV = 1.5   # display exposure above the probe's metering (presentation, from in-game screenshots)
+KEY_TURN_DEGREES = 45.0   # key light turned this far about the vertical from the review sun's azimuth (presentation)
 PROBE_LEVEL = 1         # decode the probe's mip 1 (512 x 512 per face for the 1024 probes)
 VERSION = 3             # bump when the baked environment changes; it names the cache files
 LIMITATIONS = ('Atmosphere lighting: the level\'s key light and default env probe, with the game\'s auto-exposure. '
-               'The environment is turned so the key light comes from the review sun\'s side (the model has no place '
-               'in the level). Its colour-correction LUT is applied at weight 1, as for one fully active atmosphere. '
+               'The environment is turned so the key light comes from the camera\'s side, 45 degrees round (the model '
+               'has no place in the level), and the display exposes 1.5 EV above the probe\'s metering, as in-game '
+               'screenshots show (presentation values). Its colour-correction LUT is applied at weight 1, as for one fully active atmosphere. '
                'The level\'s light grid replaces the probe\'s diffuse light where the level has one, and the ambient '
                'light is scaled by the atmosphere\'s LightGridIntensity. '
                'Not reproduced: the level\'s shadows, local lights, fog, AdaptationBias and ExposureBias.')
@@ -242,7 +251,7 @@ def cube_sample(faces, d):
 
 def environment(source, path, sun_direction, width=2048, cache_dir=None):
     """The atmosphere at ``path`` as lighting in Blender world space, turned so its key light comes from the azimuth of
-    ``sun_direction`` (Blender, the review sun's):
+    ``sun_direction`` (Blender, the review sun's) turned KEY_TURN_DEGREES about the vertical:
 
     {'atmosphere': read(), 'equirect': (width / 2, width, 3) float32 probe radiance in Blender's equirectangular layout
     (nwo.viewer.environment.equirect_directions, rows top first), 'sun_direction': Blender unit vector towards the key,
@@ -255,7 +264,9 @@ def environment(source, path, sun_direction, width=2048, cache_dir=None):
         raise ValueError(f'{path} names no environment probe')
     key_game = key_direction(atm['key_azimuth'], atm['key_elevation'])
     key_b = game_to_blender(key_game)
-    target = np.asarray(sun_direction, np.float64)
+    review = np.asarray(sun_direction, np.float64)
+    c, s = math.cos(math.radians(KEY_TURN_DEGREES)), math.sin(math.radians(KEY_TURN_DEGREES))
+    target = np.array([c * review[0] - s * review[1], s * review[0] + c * review[1], review[2]])   # about Blender +Z
     turn = math.atan2(key_b[1], key_b[0]) - math.atan2(target[1], target[0])
     # A Blender turn by -turn about Z is a game turn by -turn about Y (Blender z = game y; x, y = game x, -z).
     sun_b = game_to_blender(turn_about_up(key_game, -turn))
@@ -327,5 +338,11 @@ def exposure(adapted):
     return MIDDLE_GREY / 2.0 ** adapted
 
 
-__all__ = ['DEFAULT', 'LIMITATIONS', 'adapted_log2', 'cube_sample', 'environment', 'exposure', 'key_direction',
+def display_exposure(adapted):
+    """The exposure the viewer and the .blend display with: ``exposure`` x 2^PRESENTATION_EV (see the module)."""
+    return exposure(adapted) * 2.0 ** PRESENTATION_EV
+
+
+__all__ = ['DEFAULT', 'LIMITATIONS', 'adapted_log2', 'cube_sample', 'display_exposure', 'environment', 'exposure',
+           'key_direction',
            'key_light', 'label', 'list_paths', 'meter', 'meter_environment', 'probe_blocks', 'probe_faces', 'read', 'read_lut']

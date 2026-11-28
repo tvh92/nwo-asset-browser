@@ -65,6 +65,7 @@ class ExposureTests(unittest.TestCase):
         self.assertAlmostEqual(A.meter(scene), 1.0)
         self.assertAlmostEqual(A.exposure(math.log2(0.18)), 1.0)
         self.assertAlmostEqual(A.exposure(math.log2(0.36)), 0.5)
+        self.assertAlmostEqual(A.display_exposure(math.log2(0.18)), 2 ** A.PRESENTATION_EV)   # presentation offset
 
     def test_meter_environment_ignores_the_view(self):
         self.assertAlmostEqual(A.meter_environment(np.full((32, 64, 3), 2.0)), 1.0)
@@ -194,7 +195,8 @@ class InstallTests(unittest.TestCase):
         env = A.environment(self.source, A.DEFAULT, sun, width=256)
         self.assertEqual(env['equirect'].shape, (128, 256, 3))
         key = env['sun_direction']
-        self.assertAlmostEqual(math.atan2(key[1], key[0]), math.atan2(sun[1], sun[0]), places=5)
+        turned = math.atan2(sun[1], sun[0]) + math.radians(A.KEY_TURN_DEGREES)   # the presentation turn, 45 degrees
+        self.assertAlmostEqual(math.cos(math.atan2(key[1], key[0]) - turned), 1.0, places=9)
         self.assertAlmostEqual(float(key[2]), math.sin(math.radians(45.0)), places=5)   # the elevation is kept
         np.testing.assert_allclose(env['sun_irradiance'], math.pi * np.array([6.0, 6.0, 4.98462]), rtol=1e-5)
         mean = env['equirect'].reshape(-1, 3).mean(0)
