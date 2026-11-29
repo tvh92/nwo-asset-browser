@@ -45,16 +45,22 @@ GEOMETRY_INPUTS = {'TEXCOORD.x': 'uv0.x', 'TEXCOORD.y': 'uv0.y', 'TEXCOORD1.x': 
                    'TEXCOORD4.z': 'colour.b', 'TEXCOORD4.w': 'colour.a', 'SV_IsFrontFace': 'front_facing'}
 # Per-draw and per-object values a material does not own, bound to the neutral draw: no dissolve, no render flags
 # (class 0 lighting, occlusion mode decided by the material), instance 0, shader time 0. Viewer choices, labelled as such.
-# TEXCOORD.w, the draw alpha, is replaced per material by the plain instance's (material.draw_interpolants: the material
-# alpha, decoded); its 1 here is the neutral object and material records the vertex program reads when that is 0.
+# TEXCOORD.w, the draw alpha, and TEXCOORD.z, the alpha-test threshold, are replaced per material by the plain instance's
+# (material.draw_interpolants: the material alpha and threshold, decoded); the 1 here is the neutral object and material
+# records the vertex program reads when the draw alpha field is 0, and 0 a material without an alpha test.
 NEUTRAL_DRAW_FLOATS = {'TEXCOORD.z': 0.0, 'TEXCOORD.w': 1.0, 'TEXCOORD2.w': 0.25, 'GlobalWorldCBuffer.m_ShaderTimer': 0.0,
                        'GlobalWorldCBuffer.m_DeltaTime': 0.0, 'GlobalWorldCBuffer.m_TimeOfDay': 0.0,
                        'GlobalWorldCBuffer.m_MaterialLoDOffset': 0.0}
 
 
 def _draw_alpha_text(material_data):
-    """The draw alpha the translation binds, for the limitations."""
-    return '%g' % rmaterial.draw_interpolants(material_data).get(rmaterial.DRAW_ALPHA_INPUT, 1.0)
+    """The draw alpha the translation binds, and the material's alpha-test threshold when it is not 0, for the
+    limitations."""
+    bound = rmaterial.draw_interpolants(material_data)
+    text = '%g' % bound.get(rmaterial.DRAW_ALPHA_INPUT, 1.0)
+    if rmaterial.ALPHA_TEST_INPUT in bound:
+        text += ' and alpha-test threshold %g' % bound[rmaterial.ALPHA_TEST_INPUT]
+    return text
 
 
 NEUTRAL_DRAW_DYNAMIC = {'MatDrawCB': 0}   # m_RenderFlags and the other per-draw words read through the instance index
@@ -564,6 +570,11 @@ def _surface(graph_data, material_data, slot, texture_sizes, binding_class, prog
     g = tr.graph
     if program and not program.get('discard', True):   # the program's own discard is not the material's (fur shells)
         tr.discard = g.const('b', False)
+    depth_limitations = []
+    if program is None and slot in (rshaders.SLOT_GBUFFER, rshaders.SLOT_GBUFFER_SHORT) \
+            and rmaterial.material_blend(material_data) == 'opaque':
+        tr.discard = _depth_clip(g, tr.discard, graph_data, cb2, units, texture_sizes, binding_class, material_data,
+                                 depth_limitations)
     out = lambda r, c: tr.outputs.get(('o', r, c))   # noqa: E731
     if any(out(r, c) is None for r, c in ((0, 0), (0, 1), (0, 2), (0, 3), (1, 0), (1, 1), (1, 2), (1, 3))):
         raise Unsupported('Writer does not write the NormalSpec and DiffuseEmis targets')
@@ -612,12 +623,13 @@ def _surface(graph_data, material_data, slot, texture_sizes, binding_class, prog
         stored = _rounded(g, g.op('sat', byte))
         terms[name] = g.op('mul', stored, stored)
     terms['gloss'] = _rounded(g, g.op('sat', gloss))
-    limitations = ['Per-draw values are the neutral draw: draw alpha %s (the material alpha), no dissolve, no render '
+    limitations = ['Per-draw values are the neutral draw: draw alpha %s (from the material), no dissolve, no render '
                    'flags (lighting class 0), ' % _draw_alpha_text(material_data)
                    + 'no flag volumes, shader time 0.' + _object_note(bindings) + RECORD_NOTE * bindings.record_read
                    + (ENGINE_NOTE % ', '.join(sorted(bindings.engine_read)) if bindings.engine_read else ''), 'The 12-bit normal and the 8-bit albedo, occlusion and emission are used before the '
                    "G-buffer's rounding; F0 and gloss keep it."]
     limitations += program['limitations'] if program else []
+    limitations += depth_limitations
     if program is None and rmaterial.forward_technique(graph_data) and rmaterial.material_blend(material_data) == 'opaque':
         # an opaque material the game draws in the forward layer: its albedo from the forward program's diffuse part
         try:
@@ -632,6 +644,86 @@ def _surface(graph_data, material_data, slot, texture_sizes, binding_class, prog
             limitations += [x for x in lit['limitations'] if x not in limitations]
     limitations += class_limitations
     return _portable(g, terms, bindings, graph_data, material_data, tr, limitations, 'Surface')
+
+
+DEPTH_CLIP_NOTE = ('Alpha test: the depth-only program (pass slot 8) discards where its coverage falls below the '
+                   "material's threshold (%g); the G-buffer pass then draws only the pixels it kept. Its clip is "
+                   "carried with the writer's.")
+DEPTH_CLIP_FAILED_NOTE = 'The depth-only program (pass slot 8) does not translate (%s); its alpha test is not applied.'
+DEPTH_VIEW_NOTE = (' It reads the view (a fade near the camera, a dither): translated with the view of the forward '
+                   'profile (VIEW, CAMERA).')
+DEPTH_TRIALS = 32
+
+
+def _depth_translation(shader, cb2, units, texture_sizes, binding_class, material_data):
+    """(graph, discard, bindings) of the depth-only program under ``binding_class``."""
+    bindings = binding_class(cb2, shader.reflection, units, texture_sizes)
+    _draw_inputs(bindings, material_data)
+    translator = sm5.Translator(shader, bindings)
+    bindings.graph = translator.g
+    tr = _run(translator)
+    unknown = tr.graph.unknowns([tr.discard])
+    if unknown:
+        raise Unsupported('it depends on unknown values: ' + ', '.join(unknown[:3]))
+    return tr.graph, tr.discard, bindings
+
+
+def _same_discard(plain, viewed, trials=DEPTH_TRIALS):
+    """Whether two translations of one discard agree at random views (the camera 1 to 1,000 units from the point),
+    interpolants in [-1, 1] (UVs in [0, 1]) and texels in [0, 1]: the plain one then does not depend on the review
+    screen position."""
+    import random
+    rng = random.Random(0x5EED)
+    names = set()
+    for graph, root in (plain, viewed):
+        names |= {graph.nodes[i]['name'] for i in graph.reachable([root]) if graph.nodes[i]['op'] == 'input'}
+    for _ in range(trials):
+        direction = [rng.uniform(-1.0, 1.0) for _ in range(3)]
+        length = math.sqrt(sum(c * c for c in direction)) or 1.0
+        distance = 10.0 ** rng.uniform(0.0, 3.0)
+        inputs = {n: rng.uniform(0.0, 1.0) if n.startswith('TEXCOORD.') else rng.uniform(-1.0, 1.0) for n in names}
+        inputs.update({'VIEW.' + c: distance * d / length for c, d in zip('xyz', direction)})
+        inputs['SV_IsFrontFace'] = True
+        texel = [rng.uniform(0.0, 1.0) for _ in range(4)]
+        results = [sm5.evaluate(graph, [root], inputs, lambda node, args, t=texel: t)[root] for graph, root in (plain, viewed)]
+        if bool(results[0]) != bool(results[1]):
+            return False
+    return True
+
+
+def _depth_clip(g, discard, graph_data, cb2, units, texture_sizes, binding_class, material_data, limitations):
+    """``discard`` ORed with the discard of the graph's depth-only program (pass slot 8), imported into ``g``. An opaque
+    material's G-buffer pass draws after that program, at equal depth, so a pixel it discards is never written (the
+    alpha test of foliage and decals, whose writers have no discard of their own).
+
+    The program is translated with the writer's bindings and with the forward profile's view (_ViewBindings): some fade
+    near the camera, which the review screen position puts about one unit away. The view-bound one is used unless the
+    other agrees with it (_same_discard) and so reads less. Appends DEPTH_CLIP_NOTE when the discard is not constant
+    false, DEPTH_CLIP_FAILED_NOTE when it does not translate."""
+    try:
+        if rshaders.SLOT_DEPTH not in rshaders.pass_table(graph_data):
+            return discard
+        shader = rshaders.pass_shader(graph_data, rshaders.SLOT_DEPTH)
+    except ValueError:
+        return discard
+    try:
+        chosen = viewed = _depth_translation(shader, cb2, units, texture_sizes, _ViewBindings, material_data)
+        if binding_class is not _ViewBindings:
+            plain = _depth_translation(shader, cb2, units, texture_sizes, binding_class, material_data)
+            if _same_discard(plain[:2], viewed[:2]):
+                chosen = plain
+    except Unsupported as error:
+        limitations.append(DEPTH_CLIP_FAILED_NOTE % error)
+        return discard
+    graph, root, bindings = chosen
+    if graph.value(root) is False:
+        return discard
+    reads_view = any(graph.nodes[i]['op'] == 'input' and graph.nodes[i]['name'] in rshaders.FORWARD_VIEW_INPUTS.values()
+                     for i in graph.reachable([root]))
+    limitations.append(DEPTH_CLIP_NOTE % bindings.interpolants.get(rmaterial.ALPHA_TEST_INPUT, 0.0)
+                       + (DEPTH_VIEW_NOTE if reads_view else ''))
+    depth, = _import(g, graph, [root])
+    return depth if g.value(discard) is False else g.op('b_or', discard, depth)
 
 
 CLASS_RUNTIME_NOTE = ('The writer chooses its lighting class at run time (a select of packed words); it is lit as class 0.')
@@ -1512,7 +1604,7 @@ def forward(graph_data, material_data, texture_sizes=None):
         'Forward colour with every engine light source zero (key light, light grid, probes, GI, reflections): the '
         "material's own emission and effects. The renderer's lights shade its G-buffer surface instead of the forward "
         "program's lighting.",
-        "Draw: render flags hold only the material's lit bit (%s), draw alpha %s (the material alpha), no dissolve, "
+        "Draw: render flags hold only the material's lit bit (%s), draw alpha %s (from the material), no dissolve, "
         'no particle values, no flag volumes, '
         'shader time 0; stored scene depth at the far clip (no soft depth fade); view space with the world axes.'
         % ('lit' if flags else 'unlit: lighting term 1', _draw_alpha_text(material_data)) + _object_note(bindings)

@@ -607,6 +607,28 @@ class RealSurfaceTests(unittest.TestCase):
             for name, want in zip(('f0.r', 'f0.g', 'f0.b'), f0):
                 self.assertAlmostEqual(v[name], want, delta=0.01, msg=path)
 
+    def test_depth_pass_alpha_test_clips_the_surface(self):
+        """Foliage writers have no discard; the depth-only program cuts the cards at the material's threshold (f32 6). The
+        grass reads only UV0 and its colour map; the fern's fade near the camera keeps the forward view."""
+        from nwo.games.rcra import material as rmat
+        grass = 'material/environment/molonoth/shrub/mol_shrub_grass_moss_01/amb_sargassso_platformdino_grass_1.material'
+        fern = 'environment/ardolis/plant/os_ard_plant_alien_fern/materials/os_ard_plant_alien_fern_canopy_01.material'
+        for path, threshold, view in ((grass, 0.25, False), (fern, 0.3, True)):
+            key = next(k for k in self.source.resolve(path) if self.source.entries[k]['type'] == 'material')
+            data = self.source.asset_data(key)
+            graph = self.source.asset_data(next(k for k in self.source.resolve(rmat._graphs(self.source, key)[0])
+                                                if self.source.entries[k]['type'] == 'materialgraph'))
+            self.assertAlmostEqual(rmat.alpha_test(data), threshold, places=6)
+            result = rsurface.surface(graph, data, texture_sizes=lambda p: rtexture.texture_size(self.source, p))
+            self.assertTrue(any(x.startswith('Alpha test: the depth-only program') for x in result['limitations']), path)
+            recipe = rsurface.fold_nan(rsurface.export_recipe(result))
+            self.assertEqual(any(n.startswith('VIEW.') for n in recipe['inputs']), view, path)
+            values = {n: 0.5 for n in recipe['inputs']}
+            values.update({'VIEW.x': 0.0, 'VIEW.y': 0.0, 'VIEW.z': -10.0, 'SV_IsFrontFace': True})
+            for alpha, clipped in ((threshold - 0.05, True), (threshold + 0.05, False), (0.95, False)):
+                out = rsurface.evaluate_recipe(recipe, values, lambda node, args, a=alpha: [0.5, 0.5, 0.5, a])
+                self.assertEqual(bool(out['clip']), clipped, (path, alpha))
+
     def test_view_direction_writer_takes_the_forward_view(self):
         """The dimensional glass normalises the direction to the camera: under review values that is NaN, so it is translated
         with VIEW and CAMERA inputs, labelled, and no term depends on NaN."""

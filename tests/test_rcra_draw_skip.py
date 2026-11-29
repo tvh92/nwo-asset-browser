@@ -16,9 +16,10 @@ HEAD = 'characters/hero/hero_ratchet/bangle_set/bangle_head_default/hero_ratchet
 SHELL = 'material/characters/hero/hero_ratchet_compositeshell/hero_ratchet_compositeshell.material'
 
 
-def material_bytes(flags, alpha):
+def material_bytes(flags, alpha, alpha_test=0.0):
     """A material asset holding only the 40-byte flags block (section 0xE1275683)."""
-    words = [0, 0, flags, 0, 0x0EB42269, struct.unpack('<I', struct.pack('<f', alpha))[0], 0, 0, 0x80, 0]
+    words = [0, 0, flags, 0, 0x0EB42269, struct.unpack('<I', struct.pack('<f', alpha))[0],
+             struct.unpack('<I', struct.pack('<f', alpha_test))[0], 0, 0x80, 0]
     block = struct.pack('<10I', *words)
     offset = 16 + 12
     dat1 = b'1TAD' + struct.pack('<IIHH', rmat.MATERIAL_MAGIC, offset + len(block), 1, 0)
@@ -61,10 +62,20 @@ class DrawSkipRuleTests(unittest.TestCase):
         # the draw packs trunc(alpha x 4096) into 16 bits; the vertex program reads it back as TEXCOORD.w
         for alpha, expected in ((1.0, 1.0), (0.5, 0.5), (0.3, 1228 / 4096), (0.99, 4055 / 4096), (0.005, 20 / 4096)):
             self.assertEqual(rmat.draw_alpha(material_bytes(0x1110, alpha)), expected, alpha)
-            self.assertEqual(rmat.draw_interpolants(material_bytes(0x1110, alpha)), {'TEXCOORD.w': expected})
+            self.assertEqual(rmat.draw_interpolants(material_bytes(0x1810, alpha)), {'TEXCOORD.w': expected})
         for alpha in (0.0, 0.0001, float('nan')):   # a zero field: the vertex program reads the records (profile 1)
             self.assertIsNone(rmat.draw_alpha(material_bytes(0x1110, alpha)), alpha)
-            self.assertEqual(rmat.draw_interpolants(material_bytes(0x1110, alpha)), {})
+            self.assertEqual(rmat.draw_interpolants(material_bytes(0x1810, alpha)), {})
+
+    def test_alpha_test_threshold(self):
+        # f32 6, passed by the vertex programs as TEXCOORD.z; the loader gives a blended-path material holding 0 the 0.01
+        self.assertEqual(rmat.alpha_test(material_bytes(0x1810, 1.0, 0.25)), 0.25)
+        self.assertEqual(rmat.alpha_test(material_bytes(0x1810, 1.0)), 0.0)         # opaque: no alpha test
+        self.assertEqual(rmat.alpha_test(material_bytes(0x918, 1.0)), 0.0)          # bit 0x8 keeps it opaque
+        self.assertAlmostEqual(rmat.alpha_test(material_bytes(0x1110, 1.0)), 0.01, places=7)
+        self.assertAlmostEqual(rmat.alpha_test(material_bytes(0x1110, 1.0, 0.3)), 0.3, places=7)
+        self.assertEqual(rmat.draw_interpolants(material_bytes(0x1811, 1.0, 0.25)), {'TEXCOORD.w': 1.0, 'TEXCOORD.z': 0.25})
+        self.assertEqual(rmat.draw_interpolants(material_bytes(0x1810, 0.0)), {})
 
     def test_technique_flags(self):
         def graph(*words):

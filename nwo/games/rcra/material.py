@@ -213,13 +213,40 @@ def draw_alpha(data):
     return float(np.float32(abs(value) - np.float32(dissolve)))
 
 
+# Alpha-test threshold: f32 6 of section 0xE1275683. The loader copies it to the material object's +0x74, next to the
+# alpha at +0x70 (RiftApart.exe 0x1410d16b5), and gives a material on the blended path (flags 0x380 set, 0x8 clear) whose
+# value is 0 the threshold 0.01 instead (0x1410d16fa..0x1410d1712, the constant at 0x142e70488). The vertex programs pass
+# it as TEXCOORD.z: the high half of MatDrawCB.m_AlphaOverrides as a signed 4.12 value when that is not 0, else
+# g_MaterialView.m_AlphaTest (the material record's second float, after m_Alpha). The plain instance draw leaves the high
+# half 0. The depth-only pixel programs (pass slot 8) discard where their coverage falls below it.
+ALPHA_TEST_WORD, ALPHA_TEST_INPUT, BLENDED_ALPHA_TEST = 6, 'TEXCOORD.z', 0.01
+
+
+def alpha_test(data):
+    """The material's alpha-test threshold as the loader sets it (f32 6 of section 0xE1275683, 0.01 for a material on the
+    blended path that holds 0), or 0.0 without the section."""
+    import numpy as np
+    table = sections(data[36:])
+    if FLAGS not in table or table[FLAGS][1] < 4 * (ALPHA_TEST_WORD + 1):
+        return 0.0
+    value = struct.unpack_from('<f', data, 36 + table[FLAGS][0] + 4 * ALPHA_TEST_WORD)[0]
+    if value == 0.0 and material_blend(data) != 'opaque':
+        value = BLENDED_ALPHA_TEST
+    return float(np.float32(value))
+
+
 def draw_interpolants(data):
-    """{DRAW_ALPHA_INPUT: draw_alpha} for the pixel-program bindings, or {} to keep the neutral 1."""
-    try:
-        value = draw_alpha(data)
-    except (ValueError, struct.error):
-        return {}
-    return {} if value is None else {DRAW_ALPHA_INPUT: value}
+    """The plain instance's per-material interpolants for the pixel-program bindings: {DRAW_ALPHA_INPUT: draw_alpha} and
+    {ALPHA_TEST_INPUT: alpha_test}, each left out when it keeps the neutral value (draw alpha 1, threshold 0)."""
+    out = {}
+    for name, read in ((DRAW_ALPHA_INPUT, draw_alpha), (ALPHA_TEST_INPUT, alpha_test)):
+        try:
+            value = read(data)
+        except (ValueError, struct.error):
+            continue
+        if value:   # None or 0: the neutral value (a draw alpha field of 0 reads the records' 1)
+            out[name] = value
+    return out
 
 
 def undrawn_materials(source, materials):

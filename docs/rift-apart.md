@@ -781,6 +781,13 @@ The main model-instance draw (`0x1411212d0`, [Render flags](#render-flags)) test
 
 So a fractional material alpha is opacity. The translations bind `TEXCOORD.w` to the plain instance's value, `material.draw_alpha`: trunc(material alpha × 4096) / 4096, so 0.3 gives 0.2998 as in the game. A field of 0 keeps the neutral 1 (the profile's records). The limitations give the value.
 
+**Alpha-test threshold.** f32 6 of the same section is the threshold (`material.alpha_test`):
+- **Loader:** it copies the value to the material object's `+0x74`, next to the alpha at `+0x70` (`0x1410d16b5`). A material on the blended path (flags `0x380` set, `0x8` clear) whose value is 0 gets 0.01 instead (`0x1410d16fa` to `0x1410d1712`, the constant at `0x142e70488`).
+- **Vertex programs:** the engine model vertex program and the graphs' own pass it as `TEXCOORD.z`. That is the high half of `m_AlphaOverrides` as a signed 4.12 value when it is not 0, else `g_MaterialView.m_AlphaTest`, the material record's float after `m_Alpha`, as the object's `+0x74` follows `+0x70`. The plain instance draw leaves the high half 0.
+- **Values:** 5,238 of the 5,721 materials hold 0. The others are foliage (`os_ard_plant_alien_fern` 0.3, the Sargasso grass 0.25), decals, stitching and crack glass. 135 blended dissolve materials hold 0.005.
+
+The translations bind `TEXCOORD.z` to it (`material.draw_interpolants`); the neutral value is 0. The depth-only programs discard below it ([Surface terms](#surface-terms)).
+
 `material.draw_skip_note` returns a note for a material the plain instance draw never draws:
 - the blended path, a material alpha that is not above 0 (NaN fails the engine's test too), and neither flag `0x4000` nor `0x20000`;
 - under the [neutral object](#per-object-values): full instance alpha, no LOD fade, no overlay records.
@@ -979,7 +986,7 @@ The engine vertex program that feeds slots 1, 4 and 5 is in the exe (vertex pull
 | Interpolant | Content |
 | --- | --- |
 | `TEXCOORD.xy` | UV0 (int16 × the subset's UV scale / 16384) |
-| `TEXCOORD.zw` | `m_AlphaOverrides`: its high half or the material's `m_AlphaTest`, and the draw alpha ([Material alpha](#material-alpha)) |
+| `TEXCOORD.zw` | `m_AlphaOverrides`: its high half or the material's `m_AlphaTest` (the alpha-test threshold), and the draw alpha ([Material alpha](#material-alpha)) |
 | `TEXCOORD1.xy` | UV1 |
 | `TEXCOORD2.xyz`, `.w` | World normal; instance index + 0.25 |
 | `TEXCOORD3.xyz`, `.w` | World tangent; `sign(w) / (e/31)²`, the bitangent sign over a scale ([Vertex decoding](#vertex-decoding)) |
@@ -1462,7 +1469,9 @@ The packing is the same engine code in every graph (see [G-buffer and deferred l
 - albedo, F0 rgb, gloss and the world normal
 - occlusion, or emission `E` (self-lit `albedo × E`)
 - for an opaque material on a forward technique, the forward program's unlit colour `unlit.r/g/b` ([Techniques](#techniques))
-- the writer's discard, which becomes alpha clip
+- the writer's discard, which becomes alpha clip, together with the depth-only program's (below)
+
+**Depth-pass alpha test.** Most alpha-tested opaque materials (foliage cards, decals, stitching) have no discard in their writer. 1,289 of the 1,474 graphs discard only in the depth-only program (slot 8), and 184 in the writer. The G-buffer pass draws after the depth pass at equal depth, so a pixel the depth program discards is never written. For an opaque material, `surface` translates that program with the writer's bindings (`_depth_clip`) and ORs its discard into `clip` (`DEPTH_CLIP_NOTE`). The typical program discards where `min(custom clip plane, sat(_c alpha) − TEXCOORD.z) < 0`, with the threshold `TEXCOORD.z` from the material ([Material alpha](#material-alpha)). Some programs also fade the coverage within about four units of the camera (ferns), with a screen-space dither. The review screen position puts the camera about one unit from the point, so the program is also translated with the forward profile's view (`_ViewBindings`). The writer's bindings are kept when both translations agree at 32 random views (1 to 1,000 units), UVs and texels (`_same_discard`); otherwise the view-bound one is used, and the note says it reads the view. When the depth program does not translate, the clip is the writer's alone (`DEPTH_CLIP_FAILED_NOTE`).
 
 F0 and gloss keep the game's 8-bit rounding. A material passes only when every term is a float expression of the mesh interpolants (UV0, UV1, normal, tangent and sign, vertex colour, front face) and its own textures and constants. Integer arithmetic on constants and at most four boolean conditions, such as a triplanar writer's dominant-axis index, is evaluated in every case and becomes a select of constants. This is exact. Other integer arithmetic of float values (cell indices, hashes, a remainder of case constants) is carried in float on the same integers: casts round toward zero, shifts and masks become floored division and modulo, and a remainder of a select of constants folds per case. It is exact while every value stays within ±2²⁴, and the result says so. A word the program packs from fields (an or of shifted values, a `bfi`) and reads back with a mask, `ubfe` or a shift gives each field its own value, which holds while every field fits below the next one, as the packing's scales are set for; that is labelled too. Over the materials these rewrites gain, the terms are bit-identical to the unrewritten translation at random inputs. A normal word chosen by a select between two packed words is unpacked per case. The snow writer does this: its snow arm writes another lighting class, but it is gated by the deformable-snow inputs, which hold review values of 0.
 
