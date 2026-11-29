@@ -64,9 +64,12 @@ HELP = {
                     "is lit by that atmosphere instead (its key light and probe) and shows through the game's own "
                     "display transform, exposed by the game's metering of the camera's frame.\n\nWhile it is on, the "
                     "other export formats are not written. Skeleton and animations can still be left out."),
-    "group": ("Blender Scene only. After the selected models are built, they are also placed side by side "
-              "in one .blend under groups/, with one camera and one Render Region framing them all. Each model keeps "
-              "its own .blend as well."),
+    "group": ("Blender Scene only, for every game. After the selected models are built, they are also layered in one "
+              ".blend under groups/: each stays where its own .blend puts it, in its own collection, with one camera, "
+              "one lighting and one Render Region fitted around them all, so similar models render with the same pose, "
+              "angle and light (show one collection at a time). Each model keeps its own .blend as well. Hidden variants "
+              "can join: select the base, search for the variant's kind (for example topiary) and Ctrl+click it; the "
+              "selection stays when the search is cleared."),
     "game_tonemap": ("Blender Scene only. Shows the render through the game's own exposure and tone curve (from a "
                      "captured frame, without a level's colour grade) instead of Khronos PBR Neutral, as the viewer's "
                      "Game (captured) tonemap. Bright glowing colours keep the game's hue: the Amoeboid's red eyes stay "
@@ -776,12 +779,14 @@ class AssetBrowserApp:
         for box in self.format_checks:
             box.configure(state="disabled" if blend else "normal")
         self.blend_check.configure(state="normal" if pipeline else "disabled")
-        # The one-.blend group and the captured game tone curve are research-pipeline (R&C 2016) options.
-        group_state = "normal" if research_blend else "disabled"
+        # The one-.blend group works for every Blender Scene: the research pipeline (R&C 2016) builds its own, the
+        # portable export (every other game) groups its exported scenes (nwo.export.blend_group). The captured game
+        # tone curve is a research-pipeline option.
+        group_state = "normal" if blend else "disabled"
         self.group_check.configure(state=group_state)
         self.group_name_entry.configure(state=group_state)
-        self.game_tonemap_check.configure(state=group_state)
-        self.group_name_label.configure(style="TLabel" if research_blend else "Disabled.TLabel")
+        self.game_tonemap_check.configure(state="normal" if research_blend else "disabled")
+        self.group_name_label.configure(style="TLabel" if blend else "Disabled.TLabel")
         # Without a skeleton there is nothing to animate, so the animation choice is switched off.
         self.skeleton_check.configure(state="normal" if pipeline else "disabled")
         self.attachments_check.configure(state="normal" if pipeline and not research_blend and self.export_skeleton_var.get() else "disabled")
@@ -1517,11 +1522,13 @@ class AssetBrowserApp:
             if not blender.is_file():
                 self.messagebox.showerror("Blender executable", f"File not found:\n{blender}")
                 return
-            group_name = self.group_name_var.get().strip() if self.group_blend_var.get() else ""
-            if self.group_blend_var.get() and not group_name:
-                self.messagebox.showerror("Group file name", "Type a name for the one-.blend file under Options….")
-                self.show_options()
-                return
+        # The one-.blend group: the research pipeline's, or the portable export's for every other game.
+        grouping = self.group_blend_var.get() and (blend_mode or (export_mode and self._portable_scene()))
+        group_name = self.group_name_var.get().strip() if grouping else ""
+        if grouping and not group_name:
+            self.messagebox.showerror("Group file name", "Type a name for the one-.blend file under Options….")
+            self.show_options()
+            return
         if not pipeline_mode and any(not isinstance(record, ModelCandidate) or record.animset is None for record in selected):
             self.messagebox.showerror("Selection", "One or more selected models have no exact same-directory animset. Deselect them or choose paired models.")
             return
@@ -1554,7 +1561,8 @@ class AssetBrowserApp:
         if export_mode:
             self.runner = ExportBatchRunner(
                 models, Path(self.source_var.get()), output, options,
-                event=lambda kind, **values: self.events.put((kind, values)), clip_choices=clip_choices)
+                event=lambda kind, **values: self.events.put((kind, values)), clip_choices=clip_choices,
+                group_blend=group_name)
         elif pipeline_mode:
             self.runner = PipelineBatchRunner(
                 [record.archive_path for record in models], Path(self.source_var.get()), output, interpreter, blender,

@@ -600,11 +600,15 @@ class PipelineBatchRunner:
 
 class ExportBatchRunner:
     """Export selected archive models to portable files in this process (no Blender unless a
-    Blender format is chosen); same events as the other runners."""
+    Blender format is chosen); same events as the other runners. With ``group_blend`` (a name) and the .blend
+    format, the exported .blend files are then also put side by side into ``groups/<name>.blend``
+    (nwo.export.blend_group), for any game that exports through this runner."""
 
     def __init__(self, records: Sequence[PipelineModelCandidate], extracted_root: Path, output_root: Path,
-                 options, event: Callable[..., None] | None = None, clip_choices: dict | None = None):
+                 options, event: Callable[..., None] | None = None, clip_choices: dict | None = None,
+                 group_blend: str = ""):
         self.records = list(records)
+        self.group_blend = group_blend.strip()
         # model_id -> the clips ticked for it; a model not listed exports the clips of ``options`` as they are.
         self.clip_choices = dict(clip_choices or {})
         self.extracted_root = extracted_root.expanduser().resolve()
@@ -625,6 +629,7 @@ class ExportBatchRunner:
         self.event("batch_started", total=len(self.records))
         self.exporter = ModelExporter(self.extracted_root, self.output_root,
                                       log=lambda message: self.event("log", level="output", message=message))
+        blends = []   # the .blend of every model exported (or kept) in selection order, for the group
         for index, record in enumerate(self.records, start=1):
             if self.cancel_requested.is_set():
                 summary["cancelled"] = True
@@ -638,6 +643,9 @@ class ExportBatchRunner:
             try:
                 result = self.exporter.export(record.model_id, record.archive_path, options)
                 summary[result["status"]] += 1
+                if "blend" in options.formats and result["status"] in ("exported", "skipped"):
+                    from nwo.export.blend_group import blend_of
+                    blends.append(blend_of(result["folder"]))
                 for note in result.get("notes", []):
                     self.event("log", level="output", message="  " + note)
                 self.event("model_done", model=record.archive_path, status=result["status"],
@@ -650,8 +658,22 @@ class ExportBatchRunner:
                 summary["failed"] += 1
                 self.event("model_done", model=record.archive_path, status="failed", message=str(error))
         self.exporter.close()   # its translation workers, if a model started them
+        if self.group_blend and "blend" in self.options.formats and blends and not summary["cancelled"]:
+            self._group(blends, summary)
         self.event("batch_done", summary=summary)
         return summary
+
+    def _group(self, blends: list[Path], summary: dict) -> None:
+        """One .blend of every exported model; a failure is reported and never touches the per-model files."""
+        from nwo.export.blend_group import build_group_blend
+        log = lambda message: self.event("log", level="output", message=message)
+        try:
+            final = build_group_blend(blends, self.group_blend, self.output_root, self.options.blender, log)
+            summary["group"] = final.name   # the end-of-batch line reads "group <name>.blend"
+            self.event("log", level="success", message=f"Group .blend: {final}")
+        except Exception as error:
+            summary["group"] = "failed (see the log)"
+            self.event("log", level="error", message=f"Group .blend failed: {error}")
 
 
 class PipelineIndexScanner:
