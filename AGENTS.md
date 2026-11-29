@@ -5,7 +5,7 @@ A Windows desktop tool, made for New Wiki Order (NWO) wiki renders, that reads g
 It reads two games. The folder picked as the source decides which one (`nwo/games/`, [docs](docs/rift-apart.md#how-the-browser-picks-the-game)):
 
 - **Ratchet & Clank: Rift Apart (active):** the PS5 game, read from its Steam PC install (`toc`, `dag`, `d/`). Models, textures, skeletal animation and model export. The viewer and Blender exports draw the game's own translated material programs ([docs](docs/rift-apart.md#in-the-viewer)), with a labelled preview where a program does not translate; everything else is greyed out ([docs](docs/rift-apart.md)).
-- **Ratchet & Clank (PS4, 2016) (maintained, no active work):** the extracted `CUSA01073` archive. It has every feature, including levels, Flash UI, animation and the research pipeline. The local archive is deleted, so its game-file tests cannot run (see Testing). Do not start new 2016 decode, capture or shader work unless asked.
+- **Ratchet & Clank (PS4, 2016) (maintained, no active work):** the extracted `CUSA01073` archive. It has every feature, including levels, Flash UI, animation and the research pipeline. Its game-file tests run against the local archive through `RC2016_RESEARCH` (see Testing). Do not start new 2016 decode, capture or shader work unless asked.
 
  Its history and evidence live in the local-only `Research/` folder inside this checkout; it is gitignored and never committed (index and sorting rules: [Research/research.md](Research/research.md)).
 
@@ -73,7 +73,7 @@ python -m ruff check nwo tests
 
 - Headless GUI smoke tests (Tkinter, background workers) run under a timeout, must not set the `'source'` setting (it starts a scan that can stall the run), and use a temporary `APPDATA`.
 - Tests that need game files read `RC2016_RESEARCH` (the R&C 2016 archive folder, `CUSA01073`) or `RCRA_GAME` (the Rift Apart install folder) and skip without them; tests that need saved evidence read `Research/` and skip when it is absent.
-- **The R&C 2016 archive is deleted.** Do not look for it or ask for it. When a change needs a real-archive 2016 check (the one-asset check, the scan, the pipeline build), append one line (date | commits | command | why) to `Research/rc2016-pending-tests.txt` and commit without that check. Read that file only to append. The `source` setting may still point at the old path.
+- **The R&C 2016 archive is available locally again.** Set `RC2016_RESEARCH` to its `CUSA01073` folder and run the 2016 real-archive checks (the one-asset check, the scan, the pipeline build) like any other. `Research/rc2016-pending-tests.txt` lists checks logged while it was gone; run them when the work touches that code. The `source` setting may still point at an old path.
 - Changes to the archive, index or model-listing code also need a scan (`python nwo/pipeline/run.py --extracted-root <game> --output-root <folder> --blender <blender.exe> --list-models-json <file>`). Changes to the Rift Apart reader need `python -m nwo.games.rcra.inspect --game <install> --output-root <folder> --summary --verify`.
 - Changes to shared code reached through the game seam (`viewer/loader.py`, `export/models.py`, `app/window.py`) need the tests for both games (`tests/test_games.py` and the `test_rcra_*` modules). Blender-side modules (`builder.py`, `game_shader.py`, weapon merges) only import inside Blender.
 
