@@ -81,6 +81,10 @@ REFERENCE_ASPECT = 1.5
 REFERENCE_TURNS = 16
 PRESENTATION_EV = 1.5   # display exposure above the probe's metering (presentation, from in-game screenshots)
 KEY_TURN_DEGREES = 45.0   # key light turned this far about the vertical from the review sun's azimuth (presentation)
+# Optional presentation: the key light lowered to this elevation (degrees) at the same azimuth, for models that are wider
+# than tall and shade themselves under the game's own elevation. Only the lamp / viewer key moves: the probe keeps the
+# sun it was captured with, at the game's elevation.
+FRONTAL_KEY_ELEVATION = 20.0
 PROBE_LEVEL = 1         # decode the probe's mip 1 (512 x 512 per face for the 1024 probes)
 VERSION = 3             # bump when the baked environment changes; it names the cache files
 LIMITATIONS = ('Atmosphere lighting: the level\'s key light and default env probe, with the game\'s auto-exposure. '
@@ -249,7 +253,7 @@ def cube_sample(faces, d):
     return out
 
 
-def environment(source, path, sun_direction, width=2048, cache_dir=None):
+def environment(source, path, sun_direction, width=2048, cache_dir=None, key_elevation=None):
     """The atmosphere at ``path`` as lighting in Blender world space, turned so its key light comes from the azimuth of
     ``sun_direction`` (Blender, the review sun's) turned KEY_TURN_DEGREES about the vertical:
 
@@ -257,7 +261,9 @@ def environment(source, path, sun_direction, width=2048, cache_dir=None):
     (nwo.viewer.environment.equirect_directions, rows top first), 'sun_direction': Blender unit vector towards the key,
     'sun_irradiance': pi x LIGHT (RGB), 'turn_degrees', 'metered': meter_environment of the probe before the light
     grid relights it (log2 luminance), 'light_grid': light_grid.world's record, or None when the
-    probe's level has no light grid, 'sha256': of the equirect}. With a light grid the equirect is the probe relit by it."""
+    probe's level has no light grid, 'sha256': of the equirect}. With a light grid the equirect is the probe relit by it.
+    ``key_elevation`` (degrees, a presentation choice, None keeps the atmosphere's) lowers or raises 'sun_direction' at its
+    azimuth; the equirect, and the sun the probe holds, are unchanged."""
     from nwo.viewer.environment import equirect_directions
     atm = read(source, path)
     if not atm['probe']:
@@ -270,6 +276,10 @@ def environment(source, path, sun_direction, width=2048, cache_dir=None):
     turn = math.atan2(key_b[1], key_b[0]) - math.atan2(target[1], target[0])
     # A Blender turn by -turn about Z is a game turn by -turn about Y (Blender z = game y; x, y = game x, -z).
     sun_b = game_to_blender(turn_about_up(key_game, -turn))
+    if key_elevation is not None:
+        e = math.radians(float(key_elevation))
+        flat = np.array([sun_b[0], sun_b[1]]) / math.hypot(sun_b[0], sun_b[1])
+        sun_b = np.array([flat[0] * math.cos(e), flat[1] * math.cos(e), math.sin(e)])
     faces = probe_faces(source, atm['probe'], cache_dir=cache_dir)
     dirs = equirect_directions(width, width // 2).astype(np.float64)
     equi = cube_sample(faces, turn_about_up(blender_to_game(dirs), turn)).astype(np.float32)

@@ -78,13 +78,14 @@ class ExportOptions:
     vertex_animation: bool = False   # bake vertex-program motion over shader time as morph-target frames (Rift Apart)
     scene: bool = False              # the .blend as a render-ready scene: review lighting, HDRI, camera, Render Region
     atmosphere: str = ''             # with scene: a Rift Apart atmosphere asset lights it instead (games.rcra.atmosphere)
+    key_elevation: float = 0.0       # with atmosphere: the key light's elevation in degrees (0: the atmosphere's own)
 
     def key(self):
         d = asdict(self)
         d.pop('blender'); d.pop('skip_existing')
         d['formats'] = sorted(d['formats']); d['clips'] = list(d['clips'])
         for name in ('cinematic', 'cinematic_only', 'borrowed', 'file_suffix', 'root_motion', 'performances',
-                     'layer_bases', 'vertex_animation', 'scene', 'atmosphere'):   # absent from keys of exports that predate them
+                     'layer_bases', 'vertex_animation', 'scene', 'atmosphere', 'key_elevation'):   # absent from keys of exports that predate them
             if not d[name]:
                 d.pop(name)
         if d['skeleton']:   # the default is left out, so keys of exports that predate the option still match
@@ -1125,7 +1126,7 @@ class ModelExporter:
                 written.append(materials_json.name)
             atmosphere = None
             if options.scene and options.atmosphere and 'blend' in options.formats:
-                atmosphere = self._atmosphere_bake(archive, options.atmosphere)
+                atmosphere = self._atmosphere_bake(archive, options.atmosphere, options.key_elevation or None)
                 notes.append(atmosphere['limitations'])
             written += self._blender_convert(folder, stem, doc, blob, needs_blender, options.blender,
                                              materials_json=translated[0] if translated else None,
@@ -1471,13 +1472,14 @@ class ModelExporter:
                 lines += ['Ke 1 1 1', 'map_Ke ' + save('emissive', m['emissive'])]
         (folder / f'{stem}.mtl').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
-    def _atmosphere_bake(self, archive, path):
+    def _atmosphere_bake(self, archive, path, key_elevation=None):
         """The lighting of Rift Apart atmosphere ``path`` for blender_convert.py --atmosphere: the probe turned so the key
         light comes from the review sun's azimuth, the key light and the tone-map adaptation (games.rcra.atmosphere)."""
         from nwo.games.rcra import atmosphere as A
         from nwo.viewer.environment import CACHE_DIR, environment_maps
         self.log(f'  lighting: atmosphere {path}')
-        env = A.environment(archive, path, environment_maps()['sun_direction'], cache_dir=CACHE_DIR)
+        env = A.environment(archive, path, environment_maps()['sun_direction'], cache_dir=CACHE_DIR,
+                            key_elevation=key_elevation)
         atm = env['atmosphere']
         record = dict(path=path, block_sha256=atm['sha256'], probe=atm['probe'], anchor=atm['anchor'],
                       range=atm['range'], key_light=A.key_light(atm).tolist(), key_azimuth=atm['key_azimuth'],

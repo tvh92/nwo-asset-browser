@@ -418,6 +418,13 @@ class AssetBrowser:
         self.atmosphere_row=ttk.Frame(lighting_group);self.atmosphere_row.grid(row=3,column=0,columnspan=2,sticky='w',pady=(2,0))
         atmosphere_label=ttk.Label(self.atmosphere_row,text=f'Atmosphere: Corson V day ({Path(DEFAULT_ATMOSPHERE).stem})')
         atmosphere_label.pack(side='left')
+        self.key_light_var=remember_var(self.tk.StringVar(value=self.KEY_LIGHTS[0]),'model.atmosphere_key',self.KEY_LIGHTS)
+        key_box=ttk.Combobox(self.atmosphere_row,textvariable=self.key_light_var,values=self.KEY_LIGHTS,state='readonly',width=14)
+        key_box.pack(side='left',padx=(8,0))
+        key_box.bind('<<ComboboxSelected>>',lambda _e:self._atmosphere_changed(),add='+')
+        tip("Key light elevation (a presentation choice). Game: the atmosphere's own, 45 degrees up. Frontal (low): 20 degrees up at the "
+            "same azimuth, so models that are wider than tall (shoulders, wings) do not shade themselves. The probe keeps the sun it "
+            'was captured with, so only the key light moves.',key_box)
         lighting_box.bind('<<ComboboxSelected>>',lambda _e:self._atmosphere_changed(),add='+')
         tip("The Rift Apart atmosphere that lights the model: atm_malinon_day, Corson V's Megalopolis by day. Its key light, "
             "environment probe and colour-correction LUT, with the game's auto-exposure metered from the level's probe, so every model gets the same exposure. The environment is "
@@ -1265,6 +1272,14 @@ class AssetBrowser:
         if own is None:own=self._atmosphere_loader=SourcePreviewLoader()
         return own._ensure_archive(root)
 
+    KEY_LIGHTS=('Game elevation','Frontal (low)')
+
+    def atmosphere_key_elevation(self):
+        """The key light elevation chosen for the Game atmosphere lighting in degrees, or None for the atmosphere's own."""
+        if self.key_light_var.get()!=self.KEY_LIGHTS[1]:return None
+        from nwo.games.rcra.atmosphere import FRONTAL_KEY_ELEVATION
+        return FRONTAL_KEY_ELEVATION
+
     def atmosphere_path(self):
         """The atmosphere asset the model is lit by, or '' when the lighting is not Game atmosphere."""
         if self.lighting_var.get()!=self.viewport.ATMOSPHERE_LIGHTING or not self.atmospheres_available:return ''
@@ -1276,8 +1291,9 @@ class AssetBrowser:
         if self.lighting_var.get()==self.viewport.ATMOSPHERE_LIGHTING and self.atmospheres_available:
             self.atmosphere_row.grid()
             from nwo.games.rcra.atmosphere import DEFAULT as path
-            if apply:self.viewport.set_atmosphere(path,self._atmosphere_archive)
-            else:self.viewport.atmosphere=dict(path=path,archive=self._atmosphere_archive)
+            key=self.atmosphere_key_elevation()
+            if apply:self.viewport.set_atmosphere(path,self._atmosphere_archive,key)
+            else:self.viewport.atmosphere=dict(path=path,archive=self._atmosphere_archive,key_elevation=key)
         else:self.atmosphere_row.grid_remove()
         options=getattr(self.app,'_options_changed',None)
         if apply and callable(options):options()

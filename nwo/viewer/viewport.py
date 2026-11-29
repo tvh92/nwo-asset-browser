@@ -70,7 +70,8 @@ def atmosphere_maps(spec):
         raise ValueError('no Rift Apart atmosphere chosen')
     archive = spec['archive']()
     review = E.environment_maps()
-    env = A.environment(archive, spec['path'], review['sun_direction'], width=1024, cache_dir=E.CACHE_DIR)
+    env = A.environment(archive, spec['path'], review['sun_direction'], width=1024, cache_dir=E.CACHE_DIR,
+                        key_elevation=spec.get('key_elevation'))
     equi = env['equirect']
     record = env['atmosphere']
     adapted = A.adapted_log2(env['metered'], record['anchor'], record['range'])
@@ -735,11 +736,12 @@ class ModelViewport(_TkFrame):
             return f"{maps['hdri']}: exposure {2 ** maps['exposure']:.2f} (EV {maps['adapted_ev']:.1f}, metered from the level probe)"
         return None
 
-    def set_atmosphere(self, path, archive):
+    def set_atmosphere(self, path, archive, key_elevation=None):
         """The Rift Apart atmosphere the "Game atmosphere" lighting shows (``archive``: a callable returning the open
-        source); its maps are read again when it is the lighting in use."""
-        spec = dict(path=path, archive=archive)
-        if self.atmosphere and self.atmosphere.get('path') == path:
+        source; ``key_elevation``: degrees, or None for the atmosphere's); its maps are read again when it is the
+        lighting in use."""
+        spec = dict(path=path, archive=archive, key_elevation=key_elevation)
+        if self.atmosphere and self.atmosphere.get('path') == path and self.atmosphere.get('key_elevation') == key_elevation:
             self.atmosphere = spec
             return
         self.atmosphere = spec

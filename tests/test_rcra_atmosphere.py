@@ -101,6 +101,8 @@ class ExportKeyTests(unittest.TestCase):
         from nwo.export.models import ExportOptions
         self.assertNotIn('atmosphere', ExportOptions(scene=True).key())
         self.assertEqual(ExportOptions(scene=True, atmosphere=A.DEFAULT).key()['atmosphere'], A.DEFAULT)
+        self.assertNotIn('key_elevation', ExportOptions(scene=True, atmosphere=A.DEFAULT).key())
+        self.assertEqual(ExportOptions(scene=True, atmosphere=A.DEFAULT, key_elevation=20.0).key()['key_elevation'], 20.0)
 
 
 @unittest.skipUnless(os.path.isfile(BLENDER), 'Blender is not installed')
@@ -189,6 +191,16 @@ class InstallTests(unittest.TestCase):
         self.assertLess(np.abs(grey.mean(1) - np.arange(33) / 32).max(), 0.15)
         self.assertGreater(grey[16, 0], grey[16, 1])   # warm9 lifts mid grey with a slight magenta lean (green lowest)
         self.assertGreater(lut[24, 8, 8, 0], 0.8)   # and saturates: red 0.75 goes to about 0.84
+
+    def test_frontal_key_keeps_the_azimuth_and_lowers_the_elevation(self):
+        sun = np.array([0.11468, -0.93279, 0.34168])
+        game = A.environment(self.source, A.DEFAULT, sun, width=256)
+        low = A.environment(self.source, A.DEFAULT, sun, width=256, key_elevation=A.FRONTAL_KEY_ELEVATION)
+        a, b = game['sun_direction'], low['sun_direction']
+        self.assertAlmostEqual(math.atan2(a[1], a[0]), math.atan2(b[1], b[0]), places=5)
+        self.assertAlmostEqual(float(b[2]), math.sin(math.radians(A.FRONTAL_KEY_ELEVATION)), places=5)
+        self.assertAlmostEqual(float(np.linalg.norm(b)), 1.0, places=5)
+        self.assertEqual(game['sha256'], low['sha256'])   # the probe is the same
 
     def test_environment_turns_the_key_to_the_review_sun(self):
         sun = np.array([0.11468, -0.93279, 0.34168])

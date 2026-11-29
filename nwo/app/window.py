@@ -839,6 +839,7 @@ class AssetBrowserApp:
                              textures=scene or self.export_textures_var.get(),
                              source_textures=not scene and self.export_dds_var.get(), scene=scene,
                              atmosphere=self.browser.atmosphere_path() if scene else "",
+                             key_elevation=(self.browser.atmosphere_key_elevation() or 0.0) if scene else 0.0,
                              animations="all" if animations else "none",
                              skeleton=self.export_skeleton_var.get(), attachments=self.export_attachments_var.get(),
                              lod=self.export_lod_var.get(), blender=self.blender_var.get().strip(),
