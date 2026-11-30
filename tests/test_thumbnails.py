@@ -88,7 +88,8 @@ class IndexTests(unittest.TestCase):
         self.assertFalse(again.is_current('bad', 192, 'h3'))          # retried once the source changes
         self.assertEqual(again.get('bad')['reason'], 'layout not decoded')
         self.assertEqual(len(again.get('worse')['reason']), 500)
-        self.assertEqual(th.missing_ids(again, ['bad', 'new', 'worse'], 192), ['new'])
+        # 'worse' has no source hash: the model was never read (missing from the renderer's index), so it is retried
+        self.assertEqual(th.missing_ids(again, ['bad', 'new', 'worse'], 192), ['new', 'worse'])
         with self.assertRaises(ValueError):
             index.record('x', 'fine')
 

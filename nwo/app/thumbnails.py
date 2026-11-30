@@ -103,9 +103,12 @@ class ThumbnailIndex:
         """True when the recorded outcome is still valid for this renderer version, size and source.
 
         ``source_hash`` None skips the source comparison (the browser does not hash archive bytes).
-        A recorded success also needs its PNG on disk."""
+        A recorded success also needs its PNG on disk. An outcome recorded without a source hash never read the model
+        (it was missing from the renderer's index, or its bytes did not read), so it is retried rather than trusted."""
         entry = self.models.get(model_id)
         if not entry or entry.get('renderer_version') != THUMBNAIL_VERSION or entry.get('size') != size:
+            return False
+        if not entry.get('source_hash'):
             return False
         if source_hash is not None and entry.get('source_hash') != source_hash:
             return False
