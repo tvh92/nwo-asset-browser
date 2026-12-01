@@ -1,6 +1,6 @@
 # PS3 games (Ratchet & Clank Future)
 
-The PS3 reader lives in `nwo/games/luna/` ("Luna" is Insomniac's PS3 engine). It reads a title folder of an RPCS3 install (`dev_hdd0/game/<title id>`) or a disc copy (`PS3_GAME`) in place: nothing is extracted, and nothing is written to the game folder. Tools of Destruction is supported. The other PS3 games are recognised and refused with a message.
+The PS3 reader lives in `nwo/games/luna/` ("Luna" is Insomniac's PS3 engine). It reads a title folder of an RPCS3 install (`dev_hdd0/game/<title id>`) or a disc copy (`PS3_GAME`) in place: nothing is extracted, and nothing is written to the game folder. Tools of Destruction and Quest for Booty, the two old-engine games, are supported, each as its own game. The new-engine games are recognised and refused with a message.
 
 The reader is a Python port of the reading half of [ReLunacy](https://github.com/VELD-Dev/ReLunacy) (GPL-3.0), the level editor for the Ratchet & Clank Future series and Resistance, at commit `d9457fb`. Each module names the ReLunacy files it follows. Its editor, level writer, importer, scripting and renderer are not ported. See [Credits](#credits).
 
@@ -11,17 +11,18 @@ The reader is a Python port of the reading half of [ReLunacy](https://github.com
 | Title | Result |
 | --- | --- |
 | Tools of Destruction (`NPUA80965` and the disc IDs) | Opens as the game `rcf_tod` |
-| Quest for Booty, A Crack in Time, All 4 One, Full Frontal Assault, Into the Nexus | "holds <game> (PS3), which this build cannot read yet" |
-| No `PARAM.SFO` | Tools of Destruction when the first level's archives hold an old-engine `main.dat` |
+| Quest for Booty (`NPUA80145`, `NPEA00088` and the other regions) | Opens as the game `rcf_qfb` |
+| A Crack in Time, All 4 One, Full Frontal Assault, Into the Nexus | "holds <game> (PS3), which this build cannot read yet" |
+| No `PARAM.SFO` | The game whose level folders are present (`cobalia`, `metropolis`, ... or `treasure_island`, `npc_island`, ...), when the first level's archives hold an old-engine `main.dat` |
 
-An emulator title folder never receives output: a folder under `dev_hdd0/game`, or one holding `PARAM.SFO`, counts as an install, so the default output root is `Documents\NWO Asset Browser\Tools of Destruction Output`. Output beside the title folder would show up in RPCS3 as a broken game.
+An emulator title folder never receives output: a folder under `dev_hdd0/game`, or one holding `PARAM.SFO`, counts as an install, so the default output root is `Documents\NWO Asset Browser\<game> Output`. Output beside the title folder would show up in RPCS3 as a broken game.
 
-### What Tools of Destruction supports
+### What the PS3 games support
 
-Capabilities `models`, `textures`, `export` and `animation`:
+Both games have the capabilities `models`, `textures`, `export` and `animation`:
 
 - **Supported:**
-  - Browsing every moby (animated and interactive models) and tie (static scenery) of the 20 levels.
+  - Browsing every moby (animated and interactive models) and tie (static scenery) of every level (20 in ToD, 5 in QfB).
   - The 3D model view, with the labelled material preview ([Materials](#materials-and-the-preview)) and each moby's own clips ([Animation](#animation)).
   - The Textures tab.
   - Model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender), with skeletons, skin weights and clips.
@@ -38,7 +39,7 @@ Capabilities `models`, `textures`, `export` and `animation`:
 | `packed/game/global_cached.psarc` | Configs, fonts, UI, level scripts and `built/levels/<level>/instances.lua` |
 | `EBOOT.BIN` | The executable (encrypted), which holds the fragment programs |
 
-The PSN release has no `debug.dat`: `packed/game/debug.psarc` holds only its toc. Prototype names therefore come from instances ([Names](#names)).
+Quest for Booty also ships loose debug files: `built/levels/<level>/debug.dat` per level and `built/game/debug.dat`. Tools of Destruction's PSN release has none (`packed/game/debug.psarc` holds only its toc), so its prototype names come from instances ([Names](#names)).
 
 ## PSARC
 
@@ -59,11 +60,11 @@ Reads are random access: only the blocks a range covers are inflated, and the la
 
 Every level carries its own copy of each moby and tie, indexed by position. `LunaSource` (`nwo/games/luna/source.py`) hashes each copy's geometry (record fields, mesh records without their level-specific material numbers and pointers, vertex and index bytes) and merges equal copies into one entry. A model is read from its first level's copy, and its Details list the levels that hold it. Ratchet (`mobys/HERO_Ratchet`) is one entry for 17 levels.
 
-| Over the 20 levels | |
-| --- | --- |
-| Level copies | 3,012 mobys and 2,048 ties (5,060) |
-| Entries after merging | 2,657: 768 mobys and 1,889 ties |
-| Moby entries named after a class / under `_placed` / under `_unplaced` | 514 / 85 / 169 |
+| | Tools of Destruction (20 levels) | Quest for Booty (5 levels) |
+| --- | --- | --- |
+| Level copies | 3,012 mobys and 2,048 ties | 569 mobys and 314 ties |
+| Entries after merging | 2,657: 768 mobys and 1,889 ties | 493: 276 mobys and 217 ties |
+| Names | Moby classes for 514, `_placed` 85, `_unplaced` 169; ties by level and index | All from debug.dat |
 
 ### Mobys
 
@@ -106,7 +107,17 @@ Not drawn: the second layer of two-layer meshes and its blend mask (noted per mo
 
 ### Names
 
-The retail files name neither mobys nor ties. A moby is named after the class of the instances that place it: `gameplay.dat` section 0x7340 has 0x48-byte records, with `+0x00` pointing to a small IGHW whose section 0x25200 starts with the u32 class number, and `+0x3C` holding the u16 moby index. Class names come from `nwo/games/luna/data/tod.classes`, ReLunacy's table taken from the game's own lookup-enum debug file. When several models share a class, each gets the commonest stem of its instances' names in `built/levels/<level>/instances.lua` (`B05_Rock_Wall` gives `Rock_Wall`), or a number. Instances without class data put their models under `mobys/_placed`. Mobys no instance places (spawned enemies, gadgets, cutscene props) are `mobys/_unplaced/<level>_<index>_<joints>j`. Ties are `ties/<level>/tie_<index>`.
+**Quest for Booty** names its assets in each level's `debug.dat` (ReLunacy `Loading/Readers/DebugReader.cs`), by their index in `main.dat`:
+
+| Section | Record | Names |
+| --- | --- | --- |
+| 0x9480 | 0x10 bytes: u64 id, name pointer | Mobys (`character/hero/ratchet`, `character/enemy/hunchback pirate`) |
+| 0x9280 | Same | Ties (`object/rock/viper_caverns/ja_vc_platforma`) |
+| 0x5D00 | 0x30 bytes: u64 id, name pointer, four u32 texture ids, four source texture path pointers (albedo, normal, expensive, detail) | Materials, and through their texture slots the textures (`ja_vc_stalagtite_c`) |
+
+The counts equal `main.dat`'s in every level; a level whose counts differ keeps the unnamed paths and says so in the index errors. Models are `mobys/<name>` and `ties/<name>` (spaces become `_`, and the source drive is dropped). Copies with one name but different geometry get `@<level>` (three ties). Textures and materials keep their numbered paths with the name appended: `textures/<level>/tex_<n>_<name>`, `materials/<level>/<n>_<name>`. Of 4,666 textures, 4,590 are named.
+
+**Tools of Destruction**'s PSN files name neither mobys nor ties. A moby is named after the class of the instances that place it: `gameplay.dat` section 0x7340 has 0x48-byte records, with `+0x00` pointing to a small IGHW whose section 0x25200 starts with the u32 class number, and `+0x3C` holding the u16 moby index. Class names come from `nwo/games/luna/data/tod.classes` (Quest for Booty's are in `qfb.classes`), ReLunacy's tables taken from the game's own lookup-enum debug file. When several models share a class, each gets the commonest stem of its instances' names in `built/levels/<level>/instances.lua` (`B05_Rock_Wall` gives `Rock_Wall`), or a number. Instances without class data put their models under `mobys/_placed`. Mobys no instance places (spawned enemies, gadgets, cutscene props) are `mobys/_unplaced/<level>_<index>_<joints>j`. Ties are `ties/<level>/tie_<index>`.
 
 ## Animation
 
@@ -199,8 +210,15 @@ The game's fragment programs are in its executable, not the level files, so the 
 python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --summary --verify
 ```
 
-`--verify` decodes every moby, tie, material, texture (resident and streamed) and non-additive clip of every level's own copy, and counts failures by cause. The reports are `summary.json` and `verify.json` under the output root. On the PSN release (`NPUA80965`) every one decodes: 3,012 mobys, 2,048 ties, 10,521 materials, 22,591 textures and 11,337 clips (833 more are additive).
+`--verify` decodes every moby, tie, material, texture (resident and streamed) and non-additive clip of every level's own copy, and counts failures by cause. The reports are `summary.json` and `verify.json` under the output root. Every one decodes on both PSN releases:
+
+| | Tools of Destruction (`NPUA80965`) | Quest for Booty (`NPUA80145`) |
+| --- | --- | --- |
+| Mobys / ties | 3,012 / 2,048 | 569 / 314 |
+| Materials | 10,521 | 1,985 |
+| Textures | 22,591 | 4,666 |
+| Clips (and additive, not played) | 11,337 (833) | 2,870 (390) |
 
 ## Credits
 
-The PS3 reader follows ReLunacy's code and the reverse engineering behind it. ReLunacy is by NefariousTechSupport (the original Lunacy) and VELD-Dev with its contributors. Its README credits chaoticgd (3D rendering), MilchRatchet (editor ideas from Replanetizer), PredatorCZ (InsomniaToolset, the basis of much of the format work) and Neigy/Fianshoo (texture, volume and trigger research). The Tools of Destruction class-name table (`nwo/games/luna/data/tod.classes`) is ReLunacy's, recovered from the game's own lookup-enum debug file. ReLunacy is GPL-3.0, as is this project.
+The PS3 reader follows ReLunacy's code and the reverse engineering behind it. ReLunacy is by NefariousTechSupport (the original Lunacy) and VELD-Dev with its contributors. Its README credits chaoticgd (3D rendering), MilchRatchet (editor ideas from Replanetizer), PredatorCZ (InsomniaToolset, the basis of much of the format work) and Neigy/Fianshoo (texture, volume and trigger research). The class-name tables (`nwo/games/luna/data/tod.classes` and `qfb.classes`) are ReLunacy's, recovered from the games' own lookup-enum debug files. ReLunacy is GPL-3.0, as is this project.

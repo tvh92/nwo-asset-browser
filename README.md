@@ -1,6 +1,6 @@
 # NWO Asset Browser
 
-A Windows desktop tool for browsing, viewing, rendering and exporting game assets, made by New Wiki Order (NWO) for wiki renders. It reads **Ratchet & Clank (PS4, 2016)** straight from the game's own archive, **Ratchet & Clank: Rift Apart** (the PS5 game, from its PC release) for models, textures, animation and model export, and **Ratchet & Clank Future: Tools of Destruction** (PS3, from an RPCS3 install or disc copy) for models, textures and model export; see [Rift Apart](#rift-apart) and [PS3 games](#ps3-games).
+A Windows desktop tool for browsing, viewing, rendering and exporting game assets, made by New Wiki Order (NWO) for wiki renders. It reads **Ratchet & Clank (PS4, 2016)** straight from the game's own archive, **Ratchet & Clank: Rift Apart** (the PS5 game, from its PC release) for models, textures, animation and model export, and **Ratchet & Clank Future: Tools of Destruction** and **Quest for Booty** (PS3, from an RPCS3 install or disc copy) for models, textures, animation and model export; see [Rift Apart](#rift-apart) and [PS3 games](#ps3-games).
 
 The features below are for R&C 2016, which is now in maintenance only; active development is on Rift Apart.
 
@@ -16,7 +16,7 @@ The features below are for R&C 2016, which is now in maintenance only; active de
 
 - **R&C 2016:** a dump of the game (CUSA01073 or another region), extracted so that the archive folder (`Image0`, with `toc`, `layout.csv` and the archive files) is on disk.
 - **Rift Apart:** the Steam PC install, the folder that holds `toc`, `dag` and `d\`. It is read in place, and nothing is written to it. Its GDeflate archives are decompressed with the install's own `dstoragecore.dll`.
-- **Tools of Destruction (PS3):** the game's title folder in an RPCS3 install (`dev_hdd0\game\NPUA80965` or your region's), or a disc copy's `PS3_GAME`. It is read in place, and nothing is written to it.
+- **Tools of Destruction, Quest for Booty (PS3):** the game's title folder in an RPCS3 install (`dev_hdd0\game\NPUA80965` and `NPUA80145`, or your region's), or a disc copy's `PS3_GAME`. It is read in place, and nothing is written to it.
 
 ## Rift Apart
 
@@ -24,7 +24,7 @@ Pick the Rift Apart install as **Source** and the browser switches to that game;
 
 ## PS3 games
 
-Pick a PS3 title folder as **Source**. Tools of Destruction is supported: every moby and tie of its 20 levels (one entry per model, however many levels hold it), the 3D view with each character's own animation clips, the Textures tab, and model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender) with skeletons, skin weights and clips. A character's bangles (armour sets, heads and other parts the game swaps) are its looks. The shading is a labelled preview from each material's albedo and normal map. Additive clips, levels and the other PS3 games are not available yet. The reader is a port of [ReLunacy](https://github.com/VELD-Dev/ReLunacy)'s. Details: [docs/ps3.md](docs/ps3.md).
+Pick a PS3 title folder as **Source**. Tools of Destruction and Quest for Booty are supported: every moby and tie of their levels (one entry per model, however many levels hold it), the 3D view with each character's own animation clips, the Textures tab, and model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender) with skeletons, skin weights and clips. A character's bangles (armour sets, heads and other parts the game swaps) are its looks. The shading is a labelled preview from each material's albedo and normal map. Quest for Booty's models, materials and textures carry the game's own names. Additive clips, levels and the other PS3 games are not available yet. The reader is a port of [ReLunacy](https://github.com/VELD-Dev/ReLunacy)'s. Details: [docs/ps3.md](docs/ps3.md).
 
 ## Requirements
 
@@ -111,7 +111,7 @@ Documentation:
 py -m unittest discover -s tests -t .
 ```
 
-Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, or `RCF_TOD_GAME` at the Tools of Destruction title folder. R&C 2016 is currently in maintenance only: its game-file tests need an extracted archive that is not on the development machine, so they skip.
+Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` at Quest for Booty's. R&C 2016 is currently in maintenance only: its game-file tests need an extracted archive that is not on the development machine, so they skip.
 
 ## Packaging
 
@@ -125,7 +125,7 @@ This project is licensed under the GNU General Public License v3.0; see [`LICENS
 
 - `third_party/ALERT/` (the `dat1lib` package only): [ALERT](https://github.com/Tkachov/ALERT) by Tkachov, GPL-3.0. See its `LICENSE.txt`. Used to read weapon config files for the research pipeline's V1/V5 weapon assemblies, and by `nwo/research/` for section-reader cross-checks and CRC hashing.
 - Rift Apart layouts follow ALERT's `dat1lib` and [RCRA-Forge](https://github.com/ROStudios25/RCRA-Forge) (GPL-3.0), as credited in [docs/rift-apart.md](docs/rift-apart.md); no RCRA-Forge code is included.
-- `nwo/games/luna/` (the PS3 reader) is a Python port of the reading code of [ReLunacy](https://github.com/VELD-Dev/ReLunacy) by NefariousTechSupport, VELD-Dev and contributors, GPL-3.0, and `nwo/games/luna/data/tod.classes` is ReLunacy's Tools of Destruction class-name table. The format research it rests on is credited in [docs/ps3.md](docs/ps3.md#credits).
+- `nwo/games/luna/` (the PS3 reader) is a Python port of the reading code of [ReLunacy](https://github.com/VELD-Dev/ReLunacy) by NefariousTechSupport, VELD-Dev and contributors, GPL-3.0, and `nwo/games/luna/data/tod.classes` and `qfb.classes` are ReLunacy's class-name tables. The format research it rests on is credited in [docs/ps3.md](docs/ps3.md#credits).
 - `third_party/opengnm/gcn_types.h`: opengnm, MIT. See its `LICENSE`. Provides the GCN opcode tables for the shader decoder.
 - `assets/lighting/golden_gate_hills_1k.exr`: a downscaled copy of *Golden Gate Hills* from [Poly Haven](https://polyhaven.com/a/golden_gate_hills), CC0.
 
