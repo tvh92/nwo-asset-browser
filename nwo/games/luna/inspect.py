@@ -1,0 +1,104 @@
+"""PS3 Luna-engine game evidence: index summary and a whole-game decode check.
+
+    python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --summary
+    python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --verify
+
+--verify decodes every moby, tie and texture of every level (each level's own copy, not only the merged one the browser
+shows) and every material record, and counts failures by cause. Results are JSON under the output root; nothing is
+written to the game folder.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import sys
+import time
+
+from nwo.common import write
+
+
+def summary(source):
+    index = source.index
+    models = index['models']
+    return dict(game=source.game_id, title=source.title.title, title_id=source.title.title_id, root=str(source.root),
+                levels=list(source.levels), types=source.type_counts(),
+                mobys=sum(1 for m in models if m['kind'] == 'moby'), ties=sum(1 for m in models if m['kind'] == 'tie'),
+                level_copies=sum(len(m['occurrences']) for m in models),
+                unplaced_mobys=sum(1 for m in models if m['path'].startswith('mobys/_unplaced/')),
+                warnings=source.warnings)
+
+
+def verify(source, log=print):
+    from nwo.games.luna import material as materials_mod
+    from nwo.games.luna import moby as moby_mod
+    from nwo.games.luna import texture as texture_mod
+    from nwo.games.luna import tie as tie_mod
+
+    def name(index):
+        return dict(path=f'm/{index}', name=str(index))
+    report = dict(levels={}, failures=Counter(), examples={})
+    started = time.perf_counter()
+    for level_name in source.levels:
+        level = source.level(level_name)
+        main = level.main
+        resident = texture_mod.resident_reader(main)
+
+        def level_read(file, offset, length):
+            return resident(offset, length) if file == 'main.dat#9650' else level.read(file, offset, length)
+        row = Counter()
+        checks = [('moby', moby_mod.count(main), lambda i: moby_mod.decode(level, i, name)),
+                  ('tie', tie_mod.count(main), lambda i: tie_mod.decode(level, i, name)),
+                  ('material', materials_mod.count(main), lambda i: materials_mod.record(main, i))]
+        refs = texture_mod.stream_refs(main)
+        descriptors = texture_mod.descriptors(main)
+        checks.append(('texture', len(descriptors), lambda i: texture_mod.decode(descriptors[i], level_read, None)))
+        has_stream = level.has('texstream.dat')
+        checks.append(('texture_hd', len(descriptors) if has_stream else 0,
+                       lambda i: texture_mod.decode(descriptors[i], level_read, refs.get(i))))
+        for kind, total, run in checks:
+            for i in range(total):
+                try:
+                    run(i)
+                    row[kind + '_ok'] += 1
+                except Exception as error:   # noqa: BLE001 - every failure is counted, none hides another
+                    cause = f'{kind}: {type(error).__name__}: {str(error)[:100]}'
+                    report['failures'][cause] += 1
+                    report['examples'].setdefault(cause, f'{level_name} {kind} {i}')
+                    row[kind + '_failed'] += 1
+        report['levels'][level_name] = dict(row)
+        log(f'{level_name}: ' + ', '.join(f'{k} {v}' for k, v in sorted(row.items())), flush=True)
+        level.release()
+    report['failures'] = dict(report['failures'].most_common())
+    report['seconds'] = round(time.perf_counter() - started, 1)
+    report['totals'] = dict(sum((Counter(r) for r in report['levels'].values()), Counter()))
+    return report
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog='python -m nwo.games.luna.inspect', description=__doc__.splitlines()[0])
+    parser.add_argument('--game', required=True, type=Path, help='the PS3 title folder (or its USRDIR / PS3_GAME)')
+    parser.add_argument('--output-root', required=True, type=Path, help='where the JSON reports go')
+    parser.add_argument('--summary', action='store_true')
+    parser.add_argument('--verify', action='store_true')
+    args = parser.parse_args(argv)
+    from nwo.games.luna.source import LunaSource
+    source = LunaSource(args.game, args.output_root / 'source', cache_dir=args.output_root / 'index')
+    try:
+        if args.summary or not args.verify:
+            data = summary(source)
+            write(args.output_root / 'summary.json', json.dumps(data, indent=2).encode())
+            print(json.dumps({k: v for k, v in data.items() if k != 'warnings'}, indent=2))
+        if args.verify:
+            data = verify(source)
+            write(args.output_root / 'verify.json', json.dumps(data, indent=2).encode())
+            print(json.dumps(dict(totals=data['totals'], failures=data['failures'], seconds=data['seconds']), indent=2))
+            return 1 if data['failures'] else 0
+    finally:
+        source.close()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

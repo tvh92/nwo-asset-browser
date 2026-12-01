@@ -1,0 +1,52 @@
+"""Old-engine (Tools of Destruction) materials and the labelled viewer preview built from them.
+
+Ported from ReLunacy (https://github.com/VELD-Dev/ReLunacy, GPL-3.0), by NefariousTechSupport, VELD-Dev and
+contributors: ``Loading/Shaders/ShaderMetadata.cs`` (``ShaderMetadataOld``), ``Loading/Shaders/RenderingMode.cs`` and
+``Loading/TextureShaderLoader.cs`` (``LoadShadersOld``).
+
+A material is one 0x80-byte record of main.dat section 0x5000 (meshes name it by index): four texture references
+(main.dat offsets of 0x5200 descriptors, 0 for none) at +0x00 albedo, +0x04 normal, +0x08 "expensive" (gloss and
+reflection data) and +0x0C detail; +0x10 the feature byte (ReLunacy's measured bits: 0x01 parallax, 0x02 gloss, 0x04
+reflection, 0x08 normal map, 0x10 detail map) and +0x11 the rendering mode (0 opaque, 1 overlay, 2 additive, 3 scunge,
+4 cutout, 5 soft edge, 6 blended, 7 baked only, 8 lit only; the blend behind each is read from the new engine's EBOOT
+and not confirmed for this game).
+
+The game's fragment programs are in its executable, not the level files, so the preview draws only the albedo and the
+normal map, labelled as such.
+"""
+from __future__ import annotations
+
+MATERIALS, MATERIAL_SIZE = 0x5000, 0x80
+SLOTS = ('albedo', 'normal', 'expensive', 'detail')
+MODES = {0: 'opaque', 1: 'overlay', 2: 'additive', 3: 'scunge', 4: 'cutout', 5: 'soft edge', 6: 'blended',
+         7: 'baked only', 8: 'lit only'}
+FEATURES = ((0x01, 'parallax'), (0x02, 'gloss'), (0x04, 'reflection'), (0x08, 'normal map'), (0x10, 'detail map'))
+PREVIEW_ROLES = {'albedo': '_c', 'normal': '_n'}
+RULE_KIND = 'tools of destruction preview'
+LIMITATION = ('Tools of Destruction preview: albedo and normal map only. The game\'s fragment programs live in its '
+              'executable, not the level files, so gloss, reflection, parallax, detail maps, baked lighting and the '
+              'blend mode are not drawn. ToD lights in gamma space (its samplers decode no sRGB), so the preview reads '
+              'the albedo as sRGB to show it as stored; the normal map\'s green direction is not confirmed.')
+
+
+def count(main):
+    return main.section(MATERIALS).count if MATERIALS in main else 0
+
+
+def record(main, index):
+    start, total = main.records(MATERIALS, MATERIAL_SIZE)
+    if not 0 <= index < total:
+        raise IndexError(f'Material {index} outside the level\'s {total} materials')
+    at = start + index * MATERIAL_SIZE
+    refs = main.unpack('4I', at)
+    flags, mode, klass = main.unpack('BBB', at + 0x10)
+    return dict(index=index, record=at, textures=dict(zip(SLOTS, refs)), flags=flags, mode=mode, klass=klass,
+                mode_name=MODES.get(mode, f'mode {mode}'),
+                features=[name for bit, name in FEATURES if flags & bit])
+
+
+def material_name(rec, texture_names):
+    """'<albedo texture name> · <mode>' or 'material <n>' when it has no albedo."""
+    albedo = texture_names.get(rec['textures']['albedo'])
+    base = albedo.rsplit('/', 1)[-1] if albedo else f'material {rec["index"]:04d}'
+    return base if rec['mode'] == 0 else f'{base} · {rec["mode_name"]}'
