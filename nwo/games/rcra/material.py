@@ -52,6 +52,8 @@ GLASS_LIMITATION = ('Rift Apart glass preview (graph gbl_arch_glass, traced to i
 LIMITATION = ('Rift Apart preview: base colour (slot ABDAD780) and normal (slot 7AE34E7A) only. The preview reads neither the '
               '_g map (F0 and gloss) nor the _m map (occlusion and masks) and runs no material graph, so gloss, metal, '
               'emission and blending are review values.')
+MISSING_LIMITATION = ('Material file not in the install: the model names it, but neither the toc nor the dag holds an asset at '
+                      'that path, so it has no textures or graph. The preview draws it untextured with review values.')
 
 
 def material_slots(data):
@@ -415,6 +417,11 @@ def _material_key(source, path):
     return keys[0] if len(keys) == 1 else None
 
 
+def _missing(source, path):
+    """True when the install holds no material at ``path`` (``_material_key`` is also None for an ambiguous path)."""
+    return not any(source.entries[k]['type'] == 'material' for k in source.resolve(path))
+
+
 def _graphs(source, key):
     """The material's graph paths: its dag references, else the one graph named in its string table (some materials name
     their graph by file name only, which the dag does not resolve), else none."""
@@ -604,7 +611,8 @@ def model_texture_list(source, materials):
 
 def material_rules(source, materials, translations=None):
     """{material path: {'graphs', 'rule_kind', 'rule', 'native_limitations'}}: every material gets the preview, except the
-    gbl_arch_glass ones, which get the decoded glass rule (GLASS_RULE_KIND)."""
+    gbl_arch_glass ones, which get the decoded glass rule (GLASS_RULE_KIND). A path the install does not hold (legacy test
+    materials, and some a model names but the game never shipped) says so (MISSING_LIMITATION)."""
     rules = {}
     for material in materials:
         path = material.get('path')
@@ -614,7 +622,8 @@ def material_rules(source, materials, translations=None):
         graphs = _graphs(source, key) if key is not None else []
         glass = ARCH_GLASS_GRAPH in graphs
         rules[path] = dict(graphs=graphs, rule_kind=GLASS_RULE_KIND if glass else RULE_KIND, rule=None,
-                           native_limitations=[GLASS_LIMITATION if glass else LIMITATION])
+                           native_limitations=[GLASS_LIMITATION if glass else MISSING_LIMITATION if _missing(source, path)
+                                               else LIMITATION])
     return rules
 
 

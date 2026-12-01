@@ -358,7 +358,14 @@ object, but the code that reads the tail was not found, and the animation code h
 refused (as in 2016, whose clips carry no additive flag).
 
 **Coverage.** Of the 23,317 installed clips, 21,377 are skeletal and all of them decode. The other 1,940 are not
-skeletal: custom-track clips and one camera-shake clip. No decoded clip uses the collapsed-rotation sentinel.
+skeletal and are refused:
+- **Custom tracks** (1,859): camera clips, with the custom-track sections.
+- **No joint base state** (81): the predefined camera shake and 80 clips that hold root motion and the path
+  section but no joints: clips a character plays while attached to
+  something else, such as Ratchet and Rivet riding the Agorian beast and the flying mount, Ratchet's portal zips and hoverboot
+  kicks, the pirates' turret and deck swab, and a monk's chair meditation. They name no joints, so the clip list shows them as not playing on the model.
+
+No decoded clip uses the collapsed-rotation sentinel.
 
 **Check.** On `amb_fish_01`, frame 0 of `Swimming_Idle` matches the model's rest S/Q/T with a median translation
 difference of 1.1e-4.
@@ -457,12 +464,17 @@ Clips are found through the dag, never by joint coverage alone:
 4. **Face performances** (3D view, or export with Face performances): the voice lines of the speaker whose face pose
    clip the model plays ([Face performances](#face-performances)).
 
-Each clip is still classified on its first frame, as in 2016. The clip list hides one that does not drive the
-skeleton. For example, `hero_ratchet.model` gets:
+Each clip is classified by its additive flag (built-header bit `0x40`, `RcraAnimationLibrary.clip_kind`), not by the
+2016 first-frame heuristic: a flagged clip is a layer. An unflagged clip is absolute when every joint its first frame
+drives is the model's; a clip that also drives another rig's joints keeps the heuristic's kind. The heuristic's ratio
+cut (0.05) hid flagged face and twitch layers whose ratio is 0.08 to 0.16, and listed a projectile's collapsed
+`Closed` pose as a layer. The clip list hides a clip that does not drive the skeleton. For example,
+`hero_ratchet.model` gets:
 
 - 1,380 animset clips from five animsets, among them `hero_rivet.animset`, which an actor pairs with the model.
 - 532 cutscene shots.
-- Of those 1,912 clips, 212 are additive layers, 38 are unplayable and 20 are copies.
+- Of those 1,912 clips, 215 are additive layers, 21 are unplayable and 20 are copies. The 21 hold no joints (mount
+  rides, portal zips, hoverboot kicks; see [Coverage](#clip-assets)).
 
 The clip notes take about 8 s to compute, off the Tk thread.
 
@@ -845,6 +857,8 @@ The viewer draws a labelled **Rift Apart preview** (`rule_kind 'rift apart previ
 - **Material graphs:** the preview translates no graph shader. Architecture glass keeps its hand decode (next section) as the fallback of the translated program. 1,474 graphs exist; 1,386 are bound by materials and 29 materials bind none.
 - **Gloss, metal, emission and blending:** these are review values, not game data.
 - **Fur shells:** the preview does not draw them; it takes a fur material's base colour and normal from its fur record. The translated fur program draws the shells ([Fur materials](#fur-materials)).
+
+**Material files not in the install.** Some models name a material path the install does not hold: legacy test materials under `shaders/test/` in the `legacy/rcn` props, and some a model names but the game never shipped (`wpn_Pyrociter` on a Pyrociter barrel, `gdgt_Hydrodisplacer_Main`, `pup_RCPS4_Indestructable_Crate` on a crate chunk). Neither the toc nor the dag holds them, so they have no textures or graph. The preview draws them untextured, and the material list says why (`MISSING_LIMITATION`). In a random sample of 550 models, 14 name such a material (25 paths).
 
 ### Architecture glass (`gbl_arch_glass`)
 
@@ -1617,7 +1631,8 @@ The model viewer's Shaded mode draws the translated programs (`nwo/games/rcra/vi
 | Inputs | UV0 and UV1, the world normal, the decoded tangent and the whole `TEXCOORD3.w` (attribute `aTangent`, skinned with the vertex, interpolated as the game's interpolant; render flag 0x10000 clear), the vertex colour, front face, and the view from `vTintViewOffset`. A mesh without a tangent stream gets the UV-derivative frame (`native_glsl.FRAME_HELPERS`). |
 | Textures | A sampled array slice as stored. Arrays with a run-time slice and 3D textures as the padded atlas of the Blender export, without mipmaps. A cube map as a GL cube map of its six stored faces (face k to `GL_TEXTURE_CUBE_MAP_POSITIVE_X + k`, rows top first), top mip, linear, seamless where the driver has it: D3D and GL share the face table, so `textureCube` along the game direction returns the D3D texel. Float data formats as `RGBA32F`. |
 | Lighting | Each review light (key, fill, preview) goes through the material's lighting class's own apply program: `lighting.direct`, emitted as the function `rcraLight` and called once per light ([Lighting classes](#lighting-classes)). Inputs are in game space: the world normal, `vTintViewOffset`, the view depth, and the light turned back from view space through `vNativeToView`. `LIGHT` is the rig colour / π, so the game's convention (diffuse = albedo × N·L × `LIGHT`) gives the rig's old balance. Key and fill keep the rig's diffuse scale. Ambient light under the Shared HDRI lighting is the class's own ([Ambient light](#ambient-light), `rcraGameAmbient`): its probe reads look up the review probe, a GL cube with all six levels, at the program's lod (`textureCubeLod`, `GL_ARB_shader_texture_lod`) along its direction turned into the environment's frame, and its BRDF lookup read takes the engine's table, linear and clamped. The probe is built on a worker thread; until it is ready, under the viewer rig, or without the extension, ambient light is the rig's, with the class-0 BRDF (GGX α = r⁴) and occlusion on ambient light only. Forward materials with their [own key light](#own-key-light) add colour(L, `LIGHT`) − colour per light, plus their [own ambient light](#own-ambient-light) (`rcraFwdAmbient`) once the review probe is ready, else the G-buffer surface's ambient light. An opaque material on a forward technique adds its unlit colour (`rcraUnlit`) after the lit terms, and its unlit colour gates its bloom as emission does. Statements that read no light are emitted once and shared. |
-| Blending | Forward materials draw in the float scene target, tested but not writing depth. A multiply pass scales what is behind by the background factor (blended: mix(1, B, α); additive: 1 + αB; modulate: the tint). B adds lit_background × the rig's diffuse light at the surface normal (`rcraDiffuse` with albedo 1 and no occlusion) for a material that lights the scene behind it. Then a colour pass adds the premultiplied colour, coverage blended over. A program in scene mode reads `BACKGROUND` from a copy of the frame taken before its batch (`_scene_copies`): scene-linear in the float scene target, display-referred otherwise. |
+| Blending | Forward materials draw in the float scene target, tested but not writing depth. A multiply pass scales what is behind by the background factor (blended: mix(1, B, α); additive: 1 + αB; modulate: the tint). B adds lit_background × the rig's diffuse light at the surface normal (`rcraDiffuse` with albedo 1 and no occlusion) for a material that lights the scene behind it. Then a colour pass adds the premultiplied colour, coverage blended over. A program in scene mode reads `BACKGROUND` from a copy of the frame taken before its batch (`_scene_copies`), on its own unit (31): scene-linear in the float scene target, display-referred otherwise. |
+| Texture units | A material binds up to 21 textures (`native_glsl.TEXTURE_UNITS`: units 0 to 15 less the bone and environment units, then 24 to 30). Units 16 to 23 stay with the level scene's maps and the ambient probe and BRDF lookup, so a 2016 program, which binds at most 14, keeps its units. 68 materials bind more than 14 (the Nefarious hologram tubes, Dimensional monks, snow-painted surfaces …) and drew the preview with 14 units; the most is 21, the Dimensional monk's face and body. |
 | Texture sizes | Programs that query a texture's size () get it from the full-resolution texture, as in the Blender export. Without it 143 materials failed in the viewer; with it 31 do (29 have no graph, 2 fail the G-buffer writer). |
 | Caching | The translation (`viewer_materials.translate`: recipes, blend, limitations, bindings, or the reason it fails) is kept across sessions in the source's translation disk cache, keyed by the material and graph bytes and `CODE_SHA256`: a hash of `CODE_FILES`, the modules a translation runs or reads constants from (the translator side of `games/rcra`, `sm5`, `dxbc`, `formats/texture`, `common` and `rcra_glsl`), so editing the model decoder, blend shapes or the browser keeps the cache. The asset readers are left out, since the key holds the bytes they return. `tests/test_translation_cache.py` traces a few translations and checks that every function that runs is keyed, and that every package module the keyed files import is keyed or listed in `NOT_TRANSLATION`. Within one translation the forward albedo and the own specular term share one forward split (`surface.shared_forward_split`), which dominates both: the stadium crowd's eyeball program takes about 10 s to split. Infinite and NaN constants are stored tagged. Atlases are kept per source (least recently used out past 256 MB), since materials share their texture arrays, and 8-bit atlases are built in bytes. |
 | Non-finite constants | Receipts resolve constant NaN by D3D rules (`surface.fold_nan`, as the Blender export does), since GLSL leaves min, max and clamp of NaN undefined. The inf and NaN constants that remain (a division by a zero profile value, a NaN in a select arm) are made at run time from a uniform that is never set, `rcraInf = 1 / uRcraZero` and `rcraNan = uRcraZero / uRcraZero`: GLSL 1.20 has no literal for them, and the compiler cannot fold a uniform. |

@@ -2438,6 +2438,7 @@ class ModelViewport(_TkFrame):
             self._gl.glBindTexture(self.GL_TEXTURE_2D, 0)
 
     RCRA_PROBE_UNIT, RCRA_BRDF_UNIT = 19, 20   # Rift Apart ambient light: the review probe cube and the BRDF lookup
+    RCRA_SCENE_UNIT = 31   # a translated forward program's copy of the scene behind (_draw_translated_forward)
 
     def _apply_rcra_ambient(self, u, receipt):
         """Bind the review probe and the engine's BRDF lookup for a Rift Apart receipt with an ``ambient`` recipe
@@ -2977,9 +2978,16 @@ class ModelViewport(_TkFrame):
         sh.glUniform1i(u['uBoneTex'], BONE_TEXTURE_UNIT)
         sh.glUniform1f(u['uBoneWidth'], float(4 * self._bone_count))
         sh.glUniform1i(u['uMode'], 2)
+        # The frame copy is taken before the material's textures are bound (_scene_copies uses the scene colour unit) and
+        # bound on its own unit: the scene units of the glass program are material units of a translated program.
+        copies = self._scene_copies() if forward.get('reads_scene') else None
         self._apply_material(u, entry, 2)
-        if forward.get('reads_scene'):
-            self._bind_scene_copies(u, self._scene_copies())
+        if copies:
+            sh.glUniform1i(u['uSceneColour'], self.RCRA_SCENE_UNIT)
+            sh.glUniform4f(u['uSceneDepthInfo'], *copies[2])
+            sh.glActiveTexture(self.GL_TEXTURE0 + self.RCRA_SCENE_UNIT)
+            gl.glBindTexture(self.GL_TEXTURE_2D, copies[0])
+            sh.glActiveTexture(self.GL_TEXTURE0)
         mode = forward.get('blend')
         separate = self._hdr_fns.get('glBlendFuncSeparate') if getattr(self, '_linear_output', False) else None
         zero, one, src_colour, one_minus_src_alpha = 0, 1, 0x0300, 0x0303

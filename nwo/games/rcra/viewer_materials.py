@@ -24,7 +24,7 @@ import numpy as np
 from nwo.games.rcra import blender_export as bexp, shaders as rshaders, surface as rsurface
 from nwo.viewer import rcra_glsl
 
-MAX_BINDINGS = 14   # nwo.viewer.native_glsl.TEXTURE_UNITS
+MAX_BINDINGS = 21   # len(nwo.viewer.native_glsl.TEXTURE_UNITS)
 CUBE_LIMITATION = ('Viewer: cube maps are the six stored faces in a GL cube map, looked up along the program\'s direction; '
                    'exact apart from filtering across face edges (GL seamless cube maps where the driver has them).')
 RGBA8, RGBA8_SRGB, GL_RGBA = 28, 29, 0x1908

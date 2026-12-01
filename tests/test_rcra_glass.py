@@ -162,6 +162,12 @@ class GlassEntryTests(unittest.TestCase):
         self.assertEqual(rules['m/plain.material']['rule_kind'], rmat.RULE_KIND)
         self.assertIn('Rift Apart glass', rule_text(rules['m/dome.material']))
         self.assertIn('gbl_arch_glass', rule_text(rules['m/dome.material']))
+        self.assertEqual(rules['m/plain.material']['native_limitations'], [rmat.LIMITATION])
+
+    def test_material_the_install_does_not_hold_is_labelled(self):
+        rules = rmat.material_rules(self.source, self.materials + [dict(index=2, path='m/gone.material', name='gone')])
+        self.assertEqual(rules['m/gone.material']['native_limitations'], [rmat.MISSING_LIMITATION])
+        self.assertEqual(rules['m/gone.material']['graphs'], [])
 
     def test_unreadable_graph_falls_back_to_the_preview(self):
         self.source.assets[rmat.ARCH_GLASS_GRAPH] = b'\0' * 80

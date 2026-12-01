@@ -13,8 +13,10 @@ from nwo.shaders.ir import DAG, compute
 from nwo.viewer.textures import TextureDiskCache
 
 EMITTER_VERSION = 10
-# Reserve vertex bone matrices (3) and shared environment lighting (6).
-TEXTURE_UNITS = (0, 1, 2, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15)
+# Reserve vertex bone matrices (3) and shared environment lighting (6); 16 to 23 are the level scene's (AO, shadow, display
+# table, light grid, probe volume) and the Rift Apart probe and BRDF lookup (19, 20), 31 the Rift Apart scene copy. Units 24
+# to 30 serve only programs with more than 14 textures (Rift Apart materials), so a 2016 program's units are unchanged.
+TEXTURE_UNITS = (0, 1, 2, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 24, 25, 26, 27, 28, 29, 30)
 
 
 def _literal(value):

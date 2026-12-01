@@ -24,8 +24,9 @@ by joint coverage alone:
 node of an offered animset's animation graph (``rcra.animation.driver_graph``) adds the layer under its child 1
 over the absolute clips under its child 0.
 
-Each found clip is still classified on its first frame; one that does not drive the skeleton is listed as
-unplayable. ``root_displacement`` gives a clip's root motion since its first frame, which ``clip_frames``
+Each found clip is classified by its built-header additive flag (``clip_kind``): a flagged clip is a layer, and an
+unflagged one absolute when its first frame drives this model's joints. One that does not drive the skeleton is listed
+as unplayable. ``root_displacement`` gives a clip's root motion since its first frame, which ``clip_frames``
 applies on request.
 """
 from __future__ import annotations
@@ -57,6 +58,8 @@ FOLDER_FIT = 0.5
 # Where an animset's clips may live for it to count as the model folder's own ('' is the folder itself).
 CLIP_FOLDERS = ('', 'animations/', 'animation/')
 FOLLOW = ('actor', 'config')
+LAYER = 'relative/additive-style layer'   # AnimationLibrary kinds (nwo.formats.clips.classify)
+ABSOLUTE = ('absolute skeletal', 'partial absolute skeletal')
 
 
 def _kind(path):
@@ -299,6 +302,28 @@ class RcraAnimationLibrary(AnimationLibrary):
 
     def _decode_clip(self, clip, first_frames=None):
         return decode_clip(self._bytes(clip), self.names, first_frames=first_frames, label=clip['name'])
+
+    def clip_kind(self, clip, frames):
+        """``AnimationLibrary.clip_kind`` with the clip's additive flag (built-header bit 0x40), which the game reads,
+        in place of the first-frame translation heuristic: a flagged clip is a layer. An unflagged clip that the heuristic
+        calls a layer or gives no verdict on (no child joint with a rest length, or a ratio between the thresholds) is
+        absolute when every joint it drives is this model's; one that drives other joints too belongs to another rig
+        and keeps the heuristic's kind. A clip that drives none of the model's joints stays unrelated."""
+        kind, evidence = super().clip_kind(clip, frames)
+        if kind == 'unrelated' or clip.get('source') == PERFORMANCE:
+            return kind, evidence
+        basis = 'Built-header additive flag (0x40), as the game reads it; the translation ratio is recorded, not used'
+        if clip.get('additive'):
+            return LAYER, dict(evidence, classification_basis=basis, classification_ambiguous=False, reason=None)
+        if kind in ABSOLUTE:
+            return kind, evidence
+        rows = {r['hash'] for r in self.rows}
+        driven = [r['hash'] for r in frames[0]] if frames else []
+        if driven and all(h in rows for h in driven):
+            matched = sum(h in rows for h in driven)
+            kind = 'absolute skeletal' if matched == len(self.rows) else 'partial absolute skeletal'
+            return kind, dict(evidence, classification_basis=basis, classification_ambiguous=False, reason=None)
+        return kind, evidence
 
     def with_performances(self):
         """Copy that also offers the model's face performances (``performance_sources``): one clip per voice line,

@@ -221,6 +221,28 @@ class RootMotionTests(unittest.TestCase):
         rotation, translation = library.root_displacement(0, 5)   # frames past the records keep the last one
         np.testing.assert_allclose(translation[4], [4, 0, 0], atol=1e-6)
 
+    def test_clip_kind_follows_the_additive_flag(self):
+        from nwo.games.rcra.clip_library import ABSOLUTE, LAYER, PERFORMANCE, RcraAnimationLibrary
+        library = RcraAnimationLibrary.__new__(RcraAnimationLibrary)
+        library.rows = [dict(hash=1, parent=-1, translation=[0, 0, 0]), dict(hash=2, parent=0, translation=[0, 1, 0]),
+                        dict(hash=3, parent=1, translation=[0, 1, 0])]
+
+        def frames(*joints):
+            return [[dict(hash=h, translation=t) for h, t in joints]]
+        short = frames((1, [0, 0, 0]), (2, [0, 0.08, 0]), (3, [0, 0.08, 0]))   # ratio 0.08: the heuristic gives no verdict
+        self.assertEqual(library.clip_kind(dict(additive=True), short)[0], LAYER)
+        self.assertEqual(library.clip_kind(dict(additive=False), short)[0], 'absolute skeletal')
+        collapsed = frames((1, [0, 0, 0]), (2, [0, 0, 0]))   # ratio 0: the heuristic's layer, a collapsed absolute pose
+        self.assertEqual(library.clip_kind(dict(additive=False), collapsed)[0], 'partial absolute skeletal')
+        root_only = frames((1, [0, 0, 0]))   # no child joint: no evidence
+        self.assertIn(library.clip_kind(dict(additive=False), root_only)[0], ABSOLUTE)
+        other_rig = frames((1, [0, 0, 0]), (9, [0, 1, 0]))   # drives a joint this rig lacks: another rig's clip
+        self.assertEqual(library.clip_kind(dict(additive=False), other_rig)[0], 'unsupported')
+        self.assertEqual(library.clip_kind(dict(additive=True), frames((9, [0, 1, 0])))[0], 'unrelated')
+        self.assertEqual(library.clip_kind(dict(additive=True, source=PERFORMANCE), short)[0], 'unsupported')
+        whole = frames((1, [0, 0, 0]), (2, [0, 1, 0]), (3, [0, 1, 0]))
+        self.assertEqual(library.clip_kind(dict(additive=False), whole)[0], 'absolute skeletal')
+
     def test_apply_root_motion_moves_the_whole_skeleton(self):
         from nwo.formats.skeleton import worlds
         from nwo.viewer.animation import apply_root_motion

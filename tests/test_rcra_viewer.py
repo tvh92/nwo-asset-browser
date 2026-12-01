@@ -457,6 +457,7 @@ class ViewportDrawTests(unittest.TestCase):
                 root.update()
                 if view._context_error or view._shading is None:
                     self.skipTest(view._context_error or 'no shading context')
+                view.ASYNC_LINKS = False   # link in the draw: a batch whose program is still linking is skipped
                 copies = []
                 real = view._scene_copies
                 view._scene_copies = lambda: copies.append(1) or real()

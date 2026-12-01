@@ -17,6 +17,22 @@ def translation(ir, albedo, f0, gloss, emission, normal=None, bindings=()):
                 normal=normal, texture_bindings=list(bindings))
 
 
+class TextureUnitTests(unittest.TestCase):
+    def test_material_units_avoid_every_reserved_unit(self):
+        from nwo.games.rcra.viewer_materials import MAX_BINDINGS
+        from nwo.levels import scene_effects
+        from nwo.viewer.native_glsl import TEXTURE_UNITS
+        from nwo.viewer.viewport import ModelViewport
+        self.assertEqual(MAX_BINDINGS, len(TEXTURE_UNITS))
+        self.assertEqual(len(set(TEXTURE_UNITS)), len(TEXTURE_UNITS))
+        self.assertEqual(TEXTURE_UNITS[:14], (0, 1, 2, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15))   # a 2016 program's units
+        reserved = {shading.BONE_TEXTURE_UNIT, shading.ENVIRONMENT_TEXTURE_UNIT, shading.GRADE_TEXTURE_UNIT,
+                    scene_effects.AO_UNIT, scene_effects.SHADOW_UNIT, *scene_effects.GRID_UNITS, *scene_effects.PROBE_UNITS,
+                    ModelViewport.RCRA_PROBE_UNIT, ModelViewport.RCRA_BRDF_UNIT, ModelViewport.RCRA_SCENE_UNIT}
+        self.assertFalse(reserved & set(TEXTURE_UNITS))
+        self.assertLess(max(TEXTURE_UNITS + (ModelViewport.RCRA_SCENE_UNIT,)), 32)
+
+
 class PortableSurfaceTests(unittest.TestCase):
     def test_uv_offset_repeat_alpha_and_sample_identity(self):
         ir=DAG();u=ir.node('input',kind='attribute',attribute=0,channel=0)

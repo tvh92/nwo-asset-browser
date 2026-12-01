@@ -331,12 +331,17 @@ class AnimationLibrary:
             if key not in self._kinds:
                 try:
                     start = self._decode_clip(clip, first_frames=1)
-                    self._kinds[key] = classify(self.rows, sample_transforms(start), clip.get('source') == 'cinematic2')[0]
+                    self._kinds[key] = self.clip_kind(clip, sample_transforms(start))[0]
                 except Exception:   # the full decode in pose() fails the same way
                     self._kinds[key] = 'unsupported'
             kind = self._kinds[key]
             notes.append('layer' if kind == 'relative/additive-style layer' else None if kind in PLAYABLE else 'unplayable')
         return notes
+
+    def clip_kind(self, clip, frames):
+        """(kind, evidence) of a clip from its sampled frames (only the first is read): the pipeline's ``classify``, with a
+        cutscene clip without translation evidence taken as absolute. A game whose clips record their kind overrides it."""
+        return classify(self.rows, frames, clip.get('source') == 'cinematic2')
 
     def _clip_digest(self, clip):
         """SHA-1 of a clip's bytes (copies of one clip share it), or None when its size is unknown."""
@@ -380,7 +385,7 @@ class AnimationLibrary:
         entry = self.clips[index]
         clip = self._decode_clip(entry)
         frames = sample_transforms(clip)
-        kind, _evidence = classify(self.rows, frames, entry.get('source') == 'cinematic2')
+        kind, _evidence = self.clip_kind(entry, frames)
         if kind not in PLAYABLE:
             raise NotPlayable(f"'{entry['name']}' is {kind}; it does not drive this model's skeleton")
         if kind == 'relative/additive-style layer' and base is not None:
