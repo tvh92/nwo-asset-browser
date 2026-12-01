@@ -24,6 +24,7 @@ from nwo.common import sha
 from nwo.games.luna.geometry import FORMAT0, SCHEMA, mesh_dict, normalised, packed_vectors, triangles, uvs_of
 
 TIES, TIE_SIZE, MESH_SIZE = 0x3400, 0x80, 0x40
+WIDE_TIE_SIZE = 0x90   # All 4 One and later: four more words after +0x80, the fields above unmoved
 VERTICES, INDICES = 0x9000, 0x9100
 NEW_VERTICES, NEW_INDICES = 0x3000, 0x3200
 
@@ -33,10 +34,12 @@ def count(main):
 
 
 def record(main, index):
-    start, total = main.records(TIES, TIE_SIZE)
-    if not 0 <= index < total:
-        raise IndexError(f'Tie {index} outside the level\'s {total} ties')
-    at = start + index * TIE_SIZE
+    section = main.section(TIES)
+    if section.length not in (TIE_SIZE, WIDE_TIE_SIZE):
+        raise ValueError(f'{main.label}: section 0x{TIES:X} stride 0x{section.length:X}, expected 0x80 or 0x90')
+    if not 0 <= index < section.count:
+        raise IndexError(f'Tie {index} outside the {section.count} ties')
+    at = section.offset + index * section.length
     meshes_at = main.u32(at)
     mesh_count = main.unpack('B', at + 0x0F)[0]
     buffer_start, buffer_size = main.unpack('II', at + 0x14)

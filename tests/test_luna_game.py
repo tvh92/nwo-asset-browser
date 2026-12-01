@@ -1,8 +1,8 @@
 """The PS3 games through the game seam: detection, the output guard, the records, and real-game reads.
 
 The real-game tests read RCF_TOD_GAME (Tools of Destruction's NPUA80965 title folder of an RPCS3 install, or a disc
-copy's PS3_GAME), RCF_QFB_GAME (Quest for Booty's NPUA80145) and RCF_ACIT_GAME (A Crack in Time's NPUA80966), and
-skip without them.
+copy's PS3_GAME), RCF_QFB_GAME (Quest for Booty's NPUA80145) RCF_ACIT_GAME (A Crack in Time's NPUA80966) and
+RCF_A4O_GAME (All 4 One's NPUA80695), and skip without them.
 """
 import os
 import tempfile
@@ -13,13 +13,14 @@ from unittest.mock import patch
 import numpy as np
 
 from nwo import games
-from nwo.games import RCF_ACIT, RCF_QFB, RCF_TOD
+from nwo.games import RCF_A4O, RCF_ACIT, RCF_QFB, RCF_TOD
 from nwo.games.base import is_installed_game
 from tests.test_luna_formats import build_sfo
 
 GAME_FOLDER = os.environ.get('RCF_TOD_GAME', '')
 QFB_FOLDER = os.environ.get('RCF_QFB_GAME', '')
 ACIT_FOLDER = os.environ.get('RCF_ACIT_GAME', '')
+A4O_FOLDER = os.environ.get('RCF_A4O_GAME', '')
 
 
 def _ps3_title(root, title, title_id):
@@ -50,10 +51,15 @@ class SeamTests(unittest.TestCase):
         folder = _ps3_title(self.root, 'Ratchet & Clank Future: A Crack In Time', 'NPUA80966')
         self.assertIs(games.detect(folder), RCF_ACIT)
 
+    def test_all_4_one_is_its_own_game(self):
+        for title_id in ('NPUA80695', 'NPEA00356'):
+            folder = _ps3_title(self.root / title_id, 'Ratchet & Clank: All 4 One (Digital)', title_id)
+            self.assertIs(games.detect(folder), RCF_A4O)
+
     def test_other_ps3_games_say_they_are_not_supported_yet(self):
-        folder = _ps3_title(self.root, 'Ratchet & Clank: All 4 One', 'NPUA80695')
+        folder = _ps3_title(self.root, 'Ratchet & Clank: Into the Nexus', 'NPUA80908')
         self.assertFalse(RCF_TOD.detect(folder))
-        with self.assertRaisesRegex(ValueError, 'All 4 One'):
+        with self.assertRaisesRegex(ValueError, 'Into the Nexus'):
             games.detect(folder)
 
     def test_output_never_goes_beside_an_emulator_title_folder(self):
@@ -277,3 +283,30 @@ class RealCrackInTimeTests(unittest.TestCase):
         self.assertEqual(decoded['joint_count'], 0)
         texture = self.source.entries[self.source.ids_of_type('texture')[0]]['path']
         self.assertTrue(RCF_ACIT.load_texture(self.source, texture, hd=True)['pixels'])
+
+
+@unittest.skipUnless(A4O_FOLDER, 'RCF_A4O_GAME is not set')
+class RealAll4OneTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.game, cls.source = games.open_source(A4O_FOLDER, Path(cls.tmp.name) / 'out', None)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.source.close()
+        cls.tmp.cleanup()
+
+    def test_wide_tie_records_and_a_clip(self):
+        self.assertIs(self.game, RCF_A4O)
+        self.assertEqual(self.source.index['errors'], [])   # its 0x90-byte tie records read
+        ties = [self.source.entries[k]['path'] for k in self.source.ids_of_type('model')
+                if self.source.entries[k]['path'].startswith('ties/')]
+        self.assertGreater(len(ties), 1000)
+        decoded, _ = RCF_A4O.decode_model(self.source, self.source.resolve(ties[0])[0], ties[0], True)
+        self.assertTrue(decoded['meshes'])
+        path = 'mobys/character/hero/ratchet_nc1'
+        library = RCF_A4O.animation_library(self.source, b'', path)
+        names = [c['name'] for c in library.clips]
+        pose = library.pose(names.index('ratchet_stand_idle'))
+        self.assertTrue(pose['frames'] and np.all(np.isfinite(pose['frames'][0])))

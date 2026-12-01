@@ -2,7 +2,8 @@
 
 The reader lives in ``nwo.games.luna`` (ported from ReLunacy, GPL-3.0; see docs/ps3.md). It reads an RPCS3 install
 (``dev_hdd0/game/<title id>``) or a disc copy (``PS3_GAME``) in place. Tools of Destruction and Quest for Booty (the old
-engine) and A Crack in Time (the new engine) are supported; the later games are recognised and refused with a message.
+engine), A Crack in Time and All 4 One (the new engine) are supported; the later games are recognised and refused
+with a message.
 """
 from __future__ import annotations
 
@@ -31,10 +32,11 @@ QFB = Title('rcf_qfb', 'Quest for Booty', frozenset({'NPUA80145', 'NPEA00088', '
 ACIT = Title('rcf_acit', 'A Crack in Time',
              frozenset({'NPUA80966', 'BCUS98124', 'BCES00511'}),
              'crack in time', frozenset({'axiom_city', 'zolar_forest', 'great_clock_a', 'krell_canyon'}), '', new_engine=True)
-TITLES = (TOD, QFB, ACIT)
+A4O = Title('rcf_a4o', 'All 4 One', frozenset({'NPUA80695', 'NPEA00356', 'BCUS98243', 'BCES01141'}), 'all 4 one',
+            frozenset({'crumbler', 'luminopolis', 'terawatt', 'polar_sea'}), '', new_engine=True)
+TITLES = (TOD, QFB, ACIT, A4O)
 # The later new-engine games, not readable yet.
-OTHER_LUNA_TITLES = {'All 4 One': 'All 4 One',
-                     'Full Frontal Assault': 'Full Frontal Assault', 'Into the Nexus': 'Into the Nexus'}
+OTHER_LUNA_TITLES = {'Full Frontal Assault': 'Full Frontal Assault', 'Into the Nexus': 'Into the Nexus'}
 
 
 def _title(folder):
@@ -126,4 +128,5 @@ def _record(spec):
 GAME_TOD = _record(TOD)
 GAME_QFB = _record(QFB)
 GAME_ACIT = _record(ACIT)
+GAME_A4O = _record(A4O)
 GAME = GAME_TOD   # the first PS3 game; kept for callers that name one
