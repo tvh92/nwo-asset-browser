@@ -479,7 +479,7 @@ class CapabilityGatingTests(unittest.TestCase):
         self.assertEqual(tips[id(self.animation)], self.HELP['animations'])
         self.assertFalse(app._pipeline_backend())
 
-    def test_tools_of_destruction_offers_models_textures_and_export_only(self):
+    def test_tools_of_destruction_offers_models_textures_export_and_animation(self):
         from nwo.games import RCF_TOD
         app = self.app
         app._apply_game(RCF_TOD)
@@ -490,7 +490,7 @@ class CapabilityGatingTests(unittest.TestCase):
             self.assertEqual(tips[id(self.buttons[kind])], 'Not yet available for Tools of Destruction')
         for kind in ('Model', 'Texture'):
             self.assertFalse(self.buttons[kind].instate(['disabled']), kind)
-        self.assertEqual(tips[id(self.animation)], 'Not yet available for Tools of Destruction')   # no clips yet
+        self.assertEqual(tips[id(self.animation)], self.HELP['animations'])   # its mobys' own clips
         self.assertEqual(self.tonemaps, [RCF_TOD.display_tonemap])
         self.assertEqual(self.atmospheres, [False])
         self.assertTrue(app._pipeline_backend())   # its models come from its own index

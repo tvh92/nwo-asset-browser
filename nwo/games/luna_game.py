@@ -84,10 +84,11 @@ def list_models(folder, output, progress=None):
         source.close()
 
 
-# Browse, the 3D model view, the Textures tab and model export (with skeletons and skin weights). Materials are a
-# labelled albedo + normal preview; clips, levels and the game's shaders are not decoded yet.
+# Browse, the 3D model view with clip playback, the Textures tab and model export (with skeletons, skin weights and
+# clips). Materials are a labelled albedo + normal preview; additive clips, levels and the game's shaders are not
+# decoded yet.
 GAME = Game(id='rcf_tod', title='Tools of Destruction', detect=detect, open_source=open_source,
-            capabilities=frozenset({'models', 'textures', 'export'}),
+            capabilities=frozenset({'models', 'textures', 'export', 'animation'}),
             hooks=dict(list_models=list_models,
                        **{name: _hook(name) for name in ('decode_model', 'material_textures', 'model_texture_list',
                                                          'material_rules', 'effect_preview', 'texture_header',

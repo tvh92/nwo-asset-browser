@@ -308,34 +308,87 @@ def _decompose(matrix):
     return [float(x) for x in scale], [float(x) for x in quat], [float(x) for x in translation]
 
 
-class LunaSkeletonLibrary:
-    """An ``AnimationLibrary``-shaped rig without clips: rows (local rest transforms from the world binds) and the
-    stored inverse binds."""
+def _rest_rows(skeleton):
+    """Joint rows (the local rest transform of each joint: its parent's inverse world bind times its world bind)."""
+    rows = []
+    binds = skeleton['binds']
+    for joint in skeleton['joints']:
+        parent = joint['parent']
+        local = np.linalg.inv(binds[parent]) @ binds[joint['index']] if parent >= 0 else binds[joint['index']]
+        scale, quat, translation = _decompose(local)
+        rows.append(dict(name=joint['name'], hash=f'0x{joint["index"]:08X}', parent=parent, flags=joint['flags'],
+                         scale=scale, rotation_xyzw=quat, translation=translation))
+    return rows
 
-    def __init__(self, skeleton):
-        self.rows, self.inverse, self.clips, self.animset_data = [], [], [], {}
-        self.inheritance = self.rest_inheritance = 'full'
-        self.names = {}
-        self.retarget, self._kinds = {}, {}
-        binds = skeleton['binds']
-        for joint in skeleton['joints']:
-            parent = joint['parent']
-            local = np.linalg.inv(binds[parent]) @ binds[joint['index']] if parent >= 0 else binds[joint['index']]
-            scale, quat, translation = _decompose(local)
-            name_hash = f'0x{joint["index"]:08X}'
-            self.rows.append(dict(name=joint['name'], hash=name_hash, parent=parent, flags=joint['flags'],
-                                  scale=scale, rotation_xyzw=quat, translation=translation))
-            self.names[joint['index']] = joint['name']
+
+def _library_base():
+    from nwo.viewer.animation import AnimationLibrary
+    return AnimationLibrary
+
+
+class LunaAnimationLibrary(_library_base()):
+    """``AnimationLibrary`` over a Tools of Destruction moby: its rig and its 0xF000 clips (nwo.games.luna.animation).
+
+    The rows are the local rest transforms of the world binds and ``inverse`` the stored inverse binds. Clip worlds
+    leave a joint with flag bit 0 out of its parent's scale ('segment_scale_compensation_bit0'), as ReLunacy's player
+    does; additive/partial clips are listed but not played (their composition is not decoded)."""
+
+    def __init__(self, skeleton, main=None, record=None, clips=True):
+        self.rows = _rest_rows(skeleton)
         self.inverse = [np.array(m) for m in skeleton['inverse_binds']]
+        self.names = {int(r['hash'], 16): r['name'] for r in self.rows}
+        self.inheritance = self.rest_inheritance = 'full'
+        self.clips, self.animset_data, self.retarget, self._kinds = [], {}, {}, {}
+        self.skeleton, self.main, self._frames = skeleton, main, {}
+        self.rest_scales = np.array([r['scale'] for r in self.rows], np.float64)
+        if not clips or main is None or record is None:
+            return
+        from nwo.games.luna import animation
+        seen = {}
+        for clip in animation.moby_clips(main, record):
+            seconds = clip['frames'] / clip['fps'] if clip['fps'] > 0 else None
+            self.clips.append(dict(animset='moby', offset=clip['pointer'], size=None, name=clip['name'],
+                                   seconds=seconds, source='animset', record=clip,
+                                   duplicate=clip['pointer'] in seen))
+            seen.setdefault(clip['pointer'], len(self.clips) - 1)
+        self.animset_data = {'moby': b''} if self.clips else {}
+        # ReLunacy's player reads joint flag bit 0 as "does not inherit its parent's scale" (not confirmed in the game).
+        if any(r['flags'] & 1 for r in self.rows):
+            self.inheritance = 'segment_scale_compensation_bit0'
 
-    def labels(self):
-        return []
+    def _reference_frame(self, clip):
+        """The clip's reference pose (no frame tracks) as sampled rows."""
+        from nwo.games.luna import animation
+        q, t, s = animation.decode(self.main, clip, self.skeleton, self.rest_scales, reference_only=True)[0]
+        return self._rows(q, t, s)
 
-    def clip_seconds(self):
-        return []
+    def _rows(self, q, t, s):
+        return [dict(hash=r['hash'], rotation_xyzw=q[j].tolist(), translation=t[j].tolist(), scale=s[j].tolist())
+                for j, r in enumerate(self.rows)]
 
     def clip_notes(self):
-        return {}
+        return ['duplicate' if c['duplicate'] else 'unplayable' if c['record']['additive'] else None
+                for c in self.clips]
+
+    def clip_kind(self, clip, frames):
+        return ('relative/additive-style layer' if clip['record']['additive'] else 'absolute skeletal'), 'clip flags'
+
+    def clip_frames(self, index, root_motion=False, base=None):
+        from nwo.games.luna import animation
+        from nwo.viewer.animation import NotPlayable
+        entry = self.clips[index]
+        clip = entry['record']
+        if clip['additive']:
+            raise NotPlayable(f"'{entry['name']}' is an additive/partial clip; its composition is not decoded")
+        frames = self._frames.get(index)
+        if frames is None:
+            try:
+                sampled = animation.decode(self.main, clip, self.skeleton, self.rest_scales)
+            except ValueError as error:
+                raise NotPlayable(str(error)) from None
+            frames = self._frames[index] = [self._rows(q, t, s) for q, t, s in sampled]
+        meta = dict(sample_rate_fps=clip['fps'] or 30.0, frame_count=clip['frames'], looping=clip['looping'])
+        return dict(name=entry['name'], metadata=meta), 'absolute skeletal', frames
 
     def with_cinematic(self, *_args, **_kwargs):
         return self
@@ -345,18 +398,17 @@ class LunaSkeletonLibrary:
 
 
 def animation_library(source, model_bytes, model_path, clips=True):
-    """The rig of a decoded moby (no clips are decoded yet)."""
-    skeleton = source.__dict__.get('_luna_skeletons', {}).get(model_path)
+    """The rig and clips of a moby (``clips=False``: the rig only)."""
+    key = source.resolve(model_path)
+    if not key:
+        raise KeyError(model_path)
+    info = source.model(key[0])
+    if info['kind'] != 'moby':
+        raise ValueError(f'{model_path} is a tie: it has no skeleton')
+    level_name, index = info['occurrences'][0]
+    main = source.level(level_name).main
+    record = moby_mod.record(main, index)
+    skeleton = moby_mod.skeleton(main, record)
     if skeleton is None:
-        key = source.resolve(model_path)
-        if not key:
-            raise KeyError(model_path)
-        info = source.model(key[0])
-        if info['kind'] != 'moby':
-            raise ValueError(f'{model_path} is a tie: it has no skeleton')
-        level_name, index = info['occurrences'][0]
-        main = source.level(level_name).main
-        skeleton = moby_mod.skeleton(main, moby_mod.record(main, index))
-        if skeleton is None:
-            raise ValueError(f'{model_path} has no skeleton')
-    return LunaSkeletonLibrary(skeleton)
+        raise ValueError(f'{model_path} has no skeleton')
+    return LunaAnimationLibrary(skeleton, main, record, clips=clips)

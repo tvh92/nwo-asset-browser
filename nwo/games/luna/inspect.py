@@ -4,7 +4,7 @@
     python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --verify
 
 --verify decodes every moby, tie and texture of every level (each level's own copy, not only the merged one the browser
-shows) and every material record, and counts failures by cause. Results are JSON under the output root; nothing is
+shows), every material record and every non-additive clip of every moby, and counts failures by cause. Results are JSON under the output root; nothing is
 written to the game folder.
 """
 from __future__ import annotations
@@ -31,6 +31,7 @@ def summary(source):
 
 
 def verify(source, log=print):
+    from nwo.games.luna import animation
     from nwo.games.luna import material as materials_mod
     from nwo.games.luna import moby as moby_mod
     from nwo.games.luna import texture as texture_mod
@@ -54,6 +55,23 @@ def verify(source, log=print):
         refs = texture_mod.stream_refs(main)
         descriptors = texture_mod.descriptors(main)
         checks.append(('texture', len(descriptors), lambda i: texture_mod.decode(descriptors[i], level_read, None)))
+        clips = []   # (moby index, clip record) of every non-additive clip, each pointer once
+        seen = set()
+        for index in range(moby_mod.count(main)):
+            rec = moby_mod.record(main, index)
+            for clip in animation.moby_clips(main, rec) if rec['skeleton'] else []:
+                row['clip_additive'] += clip['additive'] and clip['pointer'] not in seen
+                if not clip['additive'] and clip['pointer'] not in seen:
+                    clips.append((index, clip))
+                seen.add(clip['pointer'])
+
+        def decode_clip(i):
+            index, clip = clips[i]
+            from nwo.games.luna.hooks import _rest_rows
+            skeleton = moby_mod.skeleton(main, moby_mod.record(main, index))
+            scales = [r['scale'] for r in _rest_rows(skeleton)]
+            return animation.decode(main, clip, skeleton, scales)
+        checks.append(('clip', len(clips), decode_clip))
         has_stream = level.has('texstream.dat')
         checks.append(('texture_hd', len(descriptors) if has_stream else 0,
                        lambda i: texture_mod.decode(descriptors[i], level_read, refs.get(i))))

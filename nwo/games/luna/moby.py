@@ -114,8 +114,12 @@ def skeleton(main, rec):
     def matrices(at):
         raw = np.frombuffer(main.data, '>f4', count_ * 16, at).astype(np.float64).reshape(count_, 4, 4)
         return np.transpose(raw, (0, 2, 1))   # row-vector (translation in the last row) -> column-vector
+    reference_at = main.u32(pointer + 0x14)
+    reference = (np.frombuffer(main.data, '>i2', count_ * 3, reference_at).astype(np.int64).reshape(count_, 3)
+                 if reference_at else np.zeros((count_, 3), np.int64))
     return dict(joints=joints, root=root, binds=matrices(binds_at), inverse_binds=matrices(inverse_at),
-                shifts=dict(scale=shifts[0], rotation=shifts[1], translation=shifts[2]))
+                shifts=dict(scale=shifts[0], rotation=shifts[1], translation=shifts[2]),
+                reference_translations=reference, has_reference_translations=bool(reference_at))
 
 
 def _skin(rec_mesh, records, palette, joint_count):

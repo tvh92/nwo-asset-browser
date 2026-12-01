@@ -55,8 +55,8 @@ class SeamTests(unittest.TestCase):
         self.assertFalse(is_installed_game(self.root))
 
     def test_record(self):
-        self.assertEqual(RCF_TOD.capabilities, {'models', 'textures', 'export'})
-        self.assertTrue(RCF_TOD.has_animation_library())   # the rig for a skinned export; no clips yet
+        self.assertEqual(RCF_TOD.capabilities, {'models', 'textures', 'export', 'animation'})
+        self.assertTrue(RCF_TOD.has_animation_library())   # each moby's own clip list
         self.assertEqual(RCF_TOD.window_title, 'NWO Asset Browser — Tools of Destruction')
         self.assertIn(RCF_TOD.display_tonemap, ('ACES fit', 'Khronos PBR Neutral'))
 
@@ -106,6 +106,21 @@ class RealGameTests(unittest.TestCase):
         self.assertEqual(len(rest), 281)
         error = max(float(np.abs(w @ inv - np.eye(4)).max()) for w, inv in zip(rest, library.inverse))
         self.assertLess(error, 1e-4)
+
+    def test_clips_play_on_the_rig(self):
+        library = RCF_TOD.animation_library(self.source, b'', 'mobys/HERO_Ratchet')
+        names = [c['name'] for c in library.clips]
+        self.assertIn('ratchet_stand_idle', names)
+        notes = library.clip_notes()
+        self.assertTrue(any(n == 'unplayable' for n in notes))   # additive clips are listed, not played
+        clip, kind, frames = library.clip_frames(names.index('ratchet_forward_run'))
+        self.assertEqual((kind, clip['metadata']['sample_rate_fps'], len(frames)), ('absolute skeletal', 30.0, 20))
+        pose = library.pose(names.index('ratchet_forward_run'))
+        self.assertEqual(len(pose['frames']), 20)
+        self.assertTrue(all(np.all(np.isfinite(f)) for f in pose['frames']))
+        from nwo.viewer.animation import NotPlayable
+        with self.assertRaises(NotPlayable):
+            library.clip_frames(notes.index('unplayable'))
 
     def test_a_tie_decodes(self):
         path = 'ties/cobalia/tie_005'
