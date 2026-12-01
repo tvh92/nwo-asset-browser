@@ -2,10 +2,11 @@
 
 A Windows desktop tool, made for New Wiki Order (NWO) wiki renders, that reads game files directly (Ratchet & Clank games now; more games later): an asset browser with an interactive 3D model, level and Flash UI viewer, plus exporters (glTF/GLB/OBJ, FBX/USD/.blend through Blender, and a validated research Blender pipeline). The code is the Python package `nwo/`.
 
-It reads two games. The folder picked as the source decides which one (`nwo/games/`, [docs](docs/rift-apart.md#how-the-browser-picks-the-game)):
+It reads three games. The folder picked as the source decides which one (`nwo/games/`, [docs](docs/rift-apart.md#how-the-browser-picks-the-game)):
 
 - **Ratchet & Clank: Rift Apart (active):** the PS5 game, read from its Steam PC install (`toc`, `dag`, `d/`). Models, textures, skeletal animation and model export. The viewer and Blender exports draw the game's own translated material programs ([docs](docs/rift-apart.md#in-the-viewer)), with a labelled preview where a program does not translate; everything else is greyed out ([docs](docs/rift-apart.md)).
 - **Ratchet & Clank (PS4, 2016) (maintained, no active work):** the extracted `CUSA01073` archive. It has every feature, including levels, Flash UI, animation and the research pipeline. Its game-file tests run against the local archive through `RC2016_RESEARCH` (see Testing). Do not start new 2016 decode, capture or shader work unless asked.
+- **Ratchet & Clank Future: Tools of Destruction (PS3, new):** an RPCS3 title folder (`dev_hdd0/game/NPUA80965`) or a disc copy's `PS3_GAME`, read in place. Models, textures and model export with skeletons; materials are a labelled albedo and normal preview ([docs](docs/ps3.md)). The reader (`nwo/games/luna/`) is a port of ReLunacy (GPL-3.0): every module ported from it names ReLunacy and the files it follows, and docs/ps3.md credits its researchers. The other PS3 games (Quest for Booty, A Crack in Time, All 4 One, Full Frontal Assault, Into the Nexus) are planned on the same reader.
 
  Its history and evidence live in the local-only `Research/` folder inside this checkout; it is gitignored and never committed (index and sorting rules: [Research/research.md](Research/research.md)).
 
@@ -20,19 +21,19 @@ It reads two games. The folder picked as the source decides which one (`nwo/game
 | `nwo/flash/` | Scaleform GFX renderer, Flash UI tab, planet-map export |
 | `nwo/export/` | Portable model export and the Blender conversion script |
 | `nwo/formats/` | Archive, index, model, skeleton, texture, material and animation decoders |
-| `nwo/games/` | The game seam: folder detection, per-game capabilities and hooks, the R&C 2016 adapter, and the Rift Apart PC reader (`rcra/`, [docs](docs/rift-apart.md)) |
+| `nwo/games/` | The game seam: folder detection, per-game capabilities and hooks, the R&C 2016 adapter, the Rift Apart PC reader (`rcra/`, [docs](docs/rift-apart.md)) and the PS3 reader (`luna/`, a ReLunacy port, [docs](docs/ps3.md)) |
 | `nwo/shaders/` | Materialgraph shader analysis: GCN decoder, translation, families, Blender node emission and validation; the DXBC reader and SM5 translator for Rift Apart programs (`dxbc.py`, `sm5.py`) |
 | `nwo/pipeline/` | Research Blender pipeline (`run.py` CLI, `builder.py` in Blender), deferred BRDF (`game_shader.py`), scene defaults, lighting, profiles, weapon profile data (`weapons/`) |
 | `assets/` | Shared review lighting (JSON + CC0 HDRI) and the captured game-view tables |
 | `third_party/` | ALERT `dat1lib` (GPL-3.0, weapon config links) and opengnm `gcn_types.h` (MIT) |
 
-Before changing a subsystem, read the section of its doc that covers the code you are touching: [viewer](docs/viewer.md), [levels](docs/levels.md), [pipeline](docs/pipeline.md), [animation](docs/animation.md), [shading](docs/shading.md), [Rift Apart](docs/rift-apart.md). The code is the source of truth when a doc and the code disagree; fix the doc.
+Before changing a subsystem, read the section of its doc that covers the code you are touching: [viewer](docs/viewer.md), [levels](docs/levels.md), [pipeline](docs/pipeline.md), [animation](docs/animation.md), [shading](docs/shading.md), [Rift Apart](docs/rift-apart.md), [PS3](docs/ps3.md). The code is the source of truth when a doc and the code disagree; fix the doc.
 
 ## Working rules
 
 - Diagnose a failure from its log before retrying; prefer targeted inspection and deterministic checks over long trial loops, and reuse validated mappings and scripts.
 - Never add game data to the repository: no extracted assets, `.model`/`.texture`/`.material` files, DDS or PNG exports, renders, `.blend` outputs, reports or logs. It holds code, small configuration/profile data, docs and the CC0 HDRI.
-- Nothing writes into the tracked repository or the source folders. Runtime output goes to the user's output root, caches to `.cache/` (ignored), settings to `%APPDATA%/NWO Asset Browser/`. Scripts, smoke tests and manual runs must pass an explicit `--output-root` (or `APPDATA`), never the default: a folder under `Research/<category>/<YYYY-MM-DD>_<topic>/` (categories in [Research/research.md](Research/research.md)); Rift Apart research goes under `Research/rift-apart/<category>/<YYYY-MM-DD>_<topic>/`. The session scratchpad is too long a path for `run.py`.
+- Nothing writes into the tracked repository or the source folders. Runtime output goes to the user's output root, caches to `.cache/` (ignored), settings to `%APPDATA%/NWO Asset Browser/`. Scripts, smoke tests and manual runs must pass an explicit `--output-root` (or `APPDATA`), never the default: a folder under `Research/<category>/<YYYY-MM-DD>_<topic>/` (categories in [Research/research.md](Research/research.md)); Rift Apart research goes under `Research/rift-apart/<category>/<YYYY-MM-DD>_<topic>/`, PS3 research under `Research/ps3/<category>/<YYYY-MM-DD>_<topic>/` (the pinned ReLunacy reference copy is in `Research/ps3/tooling/`). The session scratchpad is too long a path for `run.py`.
 - Paths such as `Research/.../`, `decodes/...` or `*_DECODE.md` in code comments and evidence strings cite notes in the local `Research/` folder. They are provenance, not files in git; do not link them from tracked docs.
 - Never present an inferred shader or lighting value as decoded game data. Keep unknown parameters, runtime tints, time-driven terms and VFX as visible limitations.
 - Many tracked files are CRLF. Keep each file's line endings (check and write with Python, never `sed`); `git diff --stat` must show only the lines you meant to change. Count `b'\r\n'` against lone `b'\n'` in bytes (`grep -c` is unreliable here), open files for writing with `newline=''` or in binary mode, and write patch scripts with the Write tool rather than Bash heredocs (backslashes get mangled).
@@ -47,6 +48,7 @@ Equations, slot meanings and graph families are in [shading](docs/shading.md); t
 - Opaque surfaces use the game's deferred BRDF (`nwo/pipeline/game_shader.py`, the viewer's `nwo/viewer/shading.py`) with metallic 0. Never tune shading by eye: every term must trace to decoded data or be labelled as a preview.
 - Blend and cull come from the `.material` flags word (`nwo/pipeline/render_state.py`). Glass, energy and VFX forward materials only have the specific decoded rules in the docs.
 - Rift Apart materials come from their own translated programs ([docs](docs/rift-apart.md#material-graph-shaders)), never from per-material hand decoding; engine inputs a material does not own are bound in one labelled profile (`nwo/games/rcra/shaders.py`). Never apply 2016 material rules, graph translations, slot meanings or the 2016 BRDF to Rift Apart.
+- PS3 (Tools of Destruction) materials stay the labelled albedo and normal preview until the game's RSX fragment programs (in its executable) are translated; never apply 2016 or Rift Apart rules to them.
 - New viewer material rules must be mirrored in the Blender front-end (`materials.viewer_graph_rule`, `game_shader.apply_viewer_graph_rule`) and checked by `nwo/shaders/validation.py`.
 
 ## Pipeline
@@ -72,10 +74,10 @@ python -m ruff check nwo tests
 ```
 
 - Headless GUI smoke tests (Tkinter, background workers) run under a timeout, must not set the `'source'` setting (it starts a scan that can stall the run), and use a temporary `APPDATA`.
-- Tests that need game files read `RC2016_RESEARCH` (the R&C 2016 archive folder, `CUSA01073`) or `RCRA_GAME` (the Rift Apart install folder) and skip without them; tests that need saved evidence read `Research/` and skip when it is absent.
+- Tests that need game files read `RC2016_RESEARCH` (the R&C 2016 archive folder, `CUSA01073`) `RCRA_GAME` (the Rift Apart install folder) or `RCF_TOD_GAME` (the Tools of Destruction title folder, `NPUA80965`) and skip without them; tests that need saved evidence read `Research/` and skip when it is absent.
 - **The R&C 2016 archive is available locally again.** Set `RC2016_RESEARCH` to its `CUSA01073` folder and run the 2016 real-archive checks (the one-asset check, the scan, the pipeline build) like any other. `Research/rc2016-pending-tests.txt` lists checks logged while it was gone; run them when the work touches that code. The `source` setting may still point at an old path.
-- Changes to the archive, index or model-listing code also need a scan (`python nwo/pipeline/run.py --extracted-root <game> --output-root <folder> --blender <blender.exe> --list-models-json <file>`). Changes to the Rift Apart reader need `python -m nwo.games.rcra.inspect --game <install> --output-root <folder> --summary --verify`.
-- Changes to shared code reached through the game seam (`viewer/loader.py`, `export/models.py`, `app/window.py`) need the tests for both games (`tests/test_games.py` and the `test_rcra_*` modules). Blender-side modules (`builder.py`, `game_shader.py`, weapon merges) only import inside Blender.
+- Changes to the archive, index or model-listing code also need a scan (`python nwo/pipeline/run.py --extracted-root <game> --output-root <folder> --blender <blender.exe> --list-models-json <file>`). Changes to the Rift Apart reader need `python -m nwo.games.rcra.inspect --game <install> --output-root <folder> --summary --verify`, and changes to the PS3 reader `python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --summary --verify`.
+- Changes to shared code reached through the game seam (`viewer/loader.py`, `export/models.py`, `app/window.py`) need the tests for every game (`tests/test_games.py`, the `test_rcra_*` and the `test_luna_*` modules). Blender-side modules (`builder.py`, `game_shader.py`, weapon merges) only import inside Blender.
 
 ## Git and GitHub
 

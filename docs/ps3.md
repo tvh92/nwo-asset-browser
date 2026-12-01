@@ -1,0 +1,156 @@
+# PS3 games (Ratchet & Clank Future)
+
+The PS3 reader lives in `nwo/games/luna/` ("Luna" is Insomniac's PS3 engine). It reads a title folder of an RPCS3 install (`dev_hdd0/game/<title id>`) or a disc copy (`PS3_GAME`) in place: nothing is extracted, and nothing is written to the game folder. Tools of Destruction is supported. The other PS3 games are recognised and refused with a message.
+
+The reader is a Python port of the reading half of [ReLunacy](https://github.com/VELD-Dev/ReLunacy) (GPL-3.0), the level editor for the Ratchet & Clank Future series and Resistance, at commit `d9457fb`. Each module names the ReLunacy files it follows. Its editor, level writer, importer, scripting and renderer are not ported. See [Credits](#credits).
+
+## How the browser picks the game
+
+`nwo/games/luna_game.py` recognises a folder whose `USRDIR/packed/levels/<level>/level_cached.psarc` exists, under the picked folder, its `PS3_GAME`, or the parent of a picked `USRDIR`. `PARAM.SFO` then tells the titles apart:
+
+| Title | Result |
+| --- | --- |
+| Tools of Destruction (`NPUA80965` and the disc IDs) | Opens as the game `rcf_tod` |
+| Quest for Booty, A Crack in Time, All 4 One, Full Frontal Assault, Into the Nexus | "holds <game> (PS3), which this build cannot read yet" |
+| No `PARAM.SFO` | Tools of Destruction when the first level's archives hold an old-engine `main.dat` |
+
+An emulator title folder never receives output: a folder under `dev_hdd0/game`, or one holding `PARAM.SFO`, counts as an install, so the default output root is `Documents\NWO Asset Browser\Tools of Destruction Output`. Output beside the title folder would show up in RPCS3 as a broken game.
+
+### What Tools of Destruction supports
+
+Capabilities `models`, `textures` and `export`:
+
+- **Supported:**
+  - Browsing every moby (animated and interactive models) and tie (static scenery) of the 20 levels.
+  - The 3D model view, with the labelled material preview ([Materials](#materials-and-the-preview)).
+  - The Textures tab.
+  - Model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender), with skeletons and skin weights.
+- **Not decoded yet:** animation clips, levels (ufrag terrain and placed instances), the game's own shaders, visual effects, sound.
+- **Tonemap:** Khronos PBR Neutral, since no display transform of the game has been captured.
+
+## Install layout
+
+| Path under `USRDIR` | Contents |
+| --- | --- |
+| `packed/levels/<level>/level_cached.psarc` | `/built/levels/<level>/main.dat`, `vertices.dat`, `textures.dat`, `gameplay.dat`, `collision.dat`, `effect.dat`, sound, dialogue and lipsync |
+| `packed/levels/<level>/level_textures.psarc` | `texstream.dat`: the streamed top mips |
+| `packed/levels/<level>/level_uncached.psarc` | Streamed sound and dialogue |
+| `packed/game/global_cached.psarc` | Configs, fonts, UI, level scripts and `built/levels/<level>/instances.lua` |
+| `EBOOT.BIN` | The executable (encrypted), which holds the fragment programs |
+
+The PSN release has no `debug.dat`: `packed/game/debug.psarc` holds only its toc. Prototype names therefore come from instances ([Names](#names)).
+
+## PSARC
+
+`nwo/games/luna/psarc.py`, big-endian:
+
+- **Header (32 bytes):** `PSAR`, u16 major, u16 minor, the compression name (`zlib`), u32 toc length (header included), u32 entry size (30), u32 entry count, u32 block size (64 KiB in ToD), u32 flags (bit 0: case-insensitive paths).
+- **Entries:** a 16-byte MD5 of the path, u32 first block, u40 uncompressed size, u40 file offset.
+- **Block-size table:** after the entries, 2, 3 or 4 bytes per block as the block size needs. Each value is the stored size of one block; 0 stores a full block raw, and a block stored at its own uncompressed size is raw. The others inflate with zlib.
+- **Manifest:** entry 0, the other entries' paths separated by newlines.
+
+Reads are random access: only the blocks a range covers are inflated, and the last 64 are kept.
+
+## IGHW
+
+`nwo/games/luna/ighw.py`. `main.dat`, `vertices.dat` and `gameplay.dat` are IGHW files (`IGHW` big-endian, `WHGI` little-endian). Version 1.1 has u32 section count, header length and file length at 0x08, and the section table at 0x20; version 0.2 has the count at 0x08 and the table at 0x10. Each row is u32 id, offset from the file start, count and length; bit 0x10000000 of the count is a flag. A record array has count = records and length = record size; a blob has count 1 and length = bytes.
+
+## Models
+
+Every level carries its own copy of each moby and tie, indexed by position. `LunaSource` (`nwo/games/luna/source.py`) hashes each copy's geometry (record fields, mesh records without their level-specific material numbers and pointers, vertex and index bytes) and merges equal copies into one entry. A model is read from its first level's copy, and its Details list the levels that hold it. Ratchet (`mobys/HERO_Ratchet`) is one entry for 17 levels.
+
+| Over the 20 levels | |
+| --- | --- |
+| Level copies | 3,012 mobys and 2,048 ties (5,060) |
+| Entries after merging | 2,657: 768 mobys and 1,889 ties |
+| Moby entries named after a class / under `_placed` / under `_unplaced` | 514 / 85 / 169 |
+
+### Mobys
+
+`nwo/games/luna/moby.py`. A prototype is one 0xC0-byte record of `main.dat` section 0xD100. Pointers are `main.dat` offsets.
+
+| Field | |
+| --- | --- |
+| `+0x00` | Bounding sphere |
+| `+0x14` | u16 joint count |
+| `+0x16` | u16 clip count |
+| `+0x18` | u16 bangle count |
+| `+0x20` | Skeleton pointer |
+| `+0x24` | Clip list pointer |
+| `+0x28` | Bangle array pointer |
+| `+0x34` / `+0x38` | Index / vertex buffer offset: with the top bit set, in `vertices.dat` section 0x9100 / 0x9000; otherwise in `textures.dat` (RSX local memory) |
+| `+0x3C` | Float position scale |
+
+A bangle (8 bytes: mesh array pointer, mesh count) is a group of meshes the game shows or hides at run time: armour sets, heads, gloves. A mesh (0x40 bytes) has its first index (`+0x00`, in u16 indices), vertex byte offset in the moby's buffer (`+0x04`), material (`+0x08`, a `main.dat` 0x5000 index), vertex count (`+0x0A`), joint palette size (`+0x0C`), vertex format (`+0x0D`), index count (`+0x12`) and joint palette pointer (`+0x20`, u16 skeleton joints). Index buffers are triangle lists.
+
+Vertices are big-endian:
+
+- **Format 0 (0x14 bytes):** int16 x, y, z; an int16 joint code (the palette slot is |(code + 1) / 3|, weight 1); half u, v; packed normal and tangent.
+- **Format 1 (0x1C bytes, skinned):** int16 x, y, z, an int16 that is not read, 4 palette slots and 4 weights (/255), half u, v, packed normal and tangent.
+
+A packed vector is signed 11:11:10 (x bits 0-10, y 11-21, z 22-31), each lane divided by 1023, 1023 and 511. Positions are the int16 values times the record's scale, Y up. V is flipped for the Blender convention, as in the other games' decoders.
+
+**Bangles in the browser:** the files hold no default set, and ReLunacy also draws every bangle. Look 0 ("all bangles") shows every mesh, so a character shows all its armour sets superimposed. Looks 1 and up are one bangle each, so a single part or set can be shown or exported alone.
+
+### Skeletons
+
+The skeleton header (0x1C bytes): u16 joint count, u16 root, joint array pointer (8 bytes per joint: u16 flags, s16 parent, u16 child, u16 sibling), pointers to the world bind matrices and to their inverses (4×4 float, row-vector convention, transposed on read), the scale, rotation and translation shift bytes, and a pointer to the quantised reference translations. Parents come before their children, and each world bind times its stored inverse is the identity to about 2e-7 (Ratchet, 281 joints).
+
+`Game.animation_library` gives an export the rig without clips: each joint's local rest transform is its parent's inverse world bind times its own world bind, decomposed into scale, rotation and translation. The inverse binds are the stored ones.
+
+### Ties
+
+`nwo/games/luna/tie.py`. A tie is one 0x80-byte record of `main.dat` section 0x3400: mesh array pointer (`+0x00`), u8 mesh count (`+0x0F`), vertex buffer start and size in `vertices.dat` section 0x9000 (`+0x14`, `+0x18`), float x, y and z scale (`+0x20`), and a name pointer (`+0x64`, 0 in the retail game). A mesh (0x40 bytes) has its first index in section 0x9100 (`+0x00`; the indices are local to the mesh), first vertex in the tie's buffer (`+0x04`), vertex count (`+0x08`), index count (`+0x12`), material (`+0x28`) and a two-layer second material (`+0x2A`, 0xFFFF for none). Vertices are format 0; the scale is per axis, so normals are divided and tangents multiplied by it before normalising.
+
+Not drawn: the second layer of two-layer meshes and its blend mask (noted per model), the baked light scale and vertex alpha packed in the int16 after the position, and the lightmap UVs.
+
+### Names
+
+The retail files name neither mobys nor ties. A moby is named after the class of the instances that place it: `gameplay.dat` section 0x7340 has 0x48-byte records, with `+0x00` pointing to a small IGHW whose section 0x25200 starts with the u32 class number, and `+0x3C` holding the u16 moby index. Class names come from `nwo/games/luna/data/tod.classes`, ReLunacy's table taken from the game's own lookup-enum debug file. When several models share a class, each gets the commonest stem of its instances' names in `built/levels/<level>/instances.lua` (`B05_Rock_Wall` gives `Rock_Wall`), or a number. Instances without class data put their models under `mobys/_placed`. Mobys no instance places (spawned enemies, gadgets, cutscene props) are `mobys/_unplaced/<level>_<index>_<joints>j`. Ties are `ties/<level>/tie_<index>`.
+
+## Textures
+
+`nwo/games/luna/texture.py`. A texture is one 0x20-byte record of `main.dat` section 0x5200: u32 offset (top bit masked), u16 mip count, u16 format word, the RSX registers ADDRESS, CONTROL0, CONTROL1 and FILTER, u16 width, u16 height and CONTROL3 (pitch in its low 20 bits). Materials name a texture by the `main.dat` offset of its record. Textures are listed per level as `textures/<level>/tex_<n>`.
+
+- **Format:** the format word's high byte is the CELL_GCM format: 0x81 B8, 0x82 A1R5G5B5, 0x83 A4R4G4B4, 0x84 R5G6B5, 0x85 A8R8G8B8, 0x86/0x87/0x88 DXT1/3/5, 0x8B G8B8. Bit 0x20 marks linear (row) storage.
+- **Memory:** the format word's low two bits: 1 = RSX local (`textures.dat`), 2 = main (`main.dat` section 0x9650).
+- **Layout:** DXT and linear data are stored as rows (linear with CONTROL3's pitch). Other formats are Morton-swizzled.
+- **Streamed top mip:** section 0x9800 (0x10-byte records: u32 offset, u16 allocation in 0x80-byte blocks, u16 texture ordinal) points into `texstream.dat` at the texture's next larger mip, twice the width and height. The browser reads it, as the HD mip.
+- **Channel remap:** the physical channels are A, R, G, B. CONTROL1's low byte selects a source channel for each logical output, and its second byte gives each output's control (zero, one, or the source). Identity is 0xAAE4. Most textures remap: 0xA9E4 forces alpha to one, and 0x6AE0 is the DXT5 normal map (R from A, G from G, B one). A block-compressed texture with a remap is decoded to RGBA8 and remapped; one without stays compressed.
+- **sRGB:** no ToD texture sets the ADDRESS gamma mask, so every texture is linear data as the sampler reads it.
+
+Over Cobalia's 1,479 textures: 823 DXT1, 618 DXT5, 28 A8R8G8B8, 5 G8B8, 3 B8, 1 DXT3 and 1 A4R4G4B4. 1,464 of them are streamed. The physical channel placement of B8 and G8B8 before the remap is not confirmed (noted on the texture).
+
+## Materials and the preview
+
+`nwo/games/luna/material.py`. A material is one 0x80-byte record of `main.dat` section 0x5000. Meshes name it by index, and it is listed as `materials/<level>/<n>`.
+
+| Field | |
+| --- | --- |
+| `+0x00` | Albedo texture |
+| `+0x04` | Normal map |
+| `+0x08` | "Expensive" texture (gloss and reflection data) |
+| `+0x0C` | Detail texture |
+| `+0x10` | Feature byte (ReLunacy's measured bits: 0x01 parallax, 0x02 gloss, 0x04 reflection, 0x08 normal map, 0x10 detail map) |
+| `+0x11` | Rendering mode: 0 opaque, 1 overlay, 2 additive, 3 scunge, 4 cutout, 5 soft edge, 6 blended, 7 baked only, 8 lit only |
+
+The texture references are `main.dat` offsets of 0x5200 records (0: none). ReLunacy read the blend behind each mode from a new-engine executable; it is not confirmed for ToD.
+
+The game's fragment programs are in its executable, not the level files, so the viewer and the exports draw a labelled preview:
+
+- The albedo as base colour and the normal map; no gloss, reflection, parallax, detail map, baked light or blending.
+- The albedo is read as sRGB. ToD lights in gamma space (its samplers decode no sRGB), so this shows the texture as stored. The normal map's green direction is not confirmed.
+- Every material's rule names its mode, features and textures.
+- Exports are opaque, fully rough and non-metallic, with the same note.
+
+## Inspecting
+
+```
+python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --summary --verify
+```
+
+`--verify` decodes every moby, tie, material and texture (resident and streamed) of every level's own copy, and counts failures by cause. The reports are `summary.json` and `verify.json` under the output root. On the PSN release (`NPUA80965`) every one decodes: 3,012 mobys, 2,048 ties, 10,521 materials and 22,591 textures.
+
+## Credits
+
+The PS3 reader follows ReLunacy's code and the reverse engineering behind it. ReLunacy is by NefariousTechSupport (the original Lunacy) and VELD-Dev with its contributors. Its README credits chaoticgd (3D rendering), MilchRatchet (editor ideas from Replanetizer), PredatorCZ (InsomniaToolset, the basis of much of the format work) and Neigy/Fianshoo (texture, volume and trigger research). The Tools of Destruction class-name table (`nwo/games/luna/data/tod.classes`) is ReLunacy's, recovered from the game's own lookup-enum debug file. ReLunacy is GPL-3.0, as is this project.
