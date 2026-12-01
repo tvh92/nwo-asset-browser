@@ -49,11 +49,17 @@ def _install_roots() -> list[str]:
 
 
 def is_installed_game(folder) -> bool:
-    """True for a folder inside Program Files or a Steam library: an install never receives output."""
+    """True for a folder inside Program Files, a Steam library or an emulator's game folder (RPCS3's
+    ``dev_hdd0/game``, or any PS3 title folder holding ``PARAM.SFO``): an install never receives output, and output
+    beside a PS3 title folder would show up in the emulator as a broken game."""
     path = os.path.normcase(os.path.abspath(Path(folder).expanduser()))
     if any(path == root or path.startswith(root.rstrip(os.sep) + os.sep) for root in _install_roots()):
         return True
     parts = [part.casefold() for part in Path(path).parts]
+    if any(a == 'dev_hdd0' and b == 'game' for a, b in zip(parts, parts[1:])):
+        return True
+    if (Path(folder).expanduser() / 'PARAM.SFO').is_file():
+        return True
     return any(a == 'steamapps' and b == 'common' for a, b in zip(parts, parts[1:]))
 
 

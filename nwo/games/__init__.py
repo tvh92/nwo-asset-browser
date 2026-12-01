@@ -4,16 +4,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from nwo.games.base import APP_TITLE, CAPABILITIES, Game, GameUnavailable
+from nwo.games.luna_game import GAME as RCF_TOD
 from nwo.games.rc2016 import GAME as RC2016
 from nwo.games.rcra_game import GAME as RCRA
 
-__all__ = ['APP_TITLE', 'CAPABILITIES', 'GAMES', 'Game', 'GameUnavailable', 'RC2016', 'RCRA', 'SOURCE_PICKER_TITLE',
-           'by_id', 'detect', 'open_source']
+__all__ = ['APP_TITLE', 'CAPABILITIES', 'GAMES', 'Game', 'GameUnavailable', 'RC2016', 'RCF_TOD', 'RCRA',
+           'SOURCE_PICKER_TITLE', 'by_id', 'detect', 'open_source']
 
-GAMES = (RC2016, RCRA)
+GAMES = (RC2016, RCRA, RCF_TOD)
 # Detection order: the checks that read a few files first; R&C 2016's walk for its archive root last.
-_DETECT_ORDER = (RCRA, RC2016)
-SOURCE_PICKER_TITLE = 'Choose a game folder (R&C 2016 extracted archive or Rift Apart install)'
+_DETECT_ORDER = (RCRA, RCF_TOD, RC2016)
+SOURCE_PICKER_TITLE = 'Choose a game folder (R&C 2016 extracted archive, Rift Apart install or PS3 title folder)'
 
 
 def by_id(game_id: str) -> Game:
@@ -28,9 +29,15 @@ def detect(folder) -> Game:
     for game in _DETECT_ORDER:
         if game.detect(folder):
             return game
+    from nwo.games.luna_game import other_title
+    other = other_title(folder)
+    if other:
+        raise ValueError(f'{folder} holds {other} (PS3), which this build cannot read yet. Of the PS3 games, only '
+                         'Tools of Destruction is supported.')
     names = ' or '.join(game.title for game in GAMES)
     raise ValueError(f'{folder} is not a supported game folder. Pick the folder of {names}: the extracted '
-                     'R&C 2016 PS4 archive (the CUSA folder), or the Rift Apart install (the folder with toc, dag and d).')
+                     'R&C 2016 PS4 archive (the CUSA folder), the Rift Apart install (the folder with toc, dag and d), '
+                     'or the PS3 title folder (an RPCS3 dev_hdd0/game/<title id> folder, or a disc copy\'s PS3_GAME).')
 
 
 def open_source(folder, output, log):
