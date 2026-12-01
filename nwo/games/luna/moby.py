@@ -1,4 +1,4 @@
-"""Old-engine (Tools of Destruction) mobys: the animated and interactive models of a level.
+"""Old-engine (Tools of Destruction, Quest for Booty) mobys: the animated and interactive models of a level.
 
 Ported from ReLunacy (https://github.com/VELD-Dev/ReLunacy, GPL-3.0), by NefariousTechSupport, VELD-Dev and
 contributors: ``Loading/Objects/OldMoby.cs``, ``Loading/Objects/Moby.cs``, ``Loading/Objects/MobyBangle.cs``,

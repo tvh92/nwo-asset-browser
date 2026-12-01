@@ -1,4 +1,4 @@
-"""Old-engine (Tools of Destruction) materials and the labelled viewer preview built from them.
+"""Old-engine (Tools of Destruction, Quest for Booty) materials and the labelled viewer preview built from them.
 
 Ported from ReLunacy (https://github.com/VELD-Dev/ReLunacy, GPL-3.0), by NefariousTechSupport, VELD-Dev and
 contributors: ``Loading/Shaders/ShaderMetadata.cs`` (``ShaderMetadataOld``), ``Loading/Shaders/RenderingMode.cs`` and
@@ -22,10 +22,10 @@ MODES = {0: 'opaque', 1: 'overlay', 2: 'additive', 3: 'scunge', 4: 'cutout', 5: 
          7: 'baked only', 8: 'lit only'}
 FEATURES = ((0x01, 'parallax'), (0x02, 'gloss'), (0x04, 'reflection'), (0x08, 'normal map'), (0x10, 'detail map'))
 PREVIEW_ROLES = {'albedo': '_c', 'normal': '_n'}
-RULE_KIND = 'tools of destruction preview'
-LIMITATION = ('Tools of Destruction preview: albedo and normal map only. The game\'s fragment programs live in its '
+RULE_KIND = 'ps3 old-engine preview'
+LIMITATION = ('PS3 old-engine preview: albedo and normal map only. The game\'s fragment programs live in its '
               'executable, not the level files, so gloss, reflection, parallax, detail maps, baked lighting and the '
-              'blend mode are not drawn. ToD lights in gamma space (its samplers decode no sRGB), so the preview reads '
+              'blend mode are not drawn. The game lights in gamma space (its samplers decode no sRGB), so the preview reads '
               'the albedo as sRGB to show it as stored; the normal map\'s green direction is not confirmed.')
 
 

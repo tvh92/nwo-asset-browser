@@ -4,16 +4,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from nwo.games.base import APP_TITLE, CAPABILITIES, Game, GameUnavailable
-from nwo.games.luna_game import GAME as RCF_TOD
+from nwo.games.luna_game import GAME_QFB as RCF_QFB, GAME_TOD as RCF_TOD
 from nwo.games.rc2016 import GAME as RC2016
 from nwo.games.rcra_game import GAME as RCRA
 
-__all__ = ['APP_TITLE', 'CAPABILITIES', 'GAMES', 'Game', 'GameUnavailable', 'RC2016', 'RCF_TOD', 'RCRA',
+__all__ = ['APP_TITLE', 'CAPABILITIES', 'GAMES', 'Game', 'GameUnavailable', 'RC2016', 'RCF_QFB', 'RCF_TOD', 'RCRA',
            'SOURCE_PICKER_TITLE', 'by_id', 'detect', 'open_source']
 
-GAMES = (RC2016, RCRA, RCF_TOD)
+GAMES = (RC2016, RCRA, RCF_TOD, RCF_QFB)
 # Detection order: the checks that read a few files first; R&C 2016's walk for its archive root last.
-_DETECT_ORDER = (RCRA, RCF_TOD, RC2016)
+_DETECT_ORDER = (RCRA, RCF_TOD, RCF_QFB, RC2016)
 SOURCE_PICKER_TITLE = 'Choose a game folder (R&C 2016 extracted archive, Rift Apart install or PS3 title folder)'
 
 
@@ -32,8 +32,8 @@ def detect(folder) -> Game:
     from nwo.games.luna_game import other_title
     other = other_title(folder)
     if other:
-        raise ValueError(f'{folder} holds {other} (PS3), which this build cannot read yet. Of the PS3 games, only '
-                         'Tools of Destruction is supported.')
+        raise ValueError(f'{folder} holds {other} (PS3), which this build cannot read yet. Of the PS3 games, '
+                         'Tools of Destruction and Quest for Booty are supported.')
     names = ' or '.join(game.title for game in GAMES)
     raise ValueError(f'{folder} is not a supported game folder. Pick the folder of {names}: the extracted '
                      'R&C 2016 PS4 archive (the CUSA folder), the Rift Apart install (the folder with toc, dag and d), '

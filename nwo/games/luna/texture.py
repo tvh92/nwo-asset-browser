@@ -1,4 +1,4 @@
-"""Old-engine (Tools of Destruction) textures: RSX descriptors in main.dat and their texels.
+"""Old-engine (Tools of Destruction, Quest for Booty) textures: RSX descriptors in main.dat and their texels.
 
 Ported from ReLunacy (https://github.com/VELD-Dev/ReLunacy, GPL-3.0), by NefariousTechSupport, VELD-Dev and
 contributors: ``Loading/Textures/TextureMetadataOld.cs``, ``Loading/Textures/Texture.cs`` (``ReadTexture``,

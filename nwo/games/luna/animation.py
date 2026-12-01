@@ -1,4 +1,4 @@
-"""Old-engine (Tools of Destruction) animation clips: decoding a moby's 0xF000 clips into sampled joint transforms.
+"""Old-engine (Tools of Destruction, Quest for Booty) animation clips: decoding a moby's 0xF000 clips into sampled joint transforms.
 
 Ported from ReLunacy (https://github.com/VELD-Dev/ReLunacy, GPL-3.0), by NefariousTechSupport, VELD-Dev and
 contributors: ``Loading/Objects/AnimationMetadataOld.cs``, ``Loading/Readers/OldAnimationClipStorage.cs``,

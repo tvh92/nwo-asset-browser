@@ -1,7 +1,7 @@
-"""Tools of Destruction through the game seam: detection, the output guard, the record, and real-game reads.
+"""The PS3 games through the game seam: detection, the output guard, the records, and real-game reads.
 
-The real-game tests read RCF_TOD_GAME (the NPUA80965 title folder of an RPCS3 install, or a disc copy's PS3_GAME) and
-skip without it.
+The real-game tests read RCF_TOD_GAME (Tools of Destruction's NPUA80965 title folder of an RPCS3 install, or a disc
+copy's PS3_GAME) and RCF_QFB_GAME (Quest for Booty's NPUA80145), and skip without them.
 """
 import os
 import tempfile
@@ -12,11 +12,12 @@ from unittest.mock import patch
 import numpy as np
 
 from nwo import games
-from nwo.games import RCF_TOD
+from nwo.games import RCF_QFB, RCF_TOD
 from nwo.games.base import is_installed_game
 from tests.test_luna_formats import build_sfo
 
 GAME_FOLDER = os.environ.get('RCF_TOD_GAME', '')
+QFB_FOLDER = os.environ.get('RCF_QFB_GAME', '')
 
 
 def _ps3_title(root, title, title_id):
@@ -37,6 +38,11 @@ class SeamTests(unittest.TestCase):
         folder = _ps3_title(self.root, 'Ratchet and Clank Future: Tools of Destruction', 'NPUA80965')
         self.assertIs(games.detect(folder), RCF_TOD)
         self.assertIs(games.detect(folder / 'USRDIR'), RCF_TOD)
+
+    def test_quest_for_booty_is_its_own_game(self):
+        folder = _ps3_title(self.root, 'Ratchet & Clank Future: Quest for Booty', 'NPUA80145')
+        self.assertIs(games.detect(folder), RCF_QFB)
+        self.assertFalse(RCF_TOD.detect(folder))
 
     def test_other_ps3_games_say_they_are_not_supported_yet(self):
         folder = _ps3_title(self.root, 'Ratchet & Clank Future: A Crack In Time', 'NPUA80966')
@@ -149,3 +155,67 @@ class RealGameTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NamingTests(unittest.TestCase):
+    def test_debug_names_and_named_paths(self):
+        import struct
+        from nwo.games.luna import source
+        from tests.test_luna_formats import build_ighw
+        strings = b'character/hero/ratchet\0object/rock\0mat_a\0x:/q4b/textures/rock_c.tga\0'
+        # Record data is placed after the table; strings are addressed from the file start, so build twice.
+        def blob(pool_at):
+            ref = {s: pool_at + strings.index(s.encode()) for s in ('character/hero/ratchet', 'object/rock', 'mat_a',
+                                                                       'x:/q4b/textures/rock_c.tga')}
+            mobys = struct.pack('>QII', 1, ref['character/hero/ratchet'], 0)
+            ties = struct.pack('>QII', 2, ref['object/rock'], 0)
+            mats = struct.pack('>QII4I4I', 3, ref['mat_a'], 0, 0, 0, 0, 0, ref['x:/q4b/textures/rock_c.tga'], 0, 0, 0)
+            return build_ighw({0x9480: (mobys, 0x10000001, 0x10), 0x9280: (ties, 0x10000001, 0x10),
+                               0x5D00: (mats, 0x10000001, 0x30), 0x1: (strings, 1, len(strings))})
+        first = blob(0)
+        pool_at = first.index(strings)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'debug.dat'
+            path.write_bytes(blob(pool_at))
+            names = source.debug_names(path)
+        self.assertEqual(names['mobys'], ['character/hero/ratchet'])
+        self.assertEqual(names['ties'], ['object/rock'])
+        self.assertEqual(names['materials'], [('mat_a', ['x:/q4b/textures/rock_c.tga', '', '', ''])])
+        self.assertEqual(source._debug_path('x:/q4b/big game hunter'), 'q4b/big_game_hunter')
+        self.assertEqual(source._stem('x:/q4b/textures/rock_c.tga'), 'rock_c')
+        for kind, path, expected in (('textures', 'textures/prologue/tex_0046_rock_c', ('prologue', 46)),
+                                     ('textures', 'textures/cobalia/tex_0002', ('cobalia', 2)),
+                                     ('materials', 'materials/prologue/0012_mat_a', ('prologue', 12))):
+            self.assertEqual(source.parse_path(path, kind), expected)
+        with self.assertRaises(KeyError):
+            source.parse_path('textures/prologue/rock_c', 'textures')
+
+
+@unittest.skipUnless(QFB_FOLDER, 'RCF_QFB_GAME is not set')
+class RealQuestForBootyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.game, cls.source = games.open_source(QFB_FOLDER, Path(cls.tmp.name) / 'out', None)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.source.close()
+        cls.tmp.cleanup()
+
+    def test_the_game_names_its_assets(self):
+        self.assertIs(self.game, RCF_QFB)
+        self.assertEqual(self.source.index['errors'], [])
+        self.assertTrue(self.source.resolve('mobys/character/hero/ratchet'))
+        textures = [self.source.entries[k]['path'] for k in self.source.ids_of_type('texture')]
+        self.assertGreater(sum(len(p.rsplit('/', 1)[1]) > 8 for p in textures), 0.9 * len(textures))   # tex_NNNN_<name>
+
+    def test_a_clip_plays(self):
+        path = 'mobys/character/enemy/hunchback_pirate'
+        decoded, _ = RCF_QFB.decode_model(self.source, self.source.resolve(path)[0], path, True)
+        materials = RCF_QFB.material_textures(self.source, decoded['materials'], {}, {}, hd=True)
+        self.assertTrue(any(e['_c'] is not None for e in materials.values()))
+        library = RCF_QFB.animation_library(self.source, b'', path)
+        names = [c['name'] for c in library.clips]
+        pose = library.pose(names.index('pirate_hunchback_idle'))
+        self.assertTrue(pose['frames'] and all(np.all(np.isfinite(f)) for f in pose['frames']))

@@ -14,7 +14,7 @@ from nwo.games.luna import material as materials_mod
 from nwo.games.luna import moby as moby_mod
 from nwo.games.luna import texture as texture_mod
 from nwo.games.luna import tie as tie_mod
-from nwo.games.luna.source import material_path, parse_path, texture_path
+from nwo.games.luna.source import parse_path
 
 CODEC = 'luna-psarc'
 ROLE_SUFFIX = {'albedo': '_c', 'normal': '_n', 'expensive': '_g', 'detail': '_d'}
@@ -28,7 +28,8 @@ def _texture_names(source, level_name):
     names = cache.get(level_name)
     if names is None:
         main = source.level(level_name).main
-        names = cache[level_name] = {d.record: texture_path(level_name, d.ordinal) for d in texture_mod.descriptors(main)}
+        names = cache[level_name] = {d.record: source.texture_path(level_name, d.ordinal)
+                                     for d in texture_mod.descriptors(main)}
     return names
 
 
@@ -38,13 +39,15 @@ def material_info(source, path):
     rec = materials_mod.record(source.level(level_name).main, index)
     names = _texture_names(source, level_name)
     rec['texture_paths'] = {slot: names.get(ref) for slot, ref in rec['textures'].items() if ref}
-    rec['name'] = materials_mod.material_name(rec, names)
+    named = source.material_names.get(level_name, {}).get(index)   # debug.dat's name, where the game ships one
+    base = materials_mod.material_name(rec, names)
+    rec['name'] = (named if rec['mode'] == 0 else f'{named} · {rec["mode_name"]}') if named else base
     return rec
 
 
 def _material_namer(source, level_name):
     def name(index):
-        path = material_path(level_name, index)
+        path = source.material_path(level_name, index)
         try:
             return dict(path=path, name=material_info(source, path)['name'])
         except (KeyError, IndexError, ValueError):
@@ -294,7 +297,7 @@ def material_maps(source, material, cache, map_cache=None):
         out['base_factor'] = [0.8, 0.8, 0.8]
         out['notes'].append('no albedo texture: white-grey placeholder')
     out['notes'] += [n for n in entry['notes'] if not n.startswith('no _g texture')]
-    out['notes'].append(f'Tools of Destruction {info["mode_name"]} material: albedo and normal map only; the game\'s '
+    out['notes'].append(f'PS3 old-engine {info["mode_name"]} material: albedo and normal map only; the game\'s '
                         'fragment program (gloss, reflection, detail, baked light, blending) is not carried')
     return out
 
@@ -327,7 +330,7 @@ def _library_base():
 
 
 class LunaAnimationLibrary(_library_base()):
-    """``AnimationLibrary`` over a Tools of Destruction moby: its rig and its 0xF000 clips (nwo.games.luna.animation).
+    """``AnimationLibrary`` over an old-engine PS3 moby: its rig and its 0xF000 clips (nwo.games.luna.animation).
 
     The rows are the local rest transforms of the world binds and ``inverse`` the stored inverse binds. Clip worlds
     leave a joint with flag bit 0 out of its parent's scale ('segment_scale_compensation_bit0'), as ReLunacy's player

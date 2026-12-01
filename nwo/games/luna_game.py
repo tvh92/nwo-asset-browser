@@ -1,19 +1,36 @@
-"""Ratchet & Clank Future: Tools of Destruction (PS3): detection and registration.
+"""The PS3 Ratchet & Clank Future games (Insomniac's "Luna" engine): detection and registration.
 
 The reader lives in ``nwo.games.luna`` (ported from ReLunacy, GPL-3.0; see docs/ps3.md). It reads an RPCS3 install
-(``dev_hdd0/game/<title id>``) or a disc copy (``PS3_GAME``) in place.
+(``dev_hdd0/game/<title id>``) or a disc copy (``PS3_GAME``) in place. Tools of Destruction and Quest for Booty (the old
+engine) are supported; the new-engine games are recognised and refused with a message.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from nwo.games.base import Game, GameUnavailable
 
-# Tools of Destruction's title IDs (PSN and disc releases).
-TOD_TITLE_IDS = frozenset({'NPUA80965', 'NPEA00385', 'BCUS98127', 'BCES00052', 'BCJS30014', 'BCAS20023', 'BCKS10018'})
-OTHER_LUNA_TITLES = {'Quest for Booty': 'Quest for Booty', 'Crack in Time': 'A Crack in Time',
-                     'All 4 One': 'All 4 One', 'Full Frontal Assault': 'Full Frontal Assault',
-                     'Into the Nexus': 'Into the Nexus'}
+
+@dataclass(frozen=True)
+class Title:
+    id: str
+    title: str
+    title_ids: frozenset
+    needle: str             # a lower-case fragment of PARAM.SFO's TITLE
+    levels: frozenset       # level folder names that identify the game without a PARAM.SFO
+    classes: str            # class-name table in nwo/games/luna/data
+
+
+TOD = Title('rcf_tod', 'Tools of Destruction',
+            frozenset({'NPUA80965', 'NPEA00385', 'BCUS98127', 'BCES00052', 'BCJS30014', 'BCAS20023', 'BCKS10018'}),
+            'tools of destruction', frozenset({'cobalia', 'kerchu city', 'metropolis', 'zordoom prison'}), 'tod.classes')
+QFB = Title('rcf_qfb', 'Quest for Booty', frozenset({'NPUA80145', 'NPEA00088', 'NPJA00052', 'NPHA80034'}),
+            'quest for booty', frozenset({'treasure_island', 'npc_island', 'viper_caverns'}), 'qfb.classes')
+TITLES = (TOD, QFB)
+# The new-engine games, not readable yet.
+OTHER_LUNA_TITLES = {'Crack in Time': 'A Crack in Time', 'All 4 One': 'All 4 One',
+                     'Full Frontal Assault': 'Full Frontal Assault', 'Into the Nexus': 'Into the Nexus'}
 
 
 def _title(folder):
@@ -35,16 +52,17 @@ def _old_engine(title):
         level.close()
 
 
-def detect(folder) -> bool:
-    """A PS3 title folder (or its USRDIR / a disc's PS3_GAME) holding Tools of Destruction's level archives."""
+def matches(spec, folder) -> bool:
+    """A PS3 title folder (or its USRDIR / a disc's PS3_GAME) holding ``spec``'s level archives."""
     title = _title(folder)
     if title is None:
         return False
-    if title.title_id in TOD_TITLE_IDS or 'tools of destruction' in title.title.lower():
+    if title.title_id in spec.title_ids or spec.needle in title.title.lower():
         return True
-    if any(name.lower() in title.title.lower() for name in OTHER_LUNA_TITLES):
+    if title.title:
         return False
-    return not title.title and _old_engine(title)   # no PARAM.SFO: an old-engine level layout
+    # No PARAM.SFO: the game's own level names on an old-engine layout.
+    return bool(spec.levels & set(title.levels)) and _old_engine(title)
 
 
 def other_title(folder):
@@ -58,16 +76,6 @@ def other_title(folder):
     return None
 
 
-def open_source(folder, output, log):
-    try:
-        from nwo.games.luna.source import LunaSource
-    except ModuleNotFoundError as error:
-        if not (error.name or '').startswith('nwo.games.luna'):
-            raise
-        raise GameUnavailable('PS3 reader not installed') from error
-    return LunaSource(Path(folder).expanduser().resolve(), output, log, cache_dir=GAME.cache_dir(), game_id=GAME.id)
-
-
 def _hook(name):
     def call(*args, **kwargs):
         from nwo.games.luna import hooks
@@ -76,22 +84,41 @@ def _hook(name):
     return call
 
 
-def list_models(folder, output, progress=None):
-    source = open_source(folder, output, lambda *_a, **_k: None)
-    try:
-        return _hook('list_models')(source, progress)
-    finally:
-        source.close()
+HOOKS = ('decode_model', 'material_textures', 'model_texture_list', 'material_rules', 'effect_preview', 'texture_header',
+         'texture_paths', 'load_texture', 'export_textures', 'material_maps', 'animation_library')
 
 
-# Browse, the 3D model view with clip playback, the Textures tab and model export (with skeletons, skin weights and
-# clips). Materials are a labelled albedo + normal preview; additive clips, levels and the game's shaders are not
-# decoded yet.
-GAME = Game(id='rcf_tod', title='Tools of Destruction', detect=detect, open_source=open_source,
-            capabilities=frozenset({'models', 'textures', 'export', 'animation'}),
-            hooks=dict(list_models=list_models,
-                       **{name: _hook(name) for name in ('decode_model', 'material_textures', 'model_texture_list',
-                                                         'material_rules', 'effect_preview', 'texture_header',
-                                                         'texture_paths', 'load_texture', 'export_textures',
-                                                         'material_maps', 'animation_library')}),
-            display_tonemap='Khronos PBR Neutral')
+def _record(spec):
+    holder = {}
+
+    def open_source(folder, output, log):
+        try:
+            from nwo.games.luna.source import DATA, LunaSource
+        except ModuleNotFoundError as error:
+            if not (error.name or '').startswith('nwo.games.luna'):
+                raise
+            raise GameUnavailable('PS3 reader not installed') from error
+        game = holder['game']
+        return LunaSource(Path(folder).expanduser().resolve(), output, log, cache_dir=game.cache_dir(), game_id=game.id,
+                          classes_file=DATA / spec.classes)
+
+    def list_models(folder, output, progress=None):
+        source = open_source(folder, output, lambda *_a, **_k: None)
+        try:
+            return _hook('list_models')(source, progress)
+        finally:
+            source.close()
+
+    # Browse, the 3D model view with clip playback, the Textures tab and model export (with skeletons, skin weights and
+    # clips). Materials are a labelled albedo + normal preview; additive clips, levels and the game's shaders are not
+    # decoded yet.
+    holder['game'] = Game(id=spec.id, title=spec.title, detect=lambda folder: matches(spec, folder),
+                          open_source=open_source, capabilities=frozenset({'models', 'textures', 'export', 'animation'}),
+                          hooks=dict(list_models=list_models, **{name: _hook(name) for name in HOOKS}),
+                          display_tonemap='Khronos PBR Neutral')
+    return holder['game']
+
+
+GAME_TOD = _record(TOD)
+GAME_QFB = _record(QFB)
+GAME = GAME_TOD   # the first PS3 game; kept for callers that name one

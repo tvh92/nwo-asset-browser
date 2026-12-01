@@ -4,13 +4,16 @@ Ported from ReLunacy (https://github.com/VELD-Dev/ReLunacy, GPL-3.0), by Nefario
 contributors, for the instance names: ``Loading/Readers/OldInstanceNames.cs`` (``instances.lua``) and
 ``Loading/Readers/OldGameplayReader.cs`` (gameplay.dat section 0x7340 and the class data's section 0x25200).
 
-The game keeps no asset names: every level carries its own copy of each moby (Ratchet is in all 20 ToD levels) and tie,
-indexed by position. The source merges copies whose geometry bytes are equal and names a moby after the class of its
-placed instances (gameplay.dat 0x7340: 0x48-byte records, +0x00 pointer to a small IGHW whose section 0x25200 starts
+Every level carries its own copy of each moby (Ratchet is in 17 ToD levels) and tie, indexed by position. The source
+merges copies whose geometry bytes are equal. Where a level ships ``USRDIR/built/levels/<level>/debug.dat`` (Quest for
+Booty), it names mobys (section 0x9480), ties (0x9280) and materials (0x5D00: the material and its four source texture
+paths), each by index (ReLunacy ``Loading/Readers/DebugReader.cs``). Without it (Tools of Destruction's PSN release) a moby
+is named after the class of its placed instances (gameplay.dat 0x7340: 0x48-byte records, +0x00 pointer to a small IGHW whose section 0x25200 starts
 with the class number, +0x3C u16 moby index; class names from ``data/tod.classes``) and, when several models share a
 class, after its instances' names in ``built/levels/<level>/instances.lua`` (``packed/game/global_cached.psarc``).
 A moby no instance places (heroes' gear, spawned enemies) goes under ``mobys/_unplaced``; ties go under
-``ties/<level>``. Textures and materials stay per level: ``textures/<level>/tex_<n>``, ``materials/<level>/<n>``.
+``ties/<level>``. Textures and materials stay per level: ``textures/<level>/tex_<n>``, ``materials/<level>/<n>``, with the
+debug.dat name appended where there is one.
 
 The index is computed once per set of archive files and pickled under the game's cache folder.
 """
@@ -34,8 +37,10 @@ from nwo.games.luna.layout import locate
 from nwo.games.luna.level import Level
 from nwo.games.luna.psarc import Psarc
 
-INDEX_VERSION = 1
-CLASSES_FILE = Path(__file__).resolve().parent / 'data' / 'tod.classes'
+INDEX_VERSION = 2
+DATA = Path(__file__).resolve().parent / 'data'
+CLASSES_FILE = DATA / 'tod.classes'
+DEBUG_MOBYS, DEBUG_TIES, DEBUG_MATERIALS = 0x9480, 0x9280, 0x5D00
 MOBY_INSTANCES, INSTANCE_SIZE, CLASS_SECTION = 0x7340, 0x48, 0x25200
 _PARSER_FILES = ('source.py', 'moby.py', 'tie.py', 'texture.py', 'material.py', 'psarc.py', 'ighw.py', 'layout.py',
                  'level.py', 'geometry.py')
@@ -70,6 +75,43 @@ def instance_stem(name):
 
 def _safe(name):
     return re.sub(r'[^A-Za-z0-9_.-]+', '_', name).strip('_') or 'unnamed'
+
+
+def _debug_path(name):
+    """A debug.dat asset name as a path: its segments made safe, spaces and the source drive dropped."""
+    name = re.sub(r'^[a-zA-Z]:/', '', name.replace('\\', '/'))
+    return '/'.join(_safe(part) for part in name.split('/') if part.strip())
+
+
+def _stem(name):
+    """'x:/q4b/.../ja_vc_stalagtite_c.tga' -> 'ja_vc_stalagtite_c'."""
+    return _safe(name.replace('\\', '/').rsplit('/', 1)[-1].rsplit('.', 1)[0]) if name else ''
+
+
+def debug_names(path):
+    """{'mobys', 'ties': [name or ''], 'materials': [(name, [albedo, normal, expensive, detail texture paths])]} of a
+    level's debug.dat, or None when the file is absent or unreadable."""
+    from nwo.games.luna.ighw import Ighw
+    try:
+        file = Ighw(Path(extended(path)).read_bytes(), str(path))
+    except (OSError, ValueError):
+        return None
+
+    def strings(sid, stride, at=8):
+        if sid not in file:
+            return []
+        section = file.section(sid)
+        return [file.string(p, 512) if (p := file.u32(section.offset + i * stride + at)) else ''
+                for i in range(section.count)]
+    materials = []
+    if DEBUG_MATERIALS in file:
+        section = file.section(DEBUG_MATERIALS)
+        for i in range(section.count):
+            at = section.offset + i * 0x30
+            name = file.string(file.u32(at + 8), 512) if file.u32(at + 8) else ''
+            textures = [file.string(p, 512) if p else '' for p in file.unpack('4I', at + 0x20)]
+            materials.append((name, textures))
+    return dict(mobys=strings(DEBUG_MOBYS, 0x10), ties=strings(DEBUG_TIES, 0x10), materials=materials)
 
 
 def key_of(path):
@@ -111,12 +153,13 @@ class LunaSource:
     game_id = 'rcf_tod'
     verify_repeats = False
 
-    def __init__(self, root, output, log=None, cache_dir=None, game_id=None):
+    def __init__(self, root, output, log=None, cache_dir=None, game_id=None, classes_file=CLASSES_FILE):
         title = locate(root)
         if title is None:
             raise ValueError(f'{root} holds no PS3 level archives (USRDIR/packed/levels)')
         self.title, self.root, self.output = title, title.root, Path(output)
         self.game_id = game_id or self.game_id
+        self.classes_file = classes_file
         self.log = log or (lambda *_a, **_k: None)
         self.cache_dir = Path(cache_dir) if cache_dir else Path(output)
         self.levels = {name: Level(title.usrdir, name) for name in title.levels}
@@ -134,7 +177,8 @@ class LunaSource:
     # -- index -------------------------------------------------------------------------------------
 
     def _index_path(self):
-        key = sha(repr((INDEX_VERSION, sorted(self.metadata.items()), _PARSER_SHA)).encode())[:24]
+        key = sha(repr((INDEX_VERSION, self.game_id, sorted(self.metadata.items()), self._debug_stats(),
+                        _PARSER_SHA)).encode())[:24]
         return self.cache_dir / f'luna_index_{key}.pickle'
 
     def _cached_index(self):
@@ -150,6 +194,19 @@ class LunaSource:
             write(self._index_path(), pickle.dumps(index, protocol=pickle.HIGHEST_PROTOCOL))
         except OSError:
             pass
+
+    def _debug_file(self, level):
+        return self.title.usrdir / 'built' / 'levels' / level / 'debug.dat'
+
+    def _debug_stats(self):
+        rows = []
+        for level in self.levels:
+            try:
+                stat = Path(extended(self._debug_file(level))).stat()
+                rows.append((level, stat.st_size, int(stat.st_mtime)))
+            except OSError:
+                pass
+        return rows
 
     def global_archive(self):
         if self._global is None:
@@ -193,10 +250,34 @@ class LunaSource:
                     ties.append(dict(index=index, hash=tie_mod.geometry_hash(level, index)))
                 except (ValueError, IndexError, struct.error, OSError) as error:
                     errors.append(f'{name} tie {index}: {error}')
-            textures = [(d.ordinal, d.format, d.width, d.height) for d in texture_mod.descriptors(main)]
+            descriptors = texture_mod.descriptors(main)
+            textures = [(d.ordinal, d.format, d.width, d.height) for d in descriptors]
             streamed = sorted(texture_mod.stream_refs(main))
+            debug = debug_names(self._debug_file(name))
+            material_names, texture_names = {}, {}
+            if debug is not None:
+                count = moby_mod.count(main), tie_mod.count(main), materials_mod.count(main)
+                if (len(debug['mobys']), len(debug['ties']), len(debug['materials'])) != count:
+                    errors.append(f'{name}: debug.dat names {len(debug["mobys"])} mobys, {len(debug["ties"])} ties and '
+                                  f'{len(debug["materials"])} materials for {count}; its names are not used')
+                    debug = None
+            if debug is not None:
+                for row in mobys:
+                    row['debug'] = debug['mobys'][row['index']]
+                for row in ties:
+                    row['debug'] = debug['ties'][row['index']]
+                ordinal_of = {d.record: d.ordinal for d in descriptors}
+                for number, (material_name, sources) in enumerate(debug['materials']):
+                    if material_name:
+                        material_names[number] = _safe(material_name)
+                    refs = materials_mod.record(main, number)['textures']
+                    for slot, source in zip(materials_mod.SLOTS, sources):
+                        ordinal = ordinal_of.get(refs[slot])
+                        if ordinal is not None and source:
+                            texture_names.setdefault(ordinal, _stem(source))
             return dict(level=name, mobys=mobys, ties=ties, textures=textures, streamed=streamed,
-                        materials=materials_mod.count(main), errors=errors)
+                        materials=materials_mod.count(main), material_names=material_names,
+                        texture_names=texture_names, errors=errors)
         finally:
             level.release()
 
@@ -204,26 +285,33 @@ class LunaSource:
         self.log('scan', message=f'Indexing {len(self.levels)} levels of {self.title.title or self.title.title_id}')
         with ThreadPoolExecutor(max_workers=4) as pool:
             scans = list(pool.map(self._scan_level, list(self.levels)))
-        class_table = class_names()
+        class_table = class_names(self.classes_file)
         merged = {}   # (kind, hash) -> dict
         for scan in scans:
             for kind in ('mobys', 'ties'):
                 for row in scan[kind]:
                     item = merged.setdefault((kind, row['hash']), dict(kind=kind[:-1], hash=row['hash'], occurrences=[],
                                                                        classes=Counter(), stems=Counter(),
-                                                                       bones=row.get('bones', 0)))
+                                                                       debug=Counter(), bones=row.get('bones', 0)))
                     item['occurrences'].append((scan['level'], row['index']))
+                    if row.get('debug'):
+                        item['debug'][row['debug']] += 1
                     item['classes'].update(row.get('classes', {}))
                     item['stems'].update(row.get('stems', {}))
         models = self._name_models(list(merged.values()), class_table)
-        return dict(version=INDEX_VERSION, models=models, levels={s['level']: dict(textures=s['textures'],
-                    streamed=s['streamed'], materials=s['materials']) for s in scans},
+        return dict(version=INDEX_VERSION, models=models, levels={s['level']: dict(
+                    textures=s['textures'], streamed=s['streamed'], materials=s['materials'],
+                    material_names=s['material_names'], texture_names=s['texture_names']) for s in scans},
                     errors=[e for s in scans for e in s['errors']])
 
     @staticmethod
     def _name_models(items, class_table):
-        groups = {}
+        groups, by_name = {}, {}
         for item in items:
+            if item['debug']:   # the game's own asset name (debug.dat)
+                base = f'{item["kind"]}s/' + _debug_path(item['debug'].most_common(1)[0][0])
+                by_name.setdefault(base, []).append(item)
+                continue
             if item['kind'] == 'tie':
                 level, index = item['occurrences'][0]
                 item['path'] = f'ties/{level}/tie_{index:03d}'
@@ -238,6 +326,10 @@ class LunaSource:
             else:
                 level, index = item['occurrences'][0]
                 item['path'] = f'mobys/_unplaced/{level}_{index:03d}_{item["bones"]}j'
+        for base, members in by_name.items():   # one name, different geometry: the copies are told apart by level
+            members.sort(key=lambda it: it['occurrences'][0])
+            for number, item in enumerate(members):
+                item['path'] = base if number == 0 else f'{base}@{item["occurrences"][0][0]}'
         for base, members in groups.items():
             members.sort(key=lambda it: (-sum(it['classes'].values()), it['occurrences'][0]))
             if len(members) == 1 and base != '_placed':
@@ -266,15 +358,17 @@ class LunaSource:
         self.paths, self.types = {}, {}
         for order, row in enumerate(index['models']):
             self._add(row['key'], row['path'], 'model', order, row)
+        self.texture_names = {level: info['texture_names'] for level, info in index['levels'].items()}
+        self.material_names = {level: info['material_names'] for level, info in index['levels'].items()}
         for level, info in sorted(index['levels'].items()):
             streamed = set(info['streamed'])
             for ordinal, fmt, width, height in info['textures']:
-                path = texture_path(level, ordinal)
+                path = self.texture_path(level, ordinal)
                 self._add(key_of(path), path, 'texture', len(self.entries),
                           dict(level=level, ordinal=ordinal, format=fmt, width=width, height=height,
                                streamed=ordinal in streamed))
             for number in range(info['materials']):
-                path = material_path(level, number)
+                path = self.material_path(level, number)
                 self._add(key_of(path), path, 'material', len(self.entries), dict(level=level, index=number))
         self.by_path = {}
         for key, entry in self.entries.items():
@@ -283,6 +377,12 @@ class LunaSource:
     def _add(self, key, path, kind, order, extra):
         self.entries[key] = dict(id=key, path=path, original_path=path, built_path='', type=kind, language='',
                                  order=order, occurrences=[], asset_id=int(key, 16), streamed=False, luna=extra)
+
+    def texture_path(self, level, ordinal):
+        return texture_path(level, ordinal, self.texture_names.get(level, {}).get(ordinal, ''))
+
+    def material_path(self, level, index):
+        return material_path(level, index, self.material_names.get(level, {}).get(index, ''))
 
     # -- the archive surface -------------------------------------------------------------------------
 
@@ -365,18 +465,18 @@ class LunaSource:
         self._global = None
 
 
-def texture_path(level, ordinal):
-    return f'textures/{level}/tex_{ordinal:04d}'
+def texture_path(level, ordinal, name=''):
+    return f'textures/{level}/tex_{ordinal:04d}' + (f'_{name}' if name else '')
 
 
-def material_path(level, index):
-    return f'materials/{level}/{index:04d}'
+def material_path(level, index, name=''):
+    return f'materials/{level}/{index:04d}' + (f'_{name}' if name else '')
 
 
 def parse_path(path, kind):
     """(level, number) of a texture or material path."""
     parts = path.split('/')
-    if len(parts) != 3 or parts[0] != kind:
+    found = re.match(r'(?:tex_)?(\d+)', parts[2]) if len(parts) == 3 and parts[0] == kind else None
+    if found is None:
         raise KeyError(path)
-    number = parts[2][4:] if parts[2].startswith('tex_') else parts[2]
-    return parts[1], int(number)
+    return parts[1], int(found.group(1))

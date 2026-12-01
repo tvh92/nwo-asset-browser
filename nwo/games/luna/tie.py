@@ -1,4 +1,4 @@
-"""Old-engine (Tools of Destruction) ties: the static, instanced scenery models of a level.
+"""Old-engine (Tools of Destruction, Quest for Booty) ties: the static, instanced scenery models of a level.
 
 Ported from ReLunacy (https://github.com/VELD-Dev/ReLunacy, GPL-3.0), by NefariousTechSupport, VELD-Dev and
 contributors: ``Loading/Objects/Tie.cs``, ``Loading/Objects/TieMetadata.cs`` (``TieMetadataOld``),

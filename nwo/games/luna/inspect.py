@@ -101,8 +101,15 @@ def main(argv=None):
     parser.add_argument('--summary', action='store_true')
     parser.add_argument('--verify', action='store_true')
     args = parser.parse_args(argv)
-    from nwo.games.luna.source import LunaSource
-    source = LunaSource(args.game, args.output_root / 'source', cache_dir=args.output_root / 'index')
+    from nwo.games import detect
+    from nwo.games.luna.source import DATA, LunaSource
+    from nwo.games.luna_game import TITLES
+    game = detect(args.game)
+    spec = next((s for s in TITLES if s.id == game.id), None)
+    if spec is None:
+        raise SystemExit(f'{args.game} holds {game.title}, not a PS3 Luna-engine game')
+    source = LunaSource(args.game, args.output_root / 'source', cache_dir=args.output_root / 'index', game_id=spec.id,
+                        classes_file=DATA / spec.classes)
     try:
         if args.summary or not args.verify:
             data = summary(source)
