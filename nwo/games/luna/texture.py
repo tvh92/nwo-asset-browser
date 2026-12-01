@@ -15,6 +15,14 @@ streams a texture's next larger mip (twice the width and height) from texstream.
 Pixels: block-compressed (DXT1/3/5) and linear data are stored as rows (linear with CONTROL3's pitch); the other
 formats are Morton-swizzled. Physical channels are A, R, G, B; CONTROL1 maps them to the logical channels the shader
 reads (identity 0xAAE4). The ADDRESS register's gamma mask marks the channels the sampler decodes from sRGB.
+
+New engine (A Crack in Time and later, ReLunacy ``TextureMetadataNew.cs`` and ``LoadTextureTable``): assetlookup.dat
+section 0x1D140 holds 4 bytes per texture (format, mip count, log2 width, log2 height), 0x1D1C0 its top mip in
+highmips.dat and 0x1D180 the mips below it in textures.dat (u64 id, u32 offset, u32 length each); a texture with an
+empty high-mip entry keeps its whole chain in textures.dat. The format byte is the CELL_GCM code with 0x80 (swizzled)
+or 0xA0 (linear) or bare (0x01-0x0B, read as 0x80 | code); DXT is stored as blocks either way. The RSX registers
+(remap, gamma, wrap) are not in the texture's own record: each material keeps a copy of the 0x20-byte descriptor of
+every texture it binds (section 0x5200 of its IGHW), and a texture is decoded with the binding's registers.
 """
 from __future__ import annotations
 
@@ -224,6 +232,30 @@ def stored_payload(desc, read, size, linear):
     return read(desc.offset, size)
 
 
+def new_descriptor(meta, binding=None, ordinal=0):
+    """A Descriptor of a new-engine texture: its 4-byte metadata (format, mips, log2 width, log2 height) with the RSX
+    registers of a material's binding descriptor (identity remap, no gamma and wrap repeat without one)."""
+    fmt, mips, log_w, log_h = meta
+    if fmt < 0x80:
+        fmt |= 0x80
+    address, control0, control1, filt, control3 = 0x00010101, 0, IDENTITY_REMAP, 0, 0
+    if binding is not None:
+        address, control0, control1, filt = binding.address, binding.control0, binding.control1, binding.filter
+    return Descriptor(ordinal, 0, 0, max(1, mips), (fmt << 8) | 1, address, control0, control1, filt, 1 << log_w,
+                      1 << log_h, control3)
+
+
+def decode_new(desc, payload, stored='highmips.dat'):
+    """The viewer's texture dict of a new-engine texture from its top mip bytes."""
+    fmt = desc.format
+    if fmt not in BLOCK_BYTES and fmt not in PIXEL_BYTES:
+        raise ValueError(f'Texture format {fmt} is not supported')
+    size = mip_bytes(fmt, desc.width, desc.height)
+    if len(payload) < size:
+        raise ValueError(f'Texture payload holds {len(payload)} bytes, {size} needed')
+    return _convert(desc, payload, desc.width, desc.height, desc.linear or fmt in BLOCK_BYTES, size, stored, [])
+
+
 def decode(desc, level_read, texstream=True):
     """The viewer's texture dict for one descriptor.
 
@@ -258,6 +290,12 @@ def decode(desc, level_read, texstream=True):
         stored = 'textures.dat' if desc.location == 'local' else 'main.dat 0x9650'
     if len(payload) < size:
         raise ValueError(f'Texture payload holds {len(payload)} bytes, {size} needed')
+    return _convert(desc, payload, width, height, linear, size, stored, notes)
+
+
+def _convert(desc, payload, width, height, linear, size, stored, notes):
+    """The viewer's texture dict of a top mip's bytes (``linear``: stored as rows, not swizzled)."""
+    fmt = desc.format
     if desc.cubemap:
         notes.append('Cube map: the first face is shown.')
     srgb = desc.srgb

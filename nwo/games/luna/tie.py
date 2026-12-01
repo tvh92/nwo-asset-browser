@@ -10,6 +10,11 @@ buffer start and +0x18 its size (bytes into vertices.dat section 0x9000), +0x20 
 mesh's vertices), +0x04 u16 first vertex in the tie's buffer, +0x08 u16 vertex count, +0x12 u16 index count, +0x28 u16
 material (main.dat 0x5000 index), +0x2A u16 second material of a two-layer mesh (0xFFFF: none). Vertices are
 VertexFormat0; the scale is per axis, so normals are divided and tangents multiplied by it before normalising.
+
+New engine (A Crack in Time and later, ``TieMetadataNew``): each tie is its own IGHW in ties.dat, with the same 0x3400
+record (its name at +0x64), its vertices in section 0x3000 and indices in 0x3200. A mesh's material is the byte at +0x2A,
+an index into the tie's u64 material ids (section 0x5600); when every mesh has 0 there and the byte at +0x26 holds
+in-range, not all zero numbers, +0x26 is the index (ReLunacy ``ResolveNewShaderIndices``). Normals are not rescaled.
 """
 from __future__ import annotations
 
@@ -20,6 +25,7 @@ from nwo.games.luna.geometry import FORMAT0, SCHEMA, mesh_dict, normalised, pack
 
 TIES, TIE_SIZE, MESH_SIZE = 0x3400, 0x80, 0x40
 VERTICES, INDICES = 0x9000, 0x9100
+NEW_VERTICES, NEW_INDICES = 0x3000, 0x3200
 
 
 def count(main):
@@ -67,10 +73,51 @@ def _indices(level, m):
     return np.frombuffer(file.data, '>u2', m['index_count'], base)
 
 
+def new_materials(rec, material_count):
+    """Each mesh's material number of a new-engine tie (+0x2A, or +0x26 under ResolveNewShaderIndices' rule)."""
+    first = [m['raw'][0x2A] for m in rec['meshes']]
+    alternate = [m['raw'][0x26] for m in rec['meshes']]
+    if (material_count >= 2 and rec['meshes'] and all(v == 0 for v in first)
+            and all(v < material_count for v in alternate) and any(alternate)):
+        return alternate
+    return first
+
+
+def _payload_array(payload, sid, dtype, count, start):
+    section = payload.section(sid)
+    base = section.offset + start
+    if base + count * np.dtype(dtype).itemsize > section.offset + section.size:
+        raise ValueError(f'Tie data runs past section 0x{sid:X}')
+    return np.frombuffer(payload.data, dtype, count, base)
+
+
+def decode_new(payload, materials, as_arrays=True, label='tie'):
+    """The decoded-model dict of a new-engine tie IGHW (``materials`` called with the mesh's local material number)."""
+    from nwo.games.luna.moby import material_ids
+    rec = record(payload, 0)
+    numbers = new_materials(rec, len(material_ids(payload)))
+    for m, number in zip(rec['meshes'], numbers):
+        m['material'], m['second_material'] = number, 0xFFFF
+    decoded = _assemble(
+        rec, label, materials, as_arrays, old=False,
+        vertices=lambda m: _payload_array(payload, NEW_VERTICES, FORMAT0, m['vertex_count'],
+                                          rec['buffer_start'] + m['first_vertex'] * FORMAT0.itemsize),
+        indices=lambda m: _payload_array(payload, NEW_INDICES, '>u2', m['index_count'], m['first_index'] * 2))
+    decoded['tie_name'] = rec['name']
+    return decoded
+
+
 def decode(level, index, materials, as_arrays=True, label=None):
     """The decoded-model dict of tie ``index`` (``materials`` as for moby.decode)."""
     rec = record(level.main, index)
     label = label or f'{level.name}/tie {index}'
+    decoded = _assemble(rec, label, materials, as_arrays, old=True, vertices=lambda m: _vertices(level, rec, m),
+                        indices=lambda m: _indices(level, m))
+    decoded.update(tie_index=index, level=level.name)
+    return decoded
+
+
+def _assemble(rec, label, materials, as_arrays, old, vertices, indices):
     scale = np.array(rec['scale'], np.float64)
     if not np.all(np.isfinite(scale)) or np.any(scale == 0):
         raise ValueError(f'{label} has an invalid scale {rec["scale"]}')
@@ -78,11 +125,12 @@ def decode(level, index, materials, as_arrays=True, label=None):
     for number, m in enumerate(rec['meshes']):
         if not m['vertex_count'] or not m['index_count']:
             continue
-        records = _vertices(level, rec, m)
-        tris = triangles(_indices(level, m), m['vertex_count'], f'{label} mesh {number}')
+        records = vertices(m)
+        tris = triangles(indices(m), m['vertex_count'], f'{label} mesh {number}')
         positions = records['xyz'].astype(np.float64) * scale
-        normals = normalised(packed_vectors(records['normal']) / scale, np.array([0.0, 1.0, 0.0]))
-        tangents = normalised(packed_vectors(records['tangent']) * scale, np.array([1.0, 0.0, 0.0]))
+        bend = scale if old else 1.0   # the old engine corrects normals and tangents for the per-axis scale
+        normals = normalised(packed_vectors(records['normal']) / bend, np.array([0.0, 1.0, 0.0]))
+        tangents = normalised(packed_vectors(records['tangent']) * bend, np.array([1.0, 0.0, 0.0]))
         material = table.get(m['material'])
         if material is None:
             material = table[m['material']] = dict(materials(m['material']), index=len(table))
@@ -101,8 +149,7 @@ def decode(level, index, materials, as_arrays=True, label=None):
                 mesh_record_count=len(rec['meshes']), selected_mesh_count=len(out),
                 materials=sorted(table.values(), key=lambda m: m['index']), joints=[], skeleton_joint_count=0,
                 joint_count=0, locators=[], looks=looks([], len(rec['meshes']), 'mesh'), meshes=out, section_sizes={},
-                unsupported_sections=[], unread_sections={}, notes=notes, tie_index=index, level=level.name,
-                _skeleton=None)
+                unsupported_sections=[], unread_sections={}, notes=notes, _skeleton=None)
 
 
 def geometry_hash(level, index):

@@ -1,7 +1,8 @@
 """The PS3 games through the game seam: detection, the output guard, the records, and real-game reads.
 
 The real-game tests read RCF_TOD_GAME (Tools of Destruction's NPUA80965 title folder of an RPCS3 install, or a disc
-copy's PS3_GAME) and RCF_QFB_GAME (Quest for Booty's NPUA80145), and skip without them.
+copy's PS3_GAME), RCF_QFB_GAME (Quest for Booty's NPUA80145) and RCF_ACIT_GAME (A Crack in Time's NPUA80966), and
+skip without them.
 """
 import os
 import tempfile
@@ -12,12 +13,13 @@ from unittest.mock import patch
 import numpy as np
 
 from nwo import games
-from nwo.games import RCF_QFB, RCF_TOD
+from nwo.games import RCF_ACIT, RCF_QFB, RCF_TOD
 from nwo.games.base import is_installed_game
 from tests.test_luna_formats import build_sfo
 
 GAME_FOLDER = os.environ.get('RCF_TOD_GAME', '')
 QFB_FOLDER = os.environ.get('RCF_QFB_GAME', '')
+ACIT_FOLDER = os.environ.get('RCF_ACIT_GAME', '')
 
 
 def _ps3_title(root, title, title_id):
@@ -44,10 +46,14 @@ class SeamTests(unittest.TestCase):
         self.assertIs(games.detect(folder), RCF_QFB)
         self.assertFalse(RCF_TOD.detect(folder))
 
-    def test_other_ps3_games_say_they_are_not_supported_yet(self):
+    def test_a_crack_in_time_is_its_own_game(self):
         folder = _ps3_title(self.root, 'Ratchet & Clank Future: A Crack In Time', 'NPUA80966')
+        self.assertIs(games.detect(folder), RCF_ACIT)
+
+    def test_other_ps3_games_say_they_are_not_supported_yet(self):
+        folder = _ps3_title(self.root, 'Ratchet & Clank: All 4 One', 'NPUA80695')
         self.assertFalse(RCF_TOD.detect(folder))
-        with self.assertRaisesRegex(ValueError, 'A Crack in Time'):
+        with self.assertRaisesRegex(ValueError, 'All 4 One'):
             games.detect(folder)
 
     def test_output_never_goes_beside_an_emulator_title_folder(self):
@@ -219,3 +225,55 @@ class RealQuestForBootyTests(unittest.TestCase):
         names = [c['name'] for c in library.clips]
         pose = library.pose(names.index('pirate_hunchback_idle'))
         self.assertTrue(pose['frames'] and all(np.all(np.isfinite(f)) for f in pose['frames']))
+
+
+class NewEngineFormatTests(unittest.TestCase):
+    def test_asset_names_path_crc_and_texture_metadata(self):
+        from nwo.games.luna import newlevel, source, texture
+        self.assertEqual(source.asset_name_path('characters/hero/ratchet_rcf2/ratchet_rcf2.entity.irb'),
+                         'characters/hero/ratchet_rcf2')
+        self.assertEqual(source.asset_name_path('entities/character/npc/armor vendor/armor vendor.entity.irb'),
+                         'entities/character/npc/armor_vendor')
+        import zlib
+        self.assertEqual(newlevel.path_crc('abc'), zlib.crc32(b'abc') ^ 0xFFFFFFFF)
+        desc = texture.new_descriptor((0x06, 10, 9, 8))   # a bare DXT1 code, 512 x 256
+        self.assertEqual((desc.format, desc.width, desc.height, desc.mips), ('DXT1', 512, 256, 10))
+        linear = texture.new_descriptor((0xA5, 1, 2, 2))
+        self.assertEqual((linear.format, linear.linear), ('A8R8G8B8', True))
+
+
+@unittest.skipUnless(ACIT_FOLDER, 'RCF_ACIT_GAME is not set')
+class RealCrackInTimeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.game, cls.source = games.open_source(ACIT_FOLDER, Path(cls.tmp.name) / 'out', None)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.source.close()
+        cls.tmp.cleanup()
+
+    def test_ratchet_decodes_with_clips_and_srgb_albedo(self):
+        self.assertIs(self.game, RCF_ACIT)
+        self.assertEqual((self.source.engine, self.source.index['errors']), ('new', []))
+        path = 'mobys/characters/hero/ratchet_rcf2'
+        decoded, _ = RCF_ACIT.decode_model(self.source, self.source.resolve(path)[0], path, True)
+        self.assertEqual(decoded['joint_count'], 225)
+        entries = RCF_ACIT.material_textures(self.source, decoded['materials'], {}, {}, hd=True)
+        albedo = [e['_c'] for e in entries.values() if e['_c'] is not None]
+        self.assertTrue(albedo and all(t['srgb'] for t in albedo))   # the bindings' gamma mask
+        library = RCF_ACIT.animation_library(self.source, b'', path)
+        names = [c['name'] for c in library.clips]
+        clip, kind, frames = library.clip_frames(names.index('ratchet_forward_run'))
+        self.assertEqual((kind, len(frames)), ('absolute skeletal', 20))
+        pose = library.pose(names.index('ratchet_stand_idle'))
+        self.assertTrue(pose['frames'] and np.all(np.isfinite(pose['frames'][0])))
+
+    def test_a_tie_and_a_texture(self):
+        ties = [self.source.entries[k]['path'] for k in self.source.ids_of_type('model')
+                if self.source.entries[k]['path'].startswith('ties/')]
+        decoded, _ = RCF_ACIT.decode_model(self.source, self.source.resolve(ties[0])[0], ties[0], True)
+        self.assertEqual(decoded['joint_count'], 0)
+        texture = self.source.entries[self.source.ids_of_type('texture')[0]]['path']
+        self.assertTrue(RCF_ACIT.load_texture(self.source, texture, hd=True)['pixels'])

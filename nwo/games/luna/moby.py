@@ -17,6 +17,12 @@ pointer to the mesh's joint palette (u16 skeleton joints that the vertices' loca
 The skeleton (0x1C): u16 joint count, u16 root, joint array pointer (8 bytes each: u16 flags, s16 parent, u16 child,
 u16 sibling), pointers to the world bind matrices and their inverses (4x4 float, row-vector convention), the scale,
 rotation and translation shift bytes, and a pointer to the quantised reference translations.
+
+New engine (A Crack in Time and later, ``Loading/Objects/NewMoby.cs``): each moby is its own IGHW in mobys.dat (found
+through assetlookup.dat). Its 0x100-byte section 0xD100 record has +0x18 u16 bangle count, +0x1C u16 joint count, +0x24
+bangle array pointer, +0x28 skeleton pointer, +0x50 u64 animset id, +0x70 float scale and +0xB0 u64 id; section 0xD200 is
+its name, 0x5600 its material ids (u64, which mesh material numbers index), 0xE200 its vertices and 0xE100 its indices.
+Bangles, meshes, vertices and the skeleton are laid out as in the old engine, with pointers into the moby's own IGHW.
 """
 from __future__ import annotations
 
@@ -108,8 +114,10 @@ def skeleton(main, rec):
         if parent >= count_ or parent < -1:
             raise ValueError(f'Joint {i} has parent {parent} outside the skeleton')
         joints.append(dict(index=i, parent=parent, name=f'joint_{i:03d}', flags=flags, child=child, sibling=sibling))
-    if sum(1 for j in joints if j['parent'] < 0) != 1:
-        raise ValueError('Skeleton does not have exactly one root joint')
+    # ReLunacy requires exactly one root; new-engine skeletons (Ratchet in A Crack in Time) have several. The rig only
+    # needs every parent before its children.
+    if not any(j['parent'] < 0 for j in joints) or any(j['parent'] >= j['index'] for j in joints):
+        raise ValueError('Skeleton joints are not ordered parent first from a root')
 
     def matrices(at):
         raw = np.frombuffer(main.data, '>f4', count_ * 16, at).astype(np.float64).reshape(count_, 4, 4)
@@ -148,6 +156,53 @@ def _skin(rec_mesh, records, palette, joint_count):
     return lists, joints, weights
 
 
+NEW_RECORD, NEW_NAME, NEW_MATERIALS, NEW_VERTICES, NEW_INDICES = 0xD100, 0xD200, 0x5600, 0xE200, 0xE100
+
+
+def record_new(payload):
+    """The 0xD100 record of a new-engine moby's own IGHW, in ``record``'s shape (no clip list: clips are in its
+    animset)."""
+    at = payload.section(NEW_RECORD).offset
+    sphere = payload.unpack('4f', at)
+    bangles = payload.u16(at + 0x18)
+    bones = payload.u16(at + 0x1C)
+    bangle_array, skeleton_at = payload.unpack('II', at + 0x24)
+    animset = payload.unpack('Q', at + 0x50)[0]
+    scale = payload.unpack('f', at + 0x70)[0]
+    tuid = payload.unpack('Q', at + 0xB0)[0]
+    name = payload.string(payload.section(NEW_NAME).offset, 512) if NEW_NAME in payload else ''
+    return dict(index=0, record=at, sphere=sphere, bone_count=bones, clip_count=0, bangle_count=bangles,
+                skeleton=skeleton_at, clip_list=0, bangles=bangle_array, index_offset=0, vertex_offset=0, scale=scale,
+                animset=animset, tuid=tuid, name=name)
+
+
+def material_ids(payload):
+    """The u64 material ids a new-engine moby's or tie's meshes index (section 0x5600)."""
+    if NEW_MATERIALS not in payload:
+        return []
+    section = payload.section(NEW_MATERIALS)
+    return list(payload.unpack(f'{section.count}Q', section.offset)) if section.count else []
+
+
+def buffers_new(payload):
+    return (bytes(payload.bytes(NEW_VERTICES)) if NEW_VERTICES in payload else b'',
+            bytes(payload.bytes(NEW_INDICES)) if NEW_INDICES in payload else b'')
+
+
+def decode_new(payload, materials, as_arrays=True, label='moby'):
+    """The decoded-model dict of a new-engine moby IGHW (``materials`` as for ``decode``, called with the mesh's local
+    material number)."""
+    rec = record_new(payload)
+    rows = meshes(payload, rec)
+    if not rows:
+        raise ValueError(f'{label} has no meshes')
+    vertex_data, index_data = buffers_new(payload)
+    decoded = _assemble(payload, rec, rows, vertex_data, index_data, materials, as_arrays, label,
+                        f'int16 * {rec["scale"]!r} (moby record +0x70)')
+    decoded.update(moby_name=rec['name'], animset=rec['animset'], tuid=rec['tuid'])
+    return decoded
+
+
 def decode(level, index, materials, as_arrays=True, label=None):
     """The decoded-model dict of moby ``index``. ``materials(shader index) -> material dict`` names each mesh's
     material (index, path, name) and builds the model's material table."""
@@ -158,6 +213,14 @@ def decode(level, index, materials, as_arrays=True, label=None):
     if not rows:
         raise ValueError(f'{label} has no meshes')
     vertex_data, index_data = buffers(level, rec, rows)
+    decoded = _assemble(main, rec, rows, vertex_data, index_data, materials, as_arrays, label,
+                        f'int16 * {rec["scale"]!r} (moby record +0x3C)')
+    decoded.update(moby_index=index, level=level.name)
+    return decoded
+
+
+def _assemble(main, rec, rows, vertex_data, index_data, materials, as_arrays, label, units):
+    """The decoded-model dict from a moby's record, mesh rows and buffers (``main``: the IGHW its pointers address)."""
     skel = skeleton(main, rec)
     joint_count = len(skel['joints']) if skel else 0
     scale = rec['scale']
@@ -198,14 +261,13 @@ def decode(level, index, materials, as_arrays=True, label=None):
     # The game shows or hides each bangle at run time (armour sets, heads, LOD stand-ins); the files hold no default.
     model_looks = looks([(f'bangle {b}', members) for b, members in sorted(by_bangle.items())], len(rows), 'bangle')
     return dict(schema=SCHEMA, game='luna', kind='moby', source=label, looks=model_looks,
-                source_units=dict(position=f'int16 * {scale!r} (moby record +0x3C)'),
+                source_units=dict(position=units),
                 packed_normal='signed 11:11:10 (ReLunacy PackedNormal)', vertex_count=sum(m['vertex_count'] for m in out_meshes),
                 index_count=sum(m['index_count'] for m in out_meshes), mesh_record_count=len(rows),
                 selected_mesh_count=len(out_meshes), materials=sorted(table.values(), key=lambda m: m['index']),
                 joints=joints, skeleton_joint_count=joint_count, joint_count=joint_count, locators=[],
                 meshes=out_meshes, bangle_count=rec['bangle_count'], clip_count=rec['clip_count'],
-                section_sizes={}, unsupported_sections=[], unread_sections={}, notes=notes, moby_index=index,
-                level=level.name, _skeleton=skel)
+                section_sizes={}, unsupported_sections=[], unread_sections={}, notes=notes, _skeleton=skel)
 
 
 def geometry_hash(level, index):

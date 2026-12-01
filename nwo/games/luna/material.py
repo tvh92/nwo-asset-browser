@@ -22,11 +22,14 @@ MODES = {0: 'opaque', 1: 'overlay', 2: 'additive', 3: 'scunge', 4: 'cutout', 5: 
          7: 'baked only', 8: 'lit only'}
 FEATURES = ((0x01, 'parallax'), (0x02, 'gloss'), (0x04, 'reflection'), (0x08, 'normal map'), (0x10, 'detail map'))
 PREVIEW_ROLES = {'albedo': '_c', 'normal': '_n'}
-RULE_KIND = 'ps3 old-engine preview'
-LIMITATION = ('PS3 old-engine preview: albedo and normal map only. The game\'s fragment programs live in its '
-              'executable, not the level files, so gloss, reflection, parallax, detail maps, baked lighting and the '
-              'blend mode are not drawn. The game lights in gamma space (its samplers decode no sRGB), so the preview reads '
-              'the albedo as sRGB to show it as stored; the normal map\'s green direction is not confirmed.')
+RULE_KIND = 'ps3 preview'
+LIMITATION = ('PS3 preview: albedo and normal map only. The game\'s fragment programs live in its executable, not '
+              'the level files, so gloss, reflection, parallax, detail maps, baked lighting and the blend mode are not '
+              'drawn; the normal map\'s green direction is not confirmed.')
+OLD_ENGINE_GAMMA = (' The old engine lights in gamma space (its samplers decode no sRGB), so the preview reads the albedo '
+                    'as sRGB to show it as stored.')
+NEW_ENGINE_GAMMA = (' Each texture is read with the RSX registers of the material\'s binding: the albedo bindings decode '
+                    'R, G and B from sRGB.')
 
 
 def count(main):

@@ -30,6 +30,13 @@ int16 / (0x8000 >> scale shift), the shifts being skeleton bytes +0x12 and +0x10
 
 Not applied: additive/partial clips (their composition is not decoded), the per-frame root transforms (+0x1C, their
 composition order is not decoded) and the linear speed.
+
+New engine (A Crack in Time and later; ReLunacy ``AnimationMetadataNew.cs``, ``NewAnimationClipStorage.cs`` and
+``AnimationReader.ReadNewEngine``): a moby's clips are those of its animset (moby record +0x50, an id in assetlookup.dat
+section 0x1D700), an IGHW in animsets.dat whose section 0xF000 holds one 0x60- or 0x40-byte record per clip, with the
+fields above at the same offsets except +0x0C, a u16 frame remap table (logical frame -> stored frame; 0 for none), and
++0x1C, which is not a root transform pointer. Frames have no 0x10-byte prefix, are align16(stride) (packed) or
+align128(stride) apart, and an 8-bit track's value is base + byte (not times 4).
 """
 from __future__ import annotations
 
@@ -43,13 +50,15 @@ def _align(value, step):
     return (value + step - 1) // step * step
 
 
-def clip_record(main, pointer):
+def clip_record(main, pointer, new_engine=False):
     slot, flags, bones, frames = main.unpack('HHHH', pointer)
     name_at = main.u32(pointer + 0x08)
     speed, fps = main.unpack('ff', pointer + 0x14)
     root, control, frames_at = main.unpack('III', pointer + 0x1C)
     control_size, stride, refs, n16, n8 = main.unpack('HHHHH', pointer + 0x30)
-    return dict(pointer=pointer, slot=slot, flags=flags, active_bones=bones, frames=frames,
+    remap = main.u32(pointer + 0x0C) if new_engine else 0
+    return dict(pointer=pointer, slot=slot, flags=flags, active_bones=bones, frames=frames, new_engine=new_engine,
+                remap=remap,
                 name=main.string(name_at) if name_at else f'clip_{pointer:08X}', speed=speed, fps=fps, root=root,
                 control=control, frames_at=frames_at, control_size=control_size, stride=stride, refs=refs, n16=n16,
                 n8=n8, looping=bool(flags & LOOPING), additive=bool(flags & ADDITIVE), packed=bool(flags & PACKED))
@@ -65,8 +74,19 @@ def moby_clips(main, rec):
     return rows
 
 
+def animset_clips(animset):
+    """The clip records of a new-engine animset IGHW (section 0xF000, one record per clip)."""
+    if CLIPS not in animset:
+        return []
+    section = animset.section(CLIPS)
+    if section.length not in (0x40, 0x60):
+        raise ValueError(f'Animset clip records are 0x{section.length:X} bytes, expected 0x40 or 0x60')
+    return [clip_record(animset, section.offset + section.length * i, new_engine=True) for i in range(section.count)]
+
+
 def frame_stride(clip):
-    return 0x10 + (_align(clip['stride'], 16) if clip['packed'] else _align(clip['stride'], 128))
+    payload = _align(clip['stride'], 16) if clip['packed'] else _align(clip['stride'], 128)
+    return payload if clip.get('new_engine') else 0x10 + payload
 
 
 def control_layout(joints, refs, n16, n8, additive):
@@ -122,19 +142,25 @@ def decode(main, clip, skeleton, rest_scales, reference_only=False):
     base8 = np.frombuffer(main.data, '>i2', clip['n8'], base + layout['bases8']).astype(np.int64)
     stride = frame_stride(clip)
     offset8 = _align(clip['n16'] * 2, 16)
-    stored = clip['frames'] + (1 if clip['looping'] else 0)
+    new_engine = clip.get('new_engine', False)
+    prefix, step8 = (0, 1) if new_engine else (0x10, 4)
+    if new_engine and clip.get('remap'):
+        stored_of = np.frombuffer(main.data, '>u2', clip['frames'], clip['remap']).astype(np.int64)
+    else:
+        stored_of = np.arange(clip['frames'], dtype=np.int64)
+    stored = int(stored_of.max(initial=-1)) + 1 + (1 if clip['looping'] and not new_engine else 0)
     end = clip['frames_at'] + stored * stride
     if end > len(main.data):
-        raise ValueError(f'{label}: its frames run past main.dat')
+        raise ValueError(f'{label}: its frames run past the file')
     out = []
     for frame in range(1 if reference_only else clip['frames']):
-        at = clip['frames_at'] + frame * stride + 0x10
+        at = clip['frames_at'] + int(stored_of[frame]) * stride + prefix
         current = pose.copy()
         if clip['n16'] and not reference_only:
             current[j16, c16] = np.frombuffer(main.data, '>i2', clip['n16'], at).astype(np.float64) * u16
         if clip['n8'] and not reference_only:
             delta = np.frombuffer(main.data, 'i1', clip['n8'], at + offset8).astype(np.int64)
-            current[j8, c8] = ((base8 + delta * 4 + 0x8000) % 0x10000 - 0x8000).astype(np.float64) * u8
+            current[j8, c8] = ((base8 + delta * step8 + 0x8000) % 0x10000 - 0x8000).astype(np.float64) * u8
         q = current[:, 0:4] / 32767.0
         length = np.linalg.norm(q, axis=1, keepdims=True)
         q = np.where(length > 1e-9, q / np.maximum(length, 1e-12), np.array([0.0, 0.0, 0.0, 1.0]))

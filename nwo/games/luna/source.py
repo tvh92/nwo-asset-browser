@@ -15,6 +15,11 @@ A moby no instance places (heroes' gear, spawned enemies) goes under ``mobys/_un
 ``ties/<level>``. Textures and materials stay per level: ``textures/<level>/tex_<n>``, ``materials/<level>/<n>``, with the
 debug.dat name appended where there is one.
 
+A new-engine game (A Crack in Time) names its assets itself: a moby's section 0xD200 and a tie's record +0x64 hold its
+source path (``characters/hero/ratchet_rcf2/ratchet_rcf2.entity.irb``, read as ``mobys/characters/hero/ratchet_rcf2``),
+and each material its name and its textures' source paths. Its assets are listed by their place in the level's
+assetlookup.dat tables (nwo.games.luna.newlevel); copies with equal bytes merge.
+
 The index is computed once per set of archive files and pickled under the game's cache folder.
 """
 from __future__ import annotations
@@ -37,7 +42,7 @@ from nwo.games.luna.layout import locate
 from nwo.games.luna.level import Level
 from nwo.games.luna.psarc import Psarc
 
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 DATA = Path(__file__).resolve().parent / 'data'
 CLASSES_FILE = DATA / 'tod.classes'
 DEBUG_MOBYS, DEBUG_TIES, DEBUG_MATERIALS = 0x9480, 0x9280, 0x5D00
@@ -53,6 +58,8 @@ LEVELS_KEPT = 4   # levels whose main.dat and vertices.dat stay parsed
 
 def class_names(path=CLASSES_FILE):
     names = {}
+    if path is None:
+        return names
     try:
         for line in Path(path).read_text(encoding='utf-8').splitlines():
             if '=' in line and not line.startswith('#'):
@@ -114,6 +121,17 @@ def debug_names(path):
     return dict(mobys=strings(DEBUG_MOBYS, 0x10), ties=strings(DEBUG_TIES, 0x10), materials=materials)
 
 
+def asset_name_path(name):
+    """'levels/x/entities/a/b/b.entity.irb' -> 'levels/x/entities/a/b': extensions dropped, a file named after its
+    folder folded into it."""
+    parts = [p for p in _debug_path(name).split('/') if p]
+    if parts:
+        parts[-1] = parts[-1].split('.', 1)[0] or parts[-1]
+        if len(parts) > 1 and parts[-1] == parts[-2]:
+            parts.pop()
+    return '/'.join(parts)
+
+
 def key_of(path):
     return hashlib.sha256(path.encode('utf-8')).hexdigest()[:16]
 
@@ -163,6 +181,8 @@ class LunaSource:
         self.log = log or (lambda *_a, **_k: None)
         self.cache_dir = Path(cache_dir) if cache_dir else Path(output)
         self.levels = {name: Level(title.usrdir, name) for name in title.levels}
+        self.engine = 'old' if self.levels[title.levels[0]].old_engine else 'new'
+        self.new_levels = {}
         self._recent, self._lock = OrderedDict(), threading.Lock()
         self.metadata = {name: level.stat_key() for name, level in self.levels.items()}
         self.layout_identity = sha(repr((self.game_id, sorted(self.metadata.items()))).encode())
@@ -223,7 +243,19 @@ class LunaSource:
         except (KeyError, ValueError):
             return {}
 
+    def new_level(self, name):
+        """The NewLevel (assetlookup.dat and payloads) of a new-engine level."""
+        from nwo.games.luna.newlevel import NewLevel
+        self.level(name)
+        with self._lock:
+            found = self.new_levels.get(name)
+            if found is None:
+                found = self.new_levels[name] = NewLevel(self.levels[name])
+        return found
+
     def _scan_level(self, name):
+        if self.engine == 'new':
+            return self._scan_new_level(name)
         level = self.levels[name]
         try:
             main = level.main
@@ -281,6 +313,57 @@ class LunaSource:
         finally:
             level.release()
 
+    def _scan_new_level(self, name):
+        from nwo.games.luna import newlevel
+        from nwo.games.luna.ighw import Ighw
+        level = newlevel.NewLevel(self.levels[name])
+        mobys, ties, errors = [], [], []
+        try:
+            for kind, sid, rows in (('moby', newlevel.MOBYS, mobys), ('tie', newlevel.TIES, ties)):
+                for index, (asset_id, _offset, length) in enumerate(level.pointers(sid)):
+                    if not length:
+                        continue
+                    try:
+                        data = level.payload(sid, index)
+                        file = Ighw(data, f'{name} {kind} {index}')
+                        if kind == 'moby':
+                            rec = moby_mod.record_new(file)
+                            asset_name, bones = rec['name'], rec['bone_count']
+                            empty = not moby_mod.meshes(file, rec)   # collision-only mobys have none
+                        else:
+                            rec = tie_mod.record(file, 0)
+                            asset_name, bones = rec['name'], 0
+                            empty = not rec['meshes']
+                        rows.append(dict(index=index, hash=sha(data), bones=bones, debug=asset_name,
+                                         asset_id=asset_id, empty=empty))
+                    except (ValueError, IndexError, KeyError, struct.error, OSError) as error:
+                        errors.append(f'{name} {kind} {index}: {error}')
+            meta = level.texture_meta()
+            textures = [(i, texture_mod.FORMATS.get((m[0] | 0x80) & ~0x60, f'0x{m[0]:02X}'), 1 << m[2], 1 << m[3])
+                        for i, m in enumerate(meta)]
+            material_names, texture_names, bindings = {}, {}, {}
+            for index in range(len(level.pointers(newlevel.MATERIALS))):
+                try:
+                    material = level.material(index)
+                except (ValueError, IndexError, KeyError, struct.error, OSError) as error:
+                    errors.append(f'{name} material {index}: {error}')
+                    continue
+                if material['name']:
+                    material_names[index] = _safe(material['name'])
+                for source, ordinal, binding in material['slots'].values():
+                    if ordinal is None:
+                        continue
+                    if source:
+                        texture_names.setdefault(ordinal, _stem(source))
+                    if binding is not None and ordinal not in bindings:
+                        bindings[ordinal] = (binding.address, binding.control0, binding.control1, binding.filter)
+            streamed = [i for i, row in enumerate(level.pointers(newlevel.HIGH_MIPS)) if row[2]]
+            return dict(level=name, mobys=mobys, ties=ties, textures=textures, streamed=streamed,
+                        materials=len(level.pointers(newlevel.MATERIALS)), material_names=material_names,
+                        texture_names=texture_names, bindings=bindings, errors=errors)
+        finally:
+            self.levels[name].release()
+
     def _build_index(self):
         self.log('scan', message=f'Indexing {len(self.levels)} levels of {self.title.title or self.title.title_id}')
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -292,7 +375,8 @@ class LunaSource:
                 for row in scan[kind]:
                     item = merged.setdefault((kind, row['hash']), dict(kind=kind[:-1], hash=row['hash'], occurrences=[],
                                                                        classes=Counter(), stems=Counter(),
-                                                                       debug=Counter(), bones=row.get('bones', 0)))
+                                                                       debug=Counter(), bones=row.get('bones', 0),
+                                                                       empty=row.get('empty', False)))
                     item['occurrences'].append((scan['level'], row['index']))
                     if row.get('debug'):
                         item['debug'][row['debug']] += 1
@@ -301,15 +385,16 @@ class LunaSource:
         models = self._name_models(list(merged.values()), class_table)
         return dict(version=INDEX_VERSION, models=models, levels={s['level']: dict(
                     textures=s['textures'], streamed=s['streamed'], materials=s['materials'],
-                    material_names=s['material_names'], texture_names=s['texture_names']) for s in scans},
+                    material_names=s['material_names'], texture_names=s['texture_names'],
+                    bindings=s.get('bindings', {})) for s in scans}, engine=self.engine,
                     errors=[e for s in scans for e in s['errors']])
 
     @staticmethod
     def _name_models(items, class_table):
         groups, by_name = {}, {}
         for item in items:
-            if item['debug']:   # the game's own asset name (debug.dat)
-                base = f'{item["kind"]}s/' + _debug_path(item['debug'].most_common(1)[0][0])
+            if item['debug']:   # the game's own asset name (debug.dat, or the new engine's own records)
+                base = f'{item["kind"]}s/' + asset_name_path(item['debug'].most_common(1)[0][0])
                 by_name.setdefault(base, []).append(item)
                 continue
             if item['kind'] == 'tie':
@@ -347,7 +432,7 @@ class LunaSource:
         for item in items:
             rows.append(dict(key=key_of(item['kind'] + ':' + item['hash']), path=item['path'], kind=item['kind'],
                              hash=item['hash'], occurrences=item['occurrences'], bones=item['bones'],
-                             instances=sum(item['classes'].values())))
+                             instances=sum(item['classes'].values()), empty=item.get('empty', False)))
         rows.sort(key=lambda r: r['path'])
         return rows
 
@@ -419,6 +504,18 @@ class LunaSource:
         if entry is None:
             raise KeyError(key)
         info = entry['luna']
+        if self.engine == 'new':
+            from nwo.games.luna import newlevel
+            if entry['type'] == 'model':
+                level_name, index = info['occurrences'][0]
+                sid = newlevel.MOBYS if info['kind'] == 'moby' else newlevel.TIES
+                return self.new_level(level_name).payload(sid, index), info['hash']
+            level = self.new_level(info['level'])
+            if entry['type'] == 'texture':
+                data = bytes(level.texture_meta()[info['ordinal']])
+            else:
+                data = level.payload(newlevel.MATERIALS, info['index'])
+            return data, sha(data)
         if entry['type'] == 'model':
             level_name, index = info['occurrences'][0]
             main = self.level(level_name).main

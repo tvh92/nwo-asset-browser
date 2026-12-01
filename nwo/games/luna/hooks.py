@@ -33,9 +33,39 @@ def _texture_names(source, level_name):
     return names
 
 
+class Binding:
+    """The RSX registers of a texture binding (a material's copy of the texture's descriptor)."""
+
+    def __init__(self, address, control0, control1, filter_):
+        self.address, self.control0, self.control1, self.filter = address, control0, control1, filter_
+
+    @property
+    def key(self):
+        return (self.address, self.control1)
+
+
+def _new_material_info(source, level_name, index):
+    from nwo.games.luna.newlevel import MODES
+    material = source.new_level(level_name).material(index)
+    paths, bindings = {}, {}
+    for slot, (_source_path, ordinal, binding) in material['slots'].items():
+        if ordinal is None:
+            continue
+        paths[slot] = source.texture_path(level_name, ordinal)
+        if binding is not None:
+            bindings[slot] = Binding(binding.address, binding.control0, binding.control1, binding.filter)
+    name = material['name'] or f'material {index:04d}'
+    mode_name = MODES.get(material['mode'], f'mode {material["mode"]}')
+    return dict(index=index, name=name if material['mode'] == 0 else f'{name} \u00b7 {mode_name}', mode=material['mode'],
+                mode_name=mode_name, texture_paths=paths, bindings=bindings, double_sided=material['double_sided'],
+                features=[f'shader class 0x{material["klass"]:02X}'] if material['klass'] else [], textures={})
+
+
 def material_info(source, path):
     """The material record of a 'materials/<level>/<n>' path, with its texture paths per slot."""
     level_name, index = parse_path(path, 'materials')
+    if source.engine == 'new':
+        return _new_material_info(source, level_name, index)
     rec = materials_mod.record(source.level(level_name).main, index)
     names = _texture_names(source, level_name)
     rec['texture_paths'] = {slot: names.get(ref) for slot, ref in rec['textures'].items() if ref}
@@ -61,9 +91,12 @@ def decode_model(source, model_id, source_path, as_arrays):
     """(decoded, data): the decoded-model dict of a moby or tie (its first level's copy) and its record bytes."""
     info = source.model(model_id)
     level_name, index = info['occurrences'][0]
-    level = source.level(level_name)
-    decoder = moby_mod.decode if info['kind'] == 'moby' else tie_mod.decode
-    decoded = decoder(level, index, _material_namer(source, level_name), as_arrays=as_arrays, label=source_path)
+    if source.engine == 'new':
+        decoded = _decode_new(source, info, level_name, index, as_arrays, source_path)
+    else:
+        level = source.level(level_name)
+        decoder = moby_mod.decode if info['kind'] == 'moby' else tie_mod.decode
+        decoded = decoder(level, index, _material_namer(source, level_name), as_arrays=as_arrays, label=source_path)
     data, digest = source.bytes(model_id)
     decoded.update(packed_sha256=digest, source_sha256=digest, codec=CODEC, levels=[lv for lv, _i in info['occurrences']],
                    undrawn_materials={}, material_notes={})
@@ -76,9 +109,29 @@ def decode_model(source, model_id, source_path, as_arrays):
     return decoded, data
 
 
+def _decode_new(source, info, level_name, index, as_arrays, label):
+    from nwo.games.luna import newlevel
+    level = source.new_level(level_name)
+    sid = newlevel.MOBYS if info['kind'] == 'moby' else newlevel.TIES
+    payload = level.asset(sid, index)
+    ids = moby_mod.material_ids(payload)
+    namer = _material_namer(source, level_name)
+
+    def material(local):
+        number = level.index_of(newlevel.MATERIALS, ids[local]) if local < len(ids) else None
+        if number is None:
+            return dict(path='', name=f'missing material {local}')
+        return namer(number)
+    decoder = moby_mod.decode_new if info['kind'] == 'moby' else tie_mod.decode_new
+    decoded = decoder(payload, material, as_arrays=as_arrays, label=label)
+    decoded['level'] = level_name
+    return decoded
+
+
 def list_models(source, progress=None):
     from nwo.app.batch import PipelineModelCandidate
-    rows = [PipelineModelCandidate(model_id=key, archive_path=source.entries[key]['path'], no_geometry=False)
+    rows = [PipelineModelCandidate(model_id=key, archive_path=source.entries[key]['path'],
+                                   no_geometry=bool(source.model(key).get('empty')))
             for key in source.ids_of_type('model')]
     if progress is not None:
         progress(1.0)
@@ -96,7 +149,19 @@ def _descriptor(source, path):
     return level_name, rows[ordinal], texture_mod.stream_refs(main).get(ordinal)
 
 
-def read_texture(source, path, hd=False):
+def _stored_binding(source, level_name, ordinal):
+    raw = source.index['levels'][level_name].get('bindings', {}).get(ordinal)
+    return Binding(*raw) if raw else None
+
+
+def read_texture(source, path, hd=False, binding=None):
+    """A texture's top mip. On the new engine ``binding`` gives the RSX registers (remap, gamma) to read it with;
+    without one, the first material binding of the texture."""
+    if source.engine == 'new':
+        level_name, ordinal = parse_path(path, 'textures')
+        texture = source.new_level(level_name).texture(ordinal, binding or _stored_binding(source, level_name, ordinal))
+        texture['path'] = path
+        return texture
     level_name, desc, stream = _descriptor(source, path)
     level = source.level(level_name)
     resident = texture_mod.resident_reader(level.main)
@@ -118,8 +183,8 @@ def _with_gl(texture):
     return texture
 
 
-def load_texture(source, path, hd=False):
-    return _with_gl(read_texture(source, path, hd))
+def load_texture(source, path, hd=False, binding=None):
+    return _with_gl(read_texture(source, path, hd, binding))
 
 
 def as_srgb(texture):
@@ -133,6 +198,15 @@ def as_srgb(texture):
 
 
 def texture_header(source, path):
+    if source.engine == 'new':
+        level_name, ordinal = parse_path(path, 'textures')
+        meta = source.new_level(level_name).texture_meta()[ordinal]
+        desc = texture_mod.new_descriptor(meta, None, ordinal)
+        streamed = ordinal in set(source.index['levels'][level_name]['streamed'])
+        return dict(format=desc.format, rsx_format=desc.format, width=desc.width, height=desc.height,
+                    sd_width=desc.width, sd_height=desc.height, hd_width=desc.width if streamed else 0,
+                    hd_height=desc.height if streamed else 0, mips=desc.mips, linear=desc.linear,
+                    location='highmips.dat' if streamed else 'textures.dat', srgb=False, cubemap=False, array_size=1)
     _level, desc, stream = _descriptor(source, path)
     return texture_mod.header(desc, bool(stream))
 
@@ -181,11 +255,11 @@ def export_textures(source, paths, folder, formats, flip=False, progress=None):
 
 # -- the viewer's material preview -----------------------------------------------------------------------
 
-def _cached(source, cache, path, srgb=False, hd=True):
-    key = (path + '#srgb') if srgb else path
+def _cached(source, cache, path, srgb=False, hd=True, binding=None):
+    key = ((path + '#srgb') if srgb else path) + (f'#{binding.key}' if binding is not None else '')
     if key not in cache:
         try:
-            texture = load_texture(source, path, hd=hd)
+            texture = load_texture(source, path, hd=hd, binding=binding)
             cache[key] = as_srgb(texture) if srgb else texture
         except (ValueError, KeyError, IndexError, OSError) as error:
             cache[key] = None
@@ -210,7 +284,8 @@ def material_textures(source, materials, cache, translations=None, hd=False):
                 for slot, role in materials_mod.PREVIEW_ROLES.items():
                     path = info['texture_paths'].get(slot)
                     if path:
-                        entry[role] = _cached(source, cache, path, srgb=(role == '_c'), hd=hd)
+                        entry[role] = _cached(source, cache, path, srgb=(role == '_c'), hd=hd,
+                                              binding=info.get('bindings', {}).get(slot))
             if translations is not None:
                 translations[material['path']] = None
         result[material['index']] = entry
@@ -229,7 +304,8 @@ def model_texture_list(source, materials):
         for slot, path in info['texture_paths'].items():
             if not path:
                 continue
-            row = rows.setdefault(path, dict(path=path, suffix=ROLE_SUFFIX[slot], materials=[], via_graph=False))
+            row = rows.setdefault(path, dict(path=path, suffix=ROLE_SUFFIX.get(slot, '_' + slot), materials=[],
+                                             via_graph=False))
             if info['name'] not in row['materials']:
                 row['materials'].append(info['name'])
     return list(rows.values())
@@ -237,6 +313,7 @@ def model_texture_list(source, materials):
 
 def material_rules(source, materials, translations=None):
     rules = {}
+    gamma = materials_mod.NEW_ENGINE_GAMMA if source.engine == 'new' else materials_mod.OLD_ENGINE_GAMMA
     for material in materials:
         path = material.get('path')
         if not path or path in rules:
@@ -251,7 +328,7 @@ def material_rules(source, materials, translations=None):
         except (KeyError, IndexError, ValueError):
             pass
         rules[path] = dict(graphs=[], rule_kind=materials_mod.RULE_KIND, rule=None,
-                           native_limitations=[materials_mod.LIMITATION + detail])
+                           native_limitations=[materials_mod.LIMITATION + gamma + detail])
     return rules
 
 
@@ -281,7 +358,8 @@ def material_maps(source, material, cache, map_cache=None):
     for slot, role in materials_mod.PREVIEW_ROLES.items():
         path = info['texture_paths'].get(slot)
         if path:
-            tex[role] = _cached(source, cache, path, srgb=(role == '_c'), hd=True)
+            tex[role] = _cached(source, cache, path, srgb=(role == '_c'), hd=True,
+                                binding=info.get('bindings', {}).get(slot))
             if tex[role] is not None:
                 out['sources'][role] = path
     key = (info['texture_paths'].get('albedo'), info['texture_paths'].get('normal'), 'luna')
@@ -297,7 +375,7 @@ def material_maps(source, material, cache, map_cache=None):
         out['base_factor'] = [0.8, 0.8, 0.8]
         out['notes'].append('no albedo texture: white-grey placeholder')
     out['notes'] += [n for n in entry['notes'] if not n.startswith('no _g texture')]
-    out['notes'].append(f'PS3 old-engine {info["mode_name"]} material: albedo and normal map only; the game\'s '
+    out['notes'].append(f'PS3 {info["mode_name"]} material: albedo and normal map only; the game\'s '
                         'fragment program (gloss, reflection, detail, baked light, blending) is not carried')
     return out
 
@@ -330,13 +408,13 @@ def _library_base():
 
 
 class LunaAnimationLibrary(_library_base()):
-    """``AnimationLibrary`` over an old-engine PS3 moby: its rig and its 0xF000 clips (nwo.games.luna.animation).
+    """``AnimationLibrary`` over a PS3 moby: its rig and its 0xF000 clips (nwo.games.luna.animation).
 
     The rows are the local rest transforms of the world binds and ``inverse`` the stored inverse binds. Clip worlds
     leave a joint with flag bit 0 out of its parent's scale ('segment_scale_compensation_bit0'), as ReLunacy's player
     does; additive/partial clips are listed but not played (their composition is not decoded)."""
 
-    def __init__(self, skeleton, main=None, record=None, clips=True):
+    def __init__(self, skeleton, main=None, clip_records=(), clips=True):
         self.rows = _rest_rows(skeleton)
         self.inverse = [np.array(m) for m in skeleton['inverse_binds']]
         self.names = {int(r['hash'], 16): r['name'] for r in self.rows}
@@ -344,11 +422,10 @@ class LunaAnimationLibrary(_library_base()):
         self.clips, self.animset_data, self.retarget, self._kinds = [], {}, {}, {}
         self.skeleton, self.main, self._frames = skeleton, main, {}
         self.rest_scales = np.array([r['scale'] for r in self.rows], np.float64)
-        if not clips or main is None or record is None:
+        if not clips or main is None:
             return
-        from nwo.games.luna import animation
         seen = {}
-        for clip in animation.moby_clips(main, record):
+        for clip in clip_records:
             seconds = clip['frames'] / clip['fps'] if clip['fps'] > 0 else None
             self.clips.append(dict(animset='moby', offset=clip['pointer'], size=None, name=clip['name'],
                                    seconds=seconds, source='animset', record=clip,
@@ -408,10 +485,24 @@ def animation_library(source, model_bytes, model_path, clips=True):
     info = source.model(key[0])
     if info['kind'] != 'moby':
         raise ValueError(f'{model_path} is a tie: it has no skeleton')
+    from nwo.games.luna import animation
     level_name, index = info['occurrences'][0]
+    if source.engine == 'new':
+        from nwo.games.luna import newlevel
+        level = source.new_level(level_name)
+        payload = level.asset(newlevel.MOBYS, index)
+        record = moby_mod.record_new(payload)
+        skeleton = moby_mod.skeleton(payload, record)
+        if skeleton is None:
+            raise ValueError(f'{model_path} has no skeleton')
+        animset = level.index_of(newlevel.ANIMSETS, record['animset']) if record['animset'] else None
+        if animset is None or not clips:
+            return LunaAnimationLibrary(skeleton, clips=False)
+        file = level.asset(newlevel.ANIMSETS, animset)
+        return LunaAnimationLibrary(skeleton, file, animation.animset_clips(file), clips=clips)
     main = source.level(level_name).main
     record = moby_mod.record(main, index)
     skeleton = moby_mod.skeleton(main, record)
     if skeleton is None:
         raise ValueError(f'{model_path} has no skeleton')
-    return LunaAnimationLibrary(skeleton, main, record, clips=clips)
+    return LunaAnimationLibrary(skeleton, main, animation.moby_clips(main, record), clips=clips)
