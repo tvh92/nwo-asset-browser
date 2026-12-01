@@ -24,7 +24,7 @@ Pick the Rift Apart install as **Source** and the browser switches to that game;
 
 ## PS3 games
 
-Pick a PS3 title folder as **Source**. Tools of Destruction is supported: every moby and tie of its 20 levels (one entry per model, however many levels hold it), the 3D view, the Textures tab, and model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender) with skeletons and skin weights. A character's bangles (armour sets, heads and other parts the game swaps) are its looks. The shading is a labelled preview from each material's albedo and normal map. Animation clips, levels and the other PS3 games are not available yet. The reader is a port of [ReLunacy](https://github.com/VELD-Dev/ReLunacy)'s. Details: [docs/ps3.md](docs/ps3.md).
+Pick a PS3 title folder as **Source**. Tools of Destruction is supported: every moby and tie of its 20 levels (one entry per model, however many levels hold it), the 3D view with each character's own animation clips, the Textures tab, and model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender) with skeletons, skin weights and clips. A character's bangles (armour sets, heads and other parts the game swaps) are its looks. The shading is a labelled preview from each material's albedo and normal map. Additive clips, levels and the other PS3 games are not available yet. The reader is a port of [ReLunacy](https://github.com/VELD-Dev/ReLunacy)'s. Details: [docs/ps3.md](docs/ps3.md).
 
 ## Requirements
 

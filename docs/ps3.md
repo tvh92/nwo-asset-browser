@@ -18,14 +18,14 @@ An emulator title folder never receives output: a folder under `dev_hdd0/game`, 
 
 ### What Tools of Destruction supports
 
-Capabilities `models`, `textures` and `export`:
+Capabilities `models`, `textures`, `export` and `animation`:
 
 - **Supported:**
   - Browsing every moby (animated and interactive models) and tie (static scenery) of the 20 levels.
-  - The 3D model view, with the labelled material preview ([Materials](#materials-and-the-preview)).
+  - The 3D model view, with the labelled material preview ([Materials](#materials-and-the-preview)) and each moby's own clips ([Animation](#animation)).
   - The Textures tab.
-  - Model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender), with skeletons and skin weights.
-- **Not decoded yet:** animation clips, levels (ufrag terrain and placed instances), the game's own shaders, visual effects, sound.
+  - Model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender), with skeletons, skin weights and clips.
+- **Not decoded yet:** additive clips and root motion, levels (ufrag terrain and placed instances), the game's own shaders, visual effects, sound.
 - **Tonemap:** Khronos PBR Neutral, since no display transform of the game has been captured.
 
 ## Install layout
@@ -96,7 +96,7 @@ A packed vector is signed 11:11:10 (x bits 0-10, y 11-21, z 22-31), each lane di
 
 The skeleton header (0x1C bytes): u16 joint count, u16 root, joint array pointer (8 bytes per joint: u16 flags, s16 parent, u16 child, u16 sibling), pointers to the world bind matrices and to their inverses (4×4 float, row-vector convention, transposed on read), the scale, rotation and translation shift bytes, and a pointer to the quantised reference translations. Parents come before their children, and each world bind times its stored inverse is the identity to about 2e-7 (Ratchet, 281 joints).
 
-`Game.animation_library` gives an export the rig without clips: each joint's local rest transform is its parent's inverse world bind times its own world bind, decomposed into scale, rotation and translation. The inverse binds are the stored ones.
+`Game.animation_library` gives the rig: each joint's local rest transform is its parent's inverse world bind times its own world bind, decomposed into scale, rotation and translation. The inverse binds are the stored ones.
 
 ### Ties
 
@@ -107,6 +107,56 @@ Not drawn: the second layer of two-layer meshes and its blend mask (noted per mo
 ### Names
 
 The retail files name neither mobys nor ties. A moby is named after the class of the instances that place it: `gameplay.dat` section 0x7340 has 0x48-byte records, with `+0x00` pointing to a small IGHW whose section 0x25200 starts with the u32 class number, and `+0x3C` holding the u16 moby index. Class names come from `nwo/games/luna/data/tod.classes`, ReLunacy's table taken from the game's own lookup-enum debug file. When several models share a class, each gets the commonest stem of its instances' names in `built/levels/<level>/instances.lua` (`B05_Rock_Wall` gives `Rock_Wall`), or a number. Instances without class data put their models under `mobys/_placed`. Mobys no instance places (spawned enemies, gadgets, cutscene props) are `mobys/_unplaced/<level>_<index>_<joints>j`. Ties are `ties/<level>/tie_<index>`.
+
+## Animation
+
+`nwo/games/luna/animation.py`. A moby's clips are its record's +0x24 list: `clip count` (+0x16) `main.dat` pointers to 0x40-byte records of section 0xF000. The list position is the game's playback slot; several mobys can share a clip.
+
+| Field | |
+| --- | --- |
+| `+0x02` | u16 flags: bit 0 loop, bit 1 additive/partial, bit 2 packed |
+| `+0x04` | u16 active joint count |
+| `+0x06` | u16 frame count |
+| `+0x08` | Name pointer (`ratchet_stand_idle`) |
+| `+0x14` / `+0x18` | Float linear speed / frame rate |
+| `+0x1C` | Root transform pointer (0x40 bytes per frame) |
+| `+0x20` / `+0x24` | Control block / frames pointer |
+| `+0x30` | u16 control block size |
+| `+0x32` | u16 frame stride |
+| `+0x34` / `+0x36` / `+0x38` | u16 reference value / 16-bit track / 8-bit track counts |
+
+The control block is laid out for the skeleton's joint count J, each part 16-byte aligned:
+
+1. J reference rotations (int16 x, y, z, w).
+2. The reference values (int16).
+3. Their masks.
+4. The 16-bit track masks.
+5. The 8-bit track masks.
+6. The 8-bit tracks' int16 base values.
+
+An additive clip adds one blend byte per joint. A mask is an offset into the game's 0x40-byte quantised pose record: joint = mask >> 6, channel = (mask >> 4) & 3 (0 rotation, 1 scale, 2 translation), component = (mask >> 2) & 3. The control size the layout gives equals the record's for every clip.
+
+A frame is 0x10 bytes (not read) followed by the tracks: the int16 values, then (16-byte aligned) one signed byte per 8-bit track, whose value is the track's base plus the byte times 4. Frames are 0x10 + align16(stride) bytes apart when packed, and 0x10 + align128(stride) otherwise. A looping clip stores one extra frame, its loop end point.
+
+Each joint's pose starts from three sources:
+
+- the clip's reference rotation;
+- the skeleton's reference translation (int16 x, y, z at skeleton +0x14, equal to the bind's local translation within 2.4e-4 on Ratchet);
+- the scale of its local bind.
+
+The reference values, and then the frame's tracks, overwrite single components:
+
+- Rotations are int16 / 32767, normalised.
+- Translations are int16 / (0x8000 >> translation shift); scales are int16 / (0x8000 >> scale shift). The shifts are skeleton bytes +0x12 and +0x10.
+- A joint with flag bit 0 does not inherit its parent's scale. That is ReLunacy's reading of the flag, not confirmed in the game.
+
+The skin matrix is the clip world times the stored inverse bind. The viewer plays the clips and the exports carry them, like the other games' clips.
+
+Not applied:
+
+- **Additive/partial clips** (flag bit 1): they are listed as "does not drive this skeleton", since their composition is not decoded (ReLunacy does not play them either).
+- **Per-frame root transforms** (`+0x1C`): their composition order is not decoded, so clips play in place.
+- **The linear speed.**
 
 ## Textures
 
@@ -149,7 +199,7 @@ The game's fragment programs are in its executable, not the level files, so the 
 python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --summary --verify
 ```
 
-`--verify` decodes every moby, tie, material and texture (resident and streamed) of every level's own copy, and counts failures by cause. The reports are `summary.json` and `verify.json` under the output root. On the PSN release (`NPUA80965`) every one decodes: 3,012 mobys, 2,048 ties, 10,521 materials and 22,591 textures.
+`--verify` decodes every moby, tie, material, texture (resident and streamed) and non-additive clip of every level's own copy, and counts failures by cause. The reports are `summary.json` and `verify.json` under the output root. On the PSN release (`NPUA80965`) every one decodes: 3,012 mobys, 2,048 ties, 10,521 materials, 22,591 textures and 11,337 clips (833 more are additive).
 
 ## Credits
 
