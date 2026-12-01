@@ -446,6 +446,16 @@ class LunaAnimationLibrary(_library_base()):
         return [dict(hash=r['hash'], rotation_xyzw=q[j].tolist(), translation=t[j].tolist(), scale=s[j].tolist())
                 for j, r in enumerate(self.rows)]
 
+    def labels(self):
+        """The clip names, numbered where one name repeats (Into the Nexus has two different 'qwark_stand_idle'): the
+        clip list and the exports' timelines tell clips apart by label."""
+        names = [c['name'] for c in self.clips]
+        seen, labels = {}, []
+        for name in names:
+            seen[name] = seen.get(name, 0) + 1
+            labels.append(name if names.count(name) == 1 else f'{name} ({seen[name]})')
+        return labels
+
     def clip_notes(self):
         return ['duplicate' if c['duplicate'] else 'unplayable' if c['record']['additive'] else None
                 for c in self.clips]

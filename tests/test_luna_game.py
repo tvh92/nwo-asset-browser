@@ -1,8 +1,8 @@
 """The PS3 games through the game seam: detection, the output guard, the records, and real-game reads.
 
 The real-game tests read RCF_TOD_GAME (Tools of Destruction's NPUA80965 title folder of an RPCS3 install, or a disc
-copy's PS3_GAME), RCF_QFB_GAME (Quest for Booty's NPUA80145) RCF_ACIT_GAME (A Crack in Time's NPUA80966) and
-RCF_A4O_GAME (All 4 One's NPUA80695), and skip without them.
+copy's PS3_GAME), RCF_QFB_GAME (Quest for Booty's NPUA80145) RCF_ACIT_GAME (A Crack in Time's NPUA80966),
+RCF_A4O_GAME (All 4 One's NPUA80695) and RCF_ITN_GAME (Into the Nexus's NPUA80908), and skip without them.
 """
 import os
 import tempfile
@@ -13,7 +13,7 @@ from unittest.mock import patch
 import numpy as np
 
 from nwo import games
-from nwo.games import RCF_A4O, RCF_ACIT, RCF_QFB, RCF_TOD
+from nwo.games import RCF_A4O, RCF_ACIT, RCF_ITN, RCF_QFB, RCF_TOD
 from nwo.games.base import is_installed_game
 from tests.test_luna_formats import build_sfo
 
@@ -21,6 +21,7 @@ GAME_FOLDER = os.environ.get('RCF_TOD_GAME', '')
 QFB_FOLDER = os.environ.get('RCF_QFB_GAME', '')
 ACIT_FOLDER = os.environ.get('RCF_ACIT_GAME', '')
 A4O_FOLDER = os.environ.get('RCF_A4O_GAME', '')
+ITN_FOLDER = os.environ.get('RCF_ITN_GAME', '')
 
 
 def _ps3_title(root, title, title_id):
@@ -56,10 +57,14 @@ class SeamTests(unittest.TestCase):
             folder = _ps3_title(self.root / title_id, 'Ratchet & Clank: All 4 One (Digital)', title_id)
             self.assertIs(games.detect(folder), RCF_A4O)
 
-    def test_other_ps3_games_say_they_are_not_supported_yet(self):
+    def test_into_the_nexus_is_its_own_game(self):
         folder = _ps3_title(self.root, 'Ratchet & Clank: Into the Nexus', 'NPUA80908')
+        self.assertIs(games.detect(folder), RCF_ITN)
+
+    def test_other_ps3_games_say_they_are_not_supported_yet(self):
+        folder = _ps3_title(self.root, 'Ratchet & Clank: Full Frontal Assault Trial', 'NPUA80642')
         self.assertFalse(RCF_TOD.detect(folder))
-        with self.assertRaisesRegex(ValueError, 'Into the Nexus'):
+        with self.assertRaisesRegex(ValueError, 'Full Frontal Assault'):
             games.detect(folder)
 
     def test_output_never_goes_beside_an_emulator_title_folder(self):
@@ -309,4 +314,28 @@ class RealAll4OneTests(unittest.TestCase):
         library = RCF_A4O.animation_library(self.source, b'', path)
         names = [c['name'] for c in library.clips]
         pose = library.pose(names.index('ratchet_stand_idle'))
+        self.assertTrue(pose['frames'] and np.all(np.isfinite(pose['frames'][0])))
+
+
+@unittest.skipUnless(ITN_FOLDER, 'RCF_ITN_GAME is not set')
+class RealIntoTheNexusTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.game, cls.source = games.open_source(ITN_FOLDER, Path(cls.tmp.name) / 'out', None)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.source.close()
+        cls.tmp.cleanup()
+
+    def test_repeated_clip_names_get_numbered_labels(self):
+        self.assertIs(self.game, RCF_ITN)
+        self.assertEqual(self.source.index['errors'], [])
+        library = RCF_ITN.animation_library(self.source, b'', 'mobys/character/hero/qwark_rcn')
+        labels = library.labels()
+        self.assertEqual(len(labels), len(set(labels)))
+        self.assertIn('qwark_stand_idle (1)', labels)
+        self.assertIn('qwark_stand_idle (2)', labels)
+        pose = library.pose(labels.index('qwark_stand_idle (1)'))
         self.assertTrue(pose['frames'] and np.all(np.isfinite(pose['frames'][0])))
