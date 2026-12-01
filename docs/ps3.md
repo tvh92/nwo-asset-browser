@@ -1,6 +1,6 @@
 # PS3 games (Ratchet & Clank Future)
 
-The PS3 reader lives in `nwo/games/luna/` ("Luna" is Insomniac's PS3 engine). It reads a title folder of an RPCS3 install (`dev_hdd0/game/<title id>`) or a disc copy (`PS3_GAME`) in place: nothing is extracted, and nothing is written to the game folder. Tools of Destruction and Quest for Booty, the two old-engine games, are supported, each as its own game. The new-engine games are recognised and refused with a message.
+The PS3 reader lives in `nwo/games/luna/` ("Luna" is Insomniac's PS3 engine). It reads a title folder of an RPCS3 install (`dev_hdd0/game/<title id>`) or a disc copy (`PS3_GAME`) in place: nothing is extracted, and nothing is written to the game folder. Tools of Destruction and Quest for Booty (the old engine) and A Crack in Time (the new engine) are supported, each as its own game. The later games are recognised and refused with a message. The sections below describe the old engine; [New engine](#new-engine-a-crack-in-time) covers what A Crack in Time does differently.
 
 The reader is a Python port of the reading half of [ReLunacy](https://github.com/VELD-Dev/ReLunacy) (GPL-3.0), the level editor for the Ratchet & Clank Future series and Resistance, at commit `d9457fb`. Each module names the ReLunacy files it follows. Its editor, level writer, importer, scripting and renderer are not ported. See [Credits](#credits).
 
@@ -12,17 +12,18 @@ The reader is a Python port of the reading half of [ReLunacy](https://github.com
 | --- | --- |
 | Tools of Destruction (`NPUA80965` and the disc IDs) | Opens as the game `rcf_tod` |
 | Quest for Booty (`NPUA80145`, `NPEA00088` and the other regions) | Opens as the game `rcf_qfb` |
-| A Crack in Time, All 4 One, Full Frontal Assault, Into the Nexus | "holds <game> (PS3), which this build cannot read yet" |
-| No `PARAM.SFO` | The game whose level folders are present (`cobalia`, `metropolis`, ... or `treasure_island`, `npc_island`, ...), when the first level's archives hold an old-engine `main.dat` |
+| A Crack in Time (`NPUA80966`, `BCUS98124`, `BCES00511` and the other regions) | Opens as the game `rcf_acit` |
+| All 4 One, Full Frontal Assault, Into the Nexus | "holds <game> (PS3), which this build cannot read yet" |
+| No `PARAM.SFO` | The game whose level folders are present (`cobalia`, `metropolis`, ... or `treasure_island`, `npc_island`, ... or `axiom_city`, `zolar_forest`, ...), when the first level's archives hold an old-engine `main.dat` (ToD, QfB) or none (ACiT) |
 
 An emulator title folder never receives output: a folder under `dev_hdd0/game`, or one holding `PARAM.SFO`, counts as an install, so the default output root is `Documents\NWO Asset Browser\<game> Output`. Output beside the title folder would show up in RPCS3 as a broken game.
 
 ### What the PS3 games support
 
-Both games have the capabilities `models`, `textures`, `export` and `animation`:
+All three games have the capabilities `models`, `textures`, `export` and `animation`:
 
 - **Supported:**
-  - Browsing every moby (animated and interactive models) and tie (static scenery) of every level (20 in ToD, 5 in QfB).
+  - Browsing every moby (animated and interactive models) and tie (static scenery) of every level (20 in ToD, 5 in QfB, 22 in ACiT).
   - The 3D model view, with the labelled material preview ([Materials](#materials-and-the-preview)) and each moby's own clips ([Animation](#animation)).
   - The Textures tab.
   - Model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender), with skeletons, skin weights and clips.
@@ -204,20 +205,99 @@ The game's fragment programs are in its executable, not the level files, so the 
 - Every material's rule names its mode, features and textures.
 - Exports are opaque, fully rough and non-metallic, with the same note.
 
+## New engine (A Crack in Time)
+
+A Crack in Time's levels hold no `main.dat`. `level_cached.psarc` carries `assetlookup.dat` and one payload file per asset
+kind, `level_uncached.psarc` carries `highmips.dat`, and the browser picks the engine from the first level
+(`LunaSource.engine`). The reader is `nwo/games/luna/newlevel.py` with the new-engine halves of `moby.py`, `tie.py`,
+`texture.py` and `animation.py`, ported from ReLunacy's `NewEngineAssetLookup.cs`, `NewMoby.cs`, `TieMetadataNew`,
+`TextureMetadataNew.cs`, `LoadTextureTable`, `LoadShadersNew`, `ShaderMetadataNew`, `ShaderReference.cs`,
+`AnimationMetadataNew.cs` and `NewAnimationClipStorage.cs`.
+
+### Asset lookup
+
+`assetlookup.dat` is an IGHW of pointer tables: runs of 0x10-byte records (u64 id, u32 offset, u32 length) into one
+payload file each. Every payload is its own IGHW.
+
+| Section | Payload file | Contents |
+| --- | --- | --- |
+| 0x1D100 | `shaders.dat` | Materials |
+| 0x1D140 | (in `assetlookup.dat`) | 4 bytes per texture: format, mip count, log2 width, log2 height |
+| 0x1D180 / 0x1D1C0 | `textures.dat` / `highmips.dat` | A texture's mips below the top one / its top mip (parallel to 0x1D140) |
+| 0x1D300 | `ties.dat` | Ties |
+| 0x1D600 | `mobys.dat` | Mobys |
+| 0x1D700 | `animsets.dat` | Animation sets |
+
+The section at id + 1 of each table is a u32 region mask per asset (not read).
+
+### Models
+
+- **Mobys:** the 0x100-byte section 0xD100 record has +0x18 u16 bangle count, +0x1C u16 joint count, +0x24 bangle array
+  pointer, +0x28 skeleton pointer, +0x50 u64 animset id, +0x70 float scale and +0xB0 u64 id. Section 0xD200 is its
+  name, 0x5600 its u64 material ids (which the meshes' material numbers index), 0xE200 its vertices and 0xE100 its
+  indices. Bangles, meshes, vertex formats and the skeleton are laid out as in the old engine, with pointers into the
+  moby's own IGHW.
+- **Ties:** the same 0x3400 record, with its name at +0x64, vertices in section 0x3000 and indices in 0x3200. A mesh's
+  material is the byte at +0x2A (or +0x26, by ReLunacy's `ResolveNewShaderIndices` rule), an index into the tie's
+  section 0x5600. Normals are not rescaled by the per-axis scale.
+- **Skeletons** may have several root joints (Ratchet: 225 joints, two roots). ReLunacy refuses those; the browser only
+  requires parents before children.
+- **Names:** every moby and tie carries its source path (`characters/hero/ratchet_rcf2/ratchet_rcf2.entity.irb`). The
+  browser drops the extension and a file named after its folder: `mobys/characters/hero/ratchet_rcf2`.
+- **Without geometry:** one moby, `zolar_pillar_coll_only_moby`, has no meshes (collision only). The model list marks it
+  as having no geometry.
+
+### Textures and materials
+
+The texture format byte is the CELL_GCM code with 0x80 (swizzled), 0xA0 (linear), or bare (0x01-0x0B, read as 0x80 |
+code). DXT is stored as blocks either way. The top mip comes from `highmips.dat`, or from `textures.dat` when the
+texture's high-mip entry is empty.
+
+The RSX registers are not in the texture's own record. Each material keeps a copy of the 0x20-byte descriptor of every
+texture it binds, and the browser reads each texture with its binding's registers: the CONTROL1 remap (the same normal
+map remap as the old engine) and the ADDRESS gamma mask. On 1,963 of 1,965 albedo bindings sampled over three levels,
+R, G and B decode from sRGB: the new engine is gamma-correct, so its preview albedo is sRGB by the game's own data. The
+Textures tab reads a texture with the first material binding that uses it.
+
+A material payload has two records:
+
+- **Section 0x5000 (0x80 bytes):** six int32 local texture numbers (albedo, normal, "expensive", detail and two
+  auxiliary slots; -1 for none), +0x20 feature byte, +0x21 rendering mode (0 opaque, 1 blended, 2 additive, 3 blended
+  in a later pass, 4 and 5 cutout, 6 sorted blend), +0x22 shader class, +0x23 flags (bit 0x02 double-sided).
+- **Section 0x5D00 (0x40 bytes):** its name pointer, six u32 texture ids and six source path pointers.
+
+The local textures are the parallel sections 0x5A00 (u64 keys, the id in the high 32 bits) and 0x5200 (the
+descriptors). A binding finds its texture by id, the low 32 bits of the texture's 64-bit id. Failing that, it finds it
+by the game's CRC-32 of the source path (reflected 0xEDB88320, initial 0xFFFFFFFF, no final inversion), which is the
+high 32 bits. Every slot of Axiom City's 861 materials resolves.
+
+### Animation
+
+A moby's clips are those of its animset, found by the id at moby +0x50 in the level's 0x1D700 table. 142 of the mobys
+that have a skeleton name an animset that their level does not hold. The animset's section 0xF000 holds one 0x40- or
+0x60-byte record per clip, with the old fields at the same offsets except two:
+
+- **+0x0C:** a u16 frame remap table (logical frame to stored frame; Ratchet's 1,015-frame idle uses one).
+- **+0x1C:** not a root transform pointer. The new engine has no root transforms.
+
+Frames have no 0x10-byte prefix, and an 8-bit track's value is base + byte, not times 4. The skeleton, control block
+and pose decode are the old engine's.
+
 ## Inspecting
 
 ```
 python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --summary --verify
 ```
 
-`--verify` decodes every moby, tie, material, texture (resident and streamed) and non-additive clip of every level's own copy, and counts failures by cause. The reports are `summary.json` and `verify.json` under the output root. Every one decodes on both PSN releases:
+`--verify` decodes every moby, tie, material, texture (resident and streamed) and non-additive clip of every level's own copy, and counts failures by cause. The reports are `summary.json` and `verify.json` under the output root. Every one decodes on the three PSN releases:
 
-| | Tools of Destruction (`NPUA80965`) | Quest for Booty (`NPUA80145`) |
-| --- | --- | --- |
-| Mobys / ties | 3,012 / 2,048 | 569 / 314 |
-| Materials | 10,521 | 1,985 |
-| Textures | 22,591 | 4,666 |
-| Clips (and additive, not played) | 11,337 (833) | 2,870 (390) |
+| | Tools of Destruction (`NPUA80965`) | Quest for Booty (`NPUA80145`) | A Crack in Time (`NPUA80966`) |
+| --- | --- | --- | --- |
+| Mobys / ties | 3,012 / 2,048 | 569 / 314 | 3,432 (and 1 without geometry) / 2,450 |
+| Entries after merging | 2,657 | 493 | 2,750: 896 mobys, 1,854 ties |
+| Materials | 10,521 | 1,985 | 14,179 |
+| Textures | 22,591 | 4,666 | 30,178 (30,126 named) |
+| Clips (and additive, not played) | 11,337 (833) | 2,870 (390) | 14,907 (1,308) |
 
 ## Credits
 
