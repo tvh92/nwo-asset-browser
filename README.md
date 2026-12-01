@@ -1,6 +1,6 @@
 # NWO Asset Browser
 
-A Windows desktop tool for browsing, viewing, rendering and exporting game assets, made by New Wiki Order (NWO) for wiki renders. It reads **Ratchet & Clank (PS4, 2016)** straight from the game's own archive, **Ratchet & Clank: Rift Apart** (the PS5 game, from its PC release) for models, textures, animation and model export, and **Ratchet & Clank Future: Tools of Destruction**, **Quest for Booty**, **A Crack in Time** and **All 4 One** (PS3, from an RPCS3 install or disc copy) for models, textures, animation and model export; see [Rift Apart](#rift-apart) and [PS3 games](#ps3-games).
+A Windows desktop tool for browsing, viewing, rendering and exporting game assets, made by New Wiki Order (NWO) for wiki renders. It reads **Ratchet & Clank (PS4, 2016)** straight from the game's own archive, **Ratchet & Clank: Rift Apart** (the PS5 game, from its PC release) for models, textures, animation and model export, and **Ratchet & Clank Future: Tools of Destruction**, **Quest for Booty**, **A Crack in Time**, **All 4 One** and **Into the Nexus** (PS3, from an RPCS3 install or disc copy) for models, textures, animation and model export; see [Rift Apart](#rift-apart) and [PS3 games](#ps3-games).
 
 The features below are for R&C 2016, which is now in maintenance only; active development is on Rift Apart.
 
@@ -16,7 +16,7 @@ The features below are for R&C 2016, which is now in maintenance only; active de
 
 - **R&C 2016:** a dump of the game (CUSA01073 or another region), extracted so that the archive folder (`Image0`, with `toc`, `layout.csv` and the archive files) is on disk.
 - **Rift Apart:** the Steam PC install, the folder that holds `toc`, `dag` and `d\`. It is read in place, and nothing is written to it. Its GDeflate archives are decompressed with the install's own `dstoragecore.dll`.
-- **Tools of Destruction, Quest for Booty, A Crack in Time, All 4 One (PS3):** the game's title folder in an RPCS3 install (`dev_hdd0\game\NPUA80965`, `NPUA80145`, `NPUA80966` and `NPUA80695`, or your region's), or a disc copy's `PS3_GAME`. It is read in place, and nothing is written to it.
+- **Tools of Destruction, Quest for Booty, A Crack in Time, All 4 One, Into the Nexus (PS3):** the game's title folder in an RPCS3 install (`dev_hdd0\game\NPUA80965`, `NPUA80145`, `NPUA80966`, `NPUA80695` and `NPUA80908`, or your region's), or a disc copy's `PS3_GAME`. It is read in place, and nothing is written to it.
 
 ## Rift Apart
 
@@ -24,7 +24,7 @@ Pick the Rift Apart install as **Source** and the browser switches to that game;
 
 ## PS3 games
 
-Pick a PS3 title folder as **Source**. Tools of Destruction, Quest for Booty, A Crack in Time and All 4 One are supported: every moby and tie of their levels (one entry per model, however many levels hold it), the 3D view with each character's own animation clips, the Textures tab, and model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender) with skeletons, skin weights and clips. A character's bangles (armour sets, heads and other parts the game swaps) are its looks. The shading is a labelled preview from each material's albedo and normal map. Quest for Booty's, A Crack in Time's and All 4 One's models, materials and textures carry the games' own names. Additive clips, levels and the later PS3 games (Full Frontal Assault, Into the Nexus) are not available yet. The reader is a port of [ReLunacy](https://github.com/VELD-Dev/ReLunacy)'s. Details: [docs/ps3.md](docs/ps3.md).
+Pick a PS3 title folder as **Source**. Tools of Destruction, Quest for Booty, A Crack in Time, All 4 One and Into the Nexus are supported: every moby and tie of their levels (one entry per model, however many levels hold it), the 3D view with each character's own animation clips, the Textures tab, and model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender) with skeletons, skin weights and clips. A character's bangles (armour sets, heads and other parts the game swaps) are its looks. The shading is a labelled preview from each material's albedo and normal map. All but Tools of Destruction name their models, materials and textures themselves. Additive clips, levels and Full Frontal Assault are not available yet. The reader is a port of [ReLunacy](https://github.com/VELD-Dev/ReLunacy)'s. Details: [docs/ps3.md](docs/ps3.md).
 
 ## Requirements
 
@@ -111,7 +111,7 @@ Documentation:
 py -m unittest discover -s tests -t .
 ```
 
-Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` at Quest for Booty's / A Crack in Time's / All 4 One's. R&C 2016 is currently in maintenance only: its game-file tests need an extracted archive that is not on the development machine, so they skip.
+Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` at the other PS3 games'. R&C 2016 is currently in maintenance only: its game-file tests need an extracted archive that is not on the development machine, so they skip.
 
 ## Packaging
 
