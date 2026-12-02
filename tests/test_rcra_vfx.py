@@ -369,6 +369,15 @@ class VendorEffectsTest(unittest.TestCase):
         self.assertEqual(by_name['timmy_sword_flames_blue.material'], 'blended')
         self.assertEqual(by_name['gbl_glow_lensflare_anamorphic.material'], 'additive')
 
+    def test_anamorphic_flare_is_wide(self):
+        from nwo.games.rcra.effects import quad_extent
+        decoded = vfx.decode_effect(self.data(
+            'visualeffect/characters/enemy/enm_thugs4less_skeleton_eye_glow/enm_grunthor_skeleton_eye_glow.visualeffect'))
+        flare = decoded['nodes'][5]
+        self.assertEqual(flare['scale'][:2], (0.125, 6.0))
+        width, height = quad_extent(flare['scale'], (1.0, 1.0))
+        self.assertEqual((width, height), (6.0, 0.125))   # m_Width = scale y, m_Height = scale x
+
     def test_node_blend_style(self):
         decoded = vfx.decode_effect(self.data(
             'visualeffect/characters/enemy/enm_thugs4less_skeleton_eye_glow/enm_grunthor_skeleton_eye_glow.visualeffect'))

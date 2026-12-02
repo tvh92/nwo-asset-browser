@@ -8,7 +8,8 @@ joint, so it follows the animation:
 - **SingleModel / MultiModels:** the node's model with its material, at the node's position, rotation and scale
   relative to the locator; a MultiModels node draws it once per live particle, at the particle's position, size and
   rotation.
-- **SingleQuad / MultiQuads:** one quad per node or per live particle, of full size node scale x the size.
+- **SingleQuad / MultiQuads:** one quad per node or per live particle, of full size (node scale y x size x, node scale
+  x x size y): the game writes the node's scale y as m_Width and x as m_Height (quad_extent).
 
 A Multi node's particles come from nwo.games.rcra.particles: a replay of the traced spawn and update code to a still
 emitter age. The node's facing (byte +0x178) places them: kLocal and kWorld in the effect's XY plane, kCamera and
@@ -263,6 +264,14 @@ def quad_interpolants(values):
     return out
 
 
+def quad_extent(scale, size):
+    """A quad's full (width along m_OrientA, height along m_OrientB): |size x| x m_Width and |size y| x m_Height in the
+    particle vertex program, where the CPU writes m_Width = node scale y and m_Height = node scale x (size helper
+    0x141398AC0 and the VfxMatInstanceCBuffer writer 0x141387B20). An anamorphic flare at scale (0.125, 6) is a
+    horizontal streak."""
+    return np.array([scale[1] * size[0], scale[0] * size[1]], np.float64)
+
+
 def _corners(half_x, half_y, angle):
     c, s = np.cos(angle), np.sin(angle)
     return [(c * x * half_x - s * y * half_y, s * x * half_x + c * y * half_y) for x, y in
@@ -455,7 +464,7 @@ def attach(source, decoded, data, model_path, as_arrays=True):
                             add(mesh, at, material, joint)
                 template = MODEL_NOTE
             else:
-                quads = [dict(centre=p['position'], size=np.asarray(node['scale'][:2]) * np.asarray(p['size'][:2]),
+                quads = [dict(centre=p['position'], size=quad_extent(node['scale'], p['size']),
                               angle=float(p['rotation'][2])) for p in particles]
                 draw = dict(interpolants=quad_interpolants(shown))
                 if node['blend']:   # the quad draw's blend is the node's Blend Style, not the material's (vfx)
