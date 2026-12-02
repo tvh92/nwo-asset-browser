@@ -8,7 +8,8 @@ contributors: ``Loading/Objects/OldMoby.cs``, ``Loading/Objects/Moby.cs``, ``Loa
 A moby prototype is one 0xC0-byte record of main.dat section 0xD100 (the level's mobys, by index):
 +0x00 bounding sphere, +0x14 u16 bone count, +0x16 u16 clip count, +0x18 u16 bangle count, +0x20 skeleton pointer,
 +0x24 clip list pointer, +0x28 bangle array pointer, +0x34 index buffer offset, +0x38 vertex buffer offset, +0x3C float
-scale. Pointers are main.dat offsets. A buffer offset with the top bit set is in vertices.dat (section 0x9000 for
+scale, +0x68 and +0x6C u32 the last bangle number, +0x70 u64 the default bangle mask (bit n: bangle n shown when the
+moby spawns). Pointers are main.dat offsets. A buffer offset with the top bit set is in vertices.dat (section 0x9000 for
 vertices, 0x9100 for indices); otherwise it is an offset in textures.dat (RSX local memory).
 A bangle (8 bytes) is a mesh array pointer and a mesh count; a bangle is a part the game shows or hides. A mesh (0x40):
 +0x00 first index (in u16 indices), +0x04 vertex byte offset in the moby's buffer, +0x08 u16 material (main.dat 0x5000
@@ -20,7 +21,8 @@ rotation and translation shift bytes, and a pointer to the quantised reference t
 
 New engine (A Crack in Time and later, ``Loading/Objects/NewMoby.cs``): each moby is its own IGHW in mobys.dat (found
 through assetlookup.dat). Its 0x100-byte section 0xD100 record has +0x18 u16 bangle count, +0x1C u16 joint count, +0x24
-bangle array pointer, +0x28 skeleton pointer, +0x50 u64 animset id, +0x70 float scale and +0xB0 u64 id; section 0xD200 is
+bangle array pointer, +0x28 skeleton pointer, +0x50 u64 animset id, +0x70 float scale, +0x98 u64 default bangle mask
+and +0xB0 u64 id; section 0xD200 is
 its name, 0x5600 its material ids (u64, which mesh material numbers index), 0xE200 its vertices and 0xE100 its indices.
 Bangles, meshes, vertices and the skeleton are laid out as in the old engine, with pointers into the moby's own IGHW.
 """
@@ -52,9 +54,10 @@ def record(main, index):
     skeleton, clip_list, bangle_array = main.unpack('III', at + 0x20)
     index_offset, vertex_offset = main.unpack('II', at + 0x34)
     scale = main.unpack('f', at + 0x3C)[0]
+    mask = main.unpack('Q', at + 0x70)[0]
     return dict(index=index, record=at, sphere=sphere, bone_count=bones, clip_count=clips, bangle_count=bangles,
                 skeleton=skeleton, clip_list=clip_list, bangles=bangle_array, index_offset=index_offset,
-                vertex_offset=vertex_offset, scale=scale)
+                vertex_offset=vertex_offset, scale=scale, bangle_mask=mask)
 
 
 def meshes(main, rec):
@@ -170,10 +173,11 @@ def record_new(payload):
     animset = payload.unpack('Q', at + 0x50)[0]
     scale = payload.unpack('f', at + 0x70)[0]
     tuid = payload.unpack('Q', at + 0xB0)[0]
+    mask = payload.unpack('Q', at + 0x98)[0]
     name = payload.string(payload.section(NEW_NAME).offset, 512) if NEW_NAME in payload else ''
     return dict(index=0, record=at, sphere=sphere, bone_count=bones, clip_count=0, bangle_count=bangles,
                 skeleton=skeleton_at, clip_list=0, bangles=bangle_array, index_offset=0, vertex_offset=0, scale=scale,
-                animset=animset, tuid=tuid, name=name)
+                animset=animset, tuid=tuid, name=name, bangle_mask=mask)
 
 
 def material_ids(payload):
@@ -258,8 +262,10 @@ def _assemble(main, rec, rows, vertex_data, index_data, materials, as_arrays, la
     by_bangle = {}
     for mesh in out_meshes:
         by_bangle.setdefault(mesh['bangle'], []).append(mesh['index'])
-    # The game shows or hides each bangle at run time (armour sets, heads, LOD stand-ins); the files hold no default.
-    model_looks = looks([(f'bangle {b}', members) for b, members in sorted(by_bangle.items())], len(rows), 'bangle')
+    # The game shows or hides each bangle at run time (armour sets, heads, LOD stand-ins); the record's mask is the
+    # set a spawned moby starts with, the first look when it leaves any bangle out.
+    model_looks = looks([(f'bangle {b}', members) for b, members in sorted(by_bangle.items())], len(rows), 'bangle',
+                        default=default_bangles(rec, by_bangle))
     return dict(schema=SCHEMA, game='luna', kind='moby', source=label, looks=model_looks,
                 source_units=dict(position=units),
                 packed_normal='signed 11:11:10 (ReLunacy PackedNormal)', vertex_count=sum(m['vertex_count'] for m in out_meshes),
@@ -268,6 +274,15 @@ def _assemble(main, rec, rows, vertex_data, index_data, materials, as_arrays, la
                 joints=joints, skeleton_joint_count=joint_count, joint_count=joint_count, locators=[],
                 meshes=out_meshes, bangle_count=rec['bangle_count'], clip_count=rec['clip_count'],
                 section_sizes={}, unsupported_sections=[], unread_sections={}, notes=notes, _skeleton=skel)
+
+
+def default_bangles(rec, by_bangle):
+    """The mesh numbers of the bangles the record's default mask shows, or None when it shows every bangle that has
+    meshes (or none of them, or the record has no mask)."""
+    mask = rec.get('bangle_mask') or 0
+    shown = sorted(m for b, members in by_bangle.items() if b < 64 and mask >> b & 1 for m in members)
+    every = sum(len(members) for members in by_bangle.values())
+    return shown if 0 < len(shown) < every else None
 
 
 def geometry_hash(level, index):

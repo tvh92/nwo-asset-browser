@@ -74,12 +74,16 @@ def mesh_dict(index, positions, normals, tangents, uvs, tris, material, weights=
                 material=material, index_base='local', memberships=[dict(look=0, lod=0)])
 
 
-def looks(groups, mesh_count, label):
+def looks(groups, mesh_count, label, default=None):
     """Browser looks over named mesh groups: look 0 holds every mesh, then one look per group (one LOD each).
-    ``groups`` is [(name, [mesh indices])]."""
-    everything = dict(index=0, name=f'all {label}s', source='all groups',
-                      lods=[dict(index=0, start=0, count=mesh_count, meshes=list(range(mesh_count)))])
-    rows = [everything]
+    ``groups`` is [(name, [mesh indices])]. ``default`` (mesh indices): the game's own default set, which then comes
+    first, before every mesh."""
+    rows = []
+    if default:
+        rows.append(dict(index=0, name=f'default {label}s', source='record default mask',
+                         lods=[dict(index=0, start=min(default), count=len(default), meshes=list(default))]))
+    rows.append(dict(index=len(rows), name=f'all {label}s', source='all groups',
+                     lods=[dict(index=0, start=0, count=mesh_count, meshes=list(range(mesh_count)))]))
     if len(groups) > 1:
         for name, members in groups:
             rows.append(dict(index=len(rows), name=name, source=label,

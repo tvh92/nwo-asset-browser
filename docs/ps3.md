@@ -84,6 +84,8 @@ Every level carries its own copy of each moby and tie, indexed by position. `Lun
 | `+0x28` | Bangle array pointer |
 | `+0x34` / `+0x38` | Index / vertex buffer offset: with the top bit set, in `vertices.dat` section 0x9100 / 0x9000; otherwise in `textures.dat` (RSX local memory) |
 | `+0x3C` | Float position scale |
+| `+0x68`, `+0x6C` | u32 the last bangle number (bangle count - 1), twice |
+| `+0x70` | u64 default bangle mask: bit n shows bangle n when the moby spawns |
 
 A bangle (8 bytes: mesh array pointer, mesh count) is a group of meshes the game shows or hides at run time: armour sets, heads, gloves. A mesh (0x40 bytes) has its first index (`+0x00`, in u16 indices), vertex byte offset in the moby's buffer (`+0x04`), material (`+0x08`, a `main.dat` 0x5000 index), vertex count (`+0x0A`), joint palette size (`+0x0C`), vertex format (`+0x0D`), index count (`+0x12`) and joint palette pointer (`+0x20`, u16 skeleton joints). Index buffers are triangle lists.
 
@@ -94,7 +96,7 @@ Vertices are big-endian:
 
 A packed vector is signed 11:11:10 (x bits 0-10, y 11-21, z 22-31), each lane divided by 1023, 1023 and 511. Positions are the int16 values times the record's scale, Y up. V is flipped for the Blender convention, as in the other games' decoders.
 
-**Bangles in the browser:** the files hold no default set, and ReLunacy also draws every bangle. Look 0 ("all bangles") shows every mesh, so a character shows all its armour sets superimposed. Looks 1 and up are one bangle each, so a single part or set can be shown or exported alone.
+**Bangles in the browser:** the record's default mask (`+0x70`; `+0x98` in the new engine) is the set a spawned moby starts with. Read as a mask, it never has a bit at or above the bangle count, and for a moby with one outfit it is every bangle; for Tools of Destruction's Ratchet (49 bangles) it is bangles 0, 1, 2, 4, 5 and 48, his plain outfit. When the mask leaves a bangle out, look 0 ("default bangles") shows its bangles and look 1 ("all bangles") every mesh, superimposed; otherwise look 0 is "all bangles". The next looks are one bangle each, so a single part or set can be shown or exported alone. ReLunacy draws every bangle and does not read the mask.
 
 ### Skeletons
 
@@ -235,7 +237,7 @@ The section at id + 1 of each table is a u32 region mask per asset (not read). A
 ### Models
 
 - **Mobys:** the 0x100-byte section 0xD100 record has +0x18 u16 bangle count, +0x1C u16 joint count, +0x24 bangle array
-  pointer, +0x28 skeleton pointer, +0x50 u64 animset id, +0x70 float scale and +0xB0 u64 id. Section 0xD200 is its
+  pointer, +0x28 skeleton pointer, +0x50 u64 animset id, +0x70 float scale, +0x98 u64 default bangle mask and +0xB0 u64 id. Section 0xD200 is its
   name, 0x5600 its u64 material ids (which the meshes' material numbers index), 0xE200 its vertices and 0xE100 its
   indices. Bangles, meshes, vertex formats and the skeleton are laid out as in the old engine, with pointers into the
   moby's own IGHW.

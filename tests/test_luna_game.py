@@ -66,6 +66,18 @@ class SeamTests(unittest.TestCase):
         self.assertFalse(RCF_TOD.detect(folder))
         self.assertIs(games.detect(folder), RCF_FFA)
 
+    def test_default_bangles_come_first_only_when_they_leave_some_out(self):
+        from nwo.games.luna.geometry import looks
+        from nwo.games.luna.moby import default_bangles
+        by_bangle = {0: [0, 1], 1: [2], 3: [3, 4]}
+        self.assertEqual(default_bangles(dict(bangle_mask=0b1001), by_bangle), [0, 1, 3, 4])
+        self.assertIsNone(default_bangles(dict(bangle_mask=0b1011), by_bangle))   # every bangle with meshes
+        self.assertIsNone(default_bangles(dict(bangle_mask=0b0100), by_bangle))   # only a bangle without meshes
+        self.assertIsNone(default_bangles({}, by_bangle))
+        rows = looks([(f'bangle {b}', m) for b, m in by_bangle.items()], 5, 'bangle', default=[0, 1, 3, 4])
+        self.assertEqual([(r['index'], r['name']) for r in rows[:3]],
+                         [(0, 'default bangles'), (1, 'all bangles'), (2, 'bangle 0')])
+
     def test_clip_rates_snap_to_their_fraction(self):
         from fractions import Fraction
         from nwo.games.luna.hooks import clip_rate
@@ -120,7 +132,10 @@ class RealGameTests(unittest.TestCase):
         key = self.source.resolve('mobys/HERO_Ratchet')[0]
         decoded, _data = RCF_TOD.decode_model(self.source, key, 'mobys/HERO_Ratchet', True)
         self.assertEqual(decoded['joint_count'], 281)
-        self.assertEqual(decoded['looks'][0]['name'], 'all bangles')
+        # Look 0: the record's default mask (+0x70), the plain outfit: bangles 0, 1, 2, 4, 5 and 48 of 49.
+        self.assertEqual([look['name'] for look in decoded['looks'][:2]], ['default bangles', 'all bangles'])
+        shown = set(decoded['looks'][0]['lods'][0]['meshes'])
+        self.assertEqual(sorted({m['bangle'] for m in decoded['meshes'] if m['index'] in shown}), [0, 1, 2, 4, 5, 48])
         self.assertGreater(len(decoded['looks']), 10)
         positions = np.concatenate([m['positions'] for m in decoded['meshes']])
         self.assertTrue(0.0 <= positions[:, 1].min() + 0.1 and positions[:, 1].max() < 2.0)   # Y up, about 1.6 tall
