@@ -1,6 +1,6 @@
 # PS3 games (Ratchet & Clank Future)
 
-The PS3 reader lives in `nwo/games/luna/` ("Luna" is Insomniac's PS3 engine). It reads a title folder of an RPCS3 install (`dev_hdd0/game/<title id>`) or a disc copy (`PS3_GAME`) in place: nothing is extracted, and nothing is written to the game folder. Tools of Destruction and Quest for Booty (the old engine), A Crack in Time, All 4 One and Into the Nexus (the new engine) are supported, each as its own game. Full Frontal Assault is recognised and refused with a message. The sections below describe the old engine; [New engine](#new-engine-a-crack-in-time-all-4-one-into-the-nexus) covers what the later games do differently.
+The PS3 reader lives in `nwo/games/luna/` ("Luna" is Insomniac's PS3 engine). It reads a title folder of an RPCS3 install (`dev_hdd0/game/<title id>`) or a disc copy (`PS3_GAME`) in place: nothing is extracted, and nothing is written to the game folder. Tools of Destruction and Quest for Booty (the old engine), A Crack in Time, All 4 One, Full Frontal Assault and Into the Nexus (the new engine) are supported, each as its own game. The sections below describe the old engine; [New engine](#new-engine-a-crack-in-time-all-4-one-full-frontal-assault-into-the-nexus) covers what the later games do differently.
 
 The reader is a Python port of the reading half of [ReLunacy](https://github.com/VELD-Dev/ReLunacy) (GPL-3.0), the level editor for the Ratchet & Clank Future series and Resistance, at commit `d9457fb`. Each module names the ReLunacy files it follows. Its editor, level writer, importer, scripting and renderer are not ported. See [Credits](#credits).
 
@@ -15,8 +15,8 @@ The reader is a Python port of the reading half of [ReLunacy](https://github.com
 | A Crack in Time (`NPUA80966`, `BCUS98124`, `BCES00511` and the other regions) | Opens as the game `rcf_acit` |
 | All 4 One (`NPUA80695`, `NPEA00356` and the disc IDs) | Opens as the game `rcf_a4o` |
 | Into the Nexus (`NPUA80908`) | Opens as the game `rcf_itn` |
-| Full Frontal Assault | "holds Full Frontal Assault (PS3), which this build cannot read yet" |
-| No `PARAM.SFO` | The game whose level folders are present (`cobalia`, `metropolis`, ... or `treasure_island`, `npc_island`, ... or `axiom_city`, `zolar_forest`, ... or `crumbler`, `luminopolis`, ... or `haunted_city`, `vendra_homeworld`, ...), when the first level's archives hold an old-engine `main.dat` (ToD, QfB) or none (ACiT, A4O, ItN) |
+| Full Frontal Assault (`NPUA80642`, the trial; other releases by title) | Opens as the game `rcf_ffa` |
+| No `PARAM.SFO` | The game whose level folders are present (`cobalia`, `metropolis`, ... or `treasure_island`, `npc_island`, ... or `axiom_city`, `zolar_forest`, ... or `crumbler`, `luminopolis`, ... or `acid_refinery_pvp`, `phoenix_ph1`, ... or `haunted_city`, `vendra_homeworld`, ...), when the first level's archives hold an old-engine `main.dat` (ToD, QfB) or none (ACiT, A4O, FFA, ItN) |
 
 An emulator title folder never receives output: a folder under `dev_hdd0/game`, or one holding `PARAM.SFO`, counts as an install, so the default output root is `Documents\NWO Asset Browser\<game> Output`. Output beside the title folder would show up in RPCS3 as a broken game.
 
@@ -207,7 +207,7 @@ The game's fragment programs are in its executable, not the level files, so the 
 - Every material's rule names its mode, features and textures.
 - Exports are opaque, fully rough and non-metallic, with the same note.
 
-## New engine (A Crack in Time, All 4 One, Into the Nexus)
+## New engine (A Crack in Time, All 4 One, Full Frontal Assault, Into the Nexus)
 
 The new-engine levels hold no `main.dat`. `level_cached.psarc` carries `assetlookup.dat` and one payload file per asset
 kind, `level_uncached.psarc` carries `highmips.dat`, and the browser picks the engine from the first level
@@ -291,15 +291,15 @@ and pose decode are the old engine's.
 python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --summary --verify
 ```
 
-`--verify` decodes every moby, tie, material, texture (resident and streamed) and non-additive clip of every level's own copy, and counts failures by cause. The reports are `summary.json` and `verify.json` under the output root. Every one decodes on the three PSN releases:
+`--verify` decodes every moby, tie, material, texture (resident and streamed) and non-additive clip of every level's own copy, and counts failures by cause. The reports are `summary.json` and `verify.json` under the output root. Every one decodes on the PSN releases (Full Frontal Assault: its trial):
 
-| | ToD (`NPUA80965`) | QfB (`NPUA80145`) | ACiT (`NPUA80966`) | A4O (`NPUA80695`) | ItN (`NPUA80908`) |
-| --- | --- | --- | --- | --- | --- |
-| Mobys / ties | 3,012 / 2,048 | 569 / 314 | 3,432 (and 1 without geometry) / 2,450 | 2,181 / 2,025 | 982 / 1,219 |
-| Entries after merging | 2,657 | 493 | 2,750: 896 mobys, 1,854 ties | 2,612: 916 mobys, 1,696 ties | 1,549: 456 mobys, 1,093 ties |
-| Materials | 10,521 | 1,985 | 14,179 | 6,493 | 3,780 |
-| Textures | 22,591 | 4,666 | 30,178 (30,126 named) | 13,742 (13,709 named) | 7,643 (7,615 named) |
-| Clips (and additive, not played) | 11,337 (833) | 2,870 (390) | 14,907 (1,308) | 16,818 (1,410) | 5,009 (754) |
+| | ToD (`NPUA80965`) | QfB (`NPUA80145`) | ACiT (`NPUA80966`) | A4O (`NPUA80695`) | FFA trial (`NPUA80642`) | ItN (`NPUA80908`) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Mobys / ties | 3,012 / 2,048 | 569 / 314 | 3,432 (and 1 without geometry) / 2,450 | 2,181 / 2,025 | 1,406 (and 3 without geometry) / 1,159 | 982 / 1,219 |
+| Entries after merging | 2,657 | 493 | 2,750: 896 mobys, 1,854 ties | 2,612: 916 mobys, 1,696 ties | 811: 284 mobys, 527 ties | 1,549: 456 mobys, 1,093 ties |
+| Materials | 10,521 | 1,985 | 14,179 | 6,493 | 6,220 | 3,780 |
+| Textures | 22,591 | 4,666 | 30,178 (30,126 named) | 13,742 (13,709 named) | 11,984 | 7,643 (7,615 named) |
+| Clips (and additive, not played) | 11,337 (833) | 2,870 (390) | 14,907 (1,308) | 16,818 (1,410) | 11,699 (1,839) | 5,009 (754) |
 
 All 4 One's EU release (`NPEA00356`) indexes to the same counts.
 

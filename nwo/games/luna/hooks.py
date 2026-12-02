@@ -402,6 +402,23 @@ def _rest_rows(skeleton):
     return rows
 
 
+def clip_rate(fps):
+    """A clip's frame rate as the simplest fraction within two float32 steps of the stored float (11.379310607910156 ->
+    330/29, 20.76923179626465 -> 270/13). The new-engine games store rates such as 330/29 as float32, some rounded by a
+    step; read as written they have no common timeline clock (pipeline.timeline takes the least common multiple of the
+    clips' rates). The change is below 3e-7 of the rate, so no timing moves."""
+    from fractions import Fraction
+    import math
+    if not fps or fps <= 0:
+        return 30.0
+    tolerance = 2 * math.ulp(float(fps)) * (1 << 29)   # two float32 steps (24-bit mantissa, float64 ulp scaled)
+    for limit in (1, 10, 100, 1000, 10000):
+        simple = Fraction(fps).limit_denominator(limit)
+        if abs(float(simple) - fps) <= tolerance:
+            return float(simple)
+    return float(fps)
+
+
 def _library_base():
     from nwo.viewer.animation import AnimationLibrary
     return AnimationLibrary
@@ -426,7 +443,7 @@ class LunaAnimationLibrary(_library_base()):
             return
         seen = {}
         for clip in clip_records:
-            seconds = clip['frames'] / clip['fps'] if clip['fps'] > 0 else None
+            seconds = clip['frames'] / clip_rate(clip['fps']) if clip['fps'] > 0 else None
             self.clips.append(dict(animset='moby', offset=clip['pointer'], size=None, name=clip['name'],
                                    seconds=seconds, source='animset', record=clip,
                                    duplicate=clip['pointer'] in seen))
@@ -477,7 +494,7 @@ class LunaAnimationLibrary(_library_base()):
             except ValueError as error:
                 raise NotPlayable(str(error)) from None
             frames = self._frames[index] = [self._rows(q, t, s) for q, t, s in sampled]
-        meta = dict(sample_rate_fps=clip['fps'] or 30.0, frame_count=clip['frames'], looping=clip['looping'])
+        meta = dict(sample_rate_fps=clip_rate(clip['fps']), frame_count=clip['frames'], looping=clip['looping'])
         return dict(name=entry['name'], metadata=meta), 'absolute skeletal', frames
 
     def with_cinematic(self, *_args, **_kwargs):

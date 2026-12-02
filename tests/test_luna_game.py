@@ -13,7 +13,7 @@ from unittest.mock import patch
 import numpy as np
 
 from nwo import games
-from nwo.games import RCF_A4O, RCF_ACIT, RCF_ITN, RCF_QFB, RCF_TOD
+from nwo.games import RCF_A4O, RCF_ACIT, RCF_FFA, RCF_ITN, RCF_QFB, RCF_TOD
 from nwo.games.base import is_installed_game
 from tests.test_luna_formats import build_sfo
 
@@ -61,11 +61,19 @@ class SeamTests(unittest.TestCase):
         folder = _ps3_title(self.root, 'Ratchet & Clank: Into the Nexus', 'NPUA80908')
         self.assertIs(games.detect(folder), RCF_ITN)
 
-    def test_other_ps3_games_say_they_are_not_supported_yet(self):
+    def test_full_frontal_assault_is_its_own_game(self):
         folder = _ps3_title(self.root, 'Ratchet & Clank: Full Frontal Assault Trial', 'NPUA80642')
         self.assertFalse(RCF_TOD.detect(folder))
-        with self.assertRaisesRegex(ValueError, 'Full Frontal Assault'):
-            games.detect(folder)
+        self.assertIs(games.detect(folder), RCF_FFA)
+
+    def test_clip_rates_snap_to_their_fraction(self):
+        from fractions import Fraction
+        from nwo.games.luna.hooks import clip_rate
+        for rate in (Fraction(330, 29), Fraction(270, 13), Fraction(165, 7), Fraction(720, 29), Fraction(12)):
+            stored = np.float32(float(rate))
+            for value in (stored, np.nextafter(stored, np.float32(1e9)), np.nextafter(stored, np.float32(0))):
+                self.assertEqual(Fraction(clip_rate(float(value))).limit_denominator(1000), rate)
+        self.assertEqual(clip_rate(0), 30.0)
 
     def test_output_never_goes_beside_an_emulator_title_folder(self):
         folder = _ps3_title(self.root, 'Ratchet and Clank Future: Tools of Destruction', 'NPUA80965')
