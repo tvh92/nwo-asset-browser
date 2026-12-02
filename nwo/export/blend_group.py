@@ -32,6 +32,45 @@ import tempfile
 MEMBER_KEY = 'group_member'        # custom property naming the member each object belongs to
 MEMBERS_TEXT = 'Group members.json'
 GROUP_FOLDER = 'groups'
+# Words a model file name carries that say little in a group name: the category prefix (enm_sandshark_ps4) and the
+# platform the Rift Apart model was brought over from.
+CATEGORY_PREFIXES = frozenset({'enm', 'amb', 'npc', 'ally', 'wpn', 'veh'})
+PLATFORM_WORDS = frozenset({'ps4'})
+TITLE_LIMIT = 100   # characters of an automatic group name before the rest are counted ("and 3 more")
+
+
+def member_title(stem):
+    """A short readable name for a model file stem: 'sandshark skeleton' for enm_sandshark_ps4_skeleton."""
+    words = [w for w in stem.replace('-', '_').split('_') if w]
+    if len(words) > 1 and words[0].lower() in CATEGORY_PREFIXES:
+        words = words[1:]
+    kept = [w for w in words if w.lower() not in PLATFORM_WORDS]
+    return ' '.join(kept or words) or stem
+
+
+def group_title(stems, limit=TITLE_LIMIT):
+    """The automatic group name: the members' titles, comma-separated ('sandshark, sandshark skeleton'); past
+    ``limit`` characters the rest are counted ('a, b and 5 more')."""
+    titles = list(dict.fromkeys(member_title(stem) for stem in stems))
+    if not titles:
+        return 'group'
+    text = titles[0]
+    for number, title in enumerate(titles[1:], start=1):
+        rest = len(titles) - number
+        if len(text) + 2 + len(title) > limit and rest:
+            return f'{text} and {rest} more'
+        text += ', ' + title
+    return text
+
+
+def group_file_stem(name):
+    """``name`` as a Windows file name stem: spaces and commas stay; characters Windows refuses become '_'."""
+    import re
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .')[:120] or 'group'
+    if stem.split('.')[0].upper() in {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(10)),
+                                      *(f'LPT{i}' for i in range(10))}:
+        stem = '_' + stem
+    return stem
 
 
 def member_labels(paths):
@@ -53,16 +92,18 @@ def blend_of(result_folder):
 
 
 def build_group_blend(blends, name, output_root, blender, log=print):
-    """Build, check and promote ``<output_root>/groups/<name>.blend`` from the exported ``blends`` (in order).
-    Returns the final path; raises with Blender's last lines when a step fails (the members are left as they are)."""
-    from nwo.common import promote, safe_name
+    """Build, check and promote ``<output_root>/groups/<name>.blend`` from the exported ``blends`` (in order); an empty
+    ``name`` names it after the members (``group_title``). Returns the final path; raises with Blender's last lines when
+    a step fails (the members are left as they are)."""
+    from nwo.common import promote
     blends = [Path(path) for path in blends]
     missing = [str(path) for path in blends if not path.is_file()]
     if missing:
         raise FileNotFoundError('Group members missing: ' + ', '.join(missing))
     if not blends:
         raise ValueError('No exported .blend to group')
-    final = Path(output_root) / GROUP_FOLDER / (safe_name(name) + '.blend')
+    name = (name or '').strip() or group_title(Path(path).stem for path in blends)
+    final = Path(output_root) / GROUP_FOLDER / (group_file_stem(name) + '.blend')
     final.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='nwo-group-') as tmp:
         candidate = Path(tmp) / final.name

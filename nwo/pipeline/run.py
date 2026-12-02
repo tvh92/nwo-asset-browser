@@ -1010,7 +1010,8 @@ def assemble_group_blend(selection,manifest,args,log,archive=None):
 
     Runs after the per-model builds, so each member is its own finished, validated .blend. A failure is
     recorded and reported, and never discards the per-model results."""
-    name=safe_name(args.group_blend)
+    from nwo.export.blend_group import group_file_stem
+    name=group_file_stem(args.group_blend)   # spaces and commas stay (the window's automatic name)
     delivered=[]
     for key in selection:
         result=manifest['models'].get(key,{})

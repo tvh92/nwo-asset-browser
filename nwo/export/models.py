@@ -64,6 +64,7 @@ class ExportOptions:
     clips: tuple = ()                # clip labels (AnimationLibrary.labels()) for 'clips'
     lod: str = 'Highest'
     look: int = 0
+    variant: str = ''                # with a look other than the default: its name, added to the export's name
     blender: str = ''
     skip_existing: bool = False      # keep a folder whose export.json matches source and options
     cinematic: bool = False          # also offer the model's real-time cutscene shots
@@ -85,7 +86,8 @@ class ExportOptions:
         d.pop('blender'); d.pop('skip_existing')
         d['formats'] = sorted(d['formats']); d['clips'] = list(d['clips'])
         for name in ('cinematic', 'cinematic_only', 'borrowed', 'file_suffix', 'root_motion', 'performances',
-                     'layer_bases', 'vertex_animation', 'scene', 'atmosphere', 'key_elevation'):   # absent from keys of exports that predate them
+                     'layer_bases', 'vertex_animation', 'scene', 'atmosphere', 'key_elevation',
+                     'variant'):   # absent from keys of exports that predate them
             if not d[name]:
                 d.pop(name)
         if d['skeleton']:   # the default is left out, so keys of exports that predate the option still match
@@ -449,6 +451,30 @@ def selected_meshes(decoded, lod, look):
     from nwo.formats.native_model import _selected_meshes
     chosen = set(_selected_meshes(decoded['looks'], decoded['mesh_record_count'], lod, look))
     return [m for m in decoded['meshes'] if m['index'] in chosen]
+
+
+CHUNK_LOOK = re.compile(r'(?:^|_)chunks?(?:_|\d|$)', re.IGNORECASE)   # a broken piece (geo_armor1_chunk), not a variant
+
+
+def variant_looks(looks, lod='Highest'):
+    """[(index, name)] of the looks an export can offer as versions of one model (the puffer fish's Default and blizar):
+    those with geometry at ``lod`` ('Highest' or 'Lowest'), each with a mesh set no earlier look has (a look that repeats
+    the default's meshes exports the same model), leaving out broken pieces (names with 'chunk'). [] for 'All', which
+    exports every mesh whatever the look."""
+    if lod not in ('Highest', 'Lowest'):
+        return []
+    found, seen = [], set()
+    for look in looks:
+        active = [level for level in look['lods'] if level['count']]
+        if not active:
+            continue
+        meshes = tuple((active[0] if lod == 'Highest' else active[-1])['meshes'])
+        name = look.get('name') or ''
+        if meshes in seen or (look['index'] and CHUNK_LOOK.search(name)):
+            continue
+        seen.add(meshes)
+        found.append((look['index'], name))
+    return found
 
 
 # The shape key that keeps a mesh's stored vertices when a decoder moved them (Rift Apart vertex programs at rest,
@@ -863,8 +889,10 @@ class ModelExporter:
         if self.cancelled():
             raise Cancelled()
 
-    def model_folder(self, model_id, source_path):
-        stem = safe_name(Path(source_path).stem)
+    def model_folder(self, model_id, source_path, variant=''):
+        """(stem, folder) of a model's export: ``<output>/<stem>``, the stem being the model's file name plus
+        ``_<variant>`` for a look other than the default (enm_puffer_fish_ps4_blizar)."""
+        stem = safe_name(Path(source_path).stem + (f'_{variant}' if variant else ''))
         folder = self.output_root / stem
         info = folder / 'export.json'
         if info.is_file():
@@ -874,6 +902,12 @@ class ModelExporter:
             except (OSError, ValueError):
                 pass
         return stem, folder
+
+    def model_looks(self, model_id, source_path, lod='Highest'):
+        """``variant_looks`` of one model: the looks an export can offer as its versions (read without decoding the
+        geometry where the game can, Game.model_looks)."""
+        archive = self.loader._ensure_archive(self.source_root)
+        return variant_looks(self.loader.game.model_looks(archive, model_id, source_path), lod)
 
     def animation_index(self):
         """The scan's reference index root that links models to animation sets, or None when it is missing or
@@ -919,7 +953,7 @@ class ModelExporter:
         caller already has, otherwise scanned here). The summary lists every offered ``clips`` entry
         (name, kind, fps, frames, source, asset, offset) and ``skipped_clips`` with reasons.
         """
-        stem, folder = self.model_folder(model_id, source_path)
+        stem, folder = self.model_folder(model_id, source_path, options.variant)
         info_path = folder / 'export.json'
         if options.skip_existing and info_path.is_file():
             try:

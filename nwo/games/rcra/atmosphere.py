@@ -81,9 +81,10 @@ REFERENCE_ASPECT = 1.5
 REFERENCE_TURNS = 16
 PRESENTATION_EV = 1.5   # display exposure above the probe's metering (presentation, from in-game screenshots)
 KEY_TURN_DEGREES = 45.0   # key light turned this far about the vertical from the review sun's azimuth (presentation)
-# Optional presentation: the key light lowered to this elevation (degrees) at the same azimuth, for models that are wider
-# than tall and shade themselves under the game's own elevation. Only the lamp / viewer key moves: the probe keeps the
-# sun it was captured with, at the game's elevation.
+# The browser's default presentation (its Key light box offers the game's own as well): the key light lowered to this
+# elevation (degrees) at the same azimuth, so it reaches under brows and shells and models that are wider than tall do
+# not shade themselves under the game's elevation. Only the lamp / viewer key moves: the probe keeps the sun it was
+# captured with, at the game's elevation.
 FRONTAL_KEY_ELEVATION = 20.0
 PROBE_LEVEL = 1         # decode the probe's mip 1 (512 x 512 per face for the 1024 probes)
 VERSION = 3             # bump when the baked environment changes; it names the cache files

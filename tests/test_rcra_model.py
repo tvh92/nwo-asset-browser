@@ -200,6 +200,12 @@ class SyntheticModelTests(unittest.TestCase):
         self.assertEqual(rm.section_notes({rm.WEIGHTS, 0xEFD92E68, 0x12345678, rm.BUILT}),
                          {'0x12345678': 'unknown', '0xCCBAFF15': rm.DERIVED[rm.WEIGHTS], '0xEFD92E68': rm.SECTION_ROLES[0xEFD92E68]})
 
+    def test_read_looks_matches_the_full_decode(self):
+        data = build_model()
+        self.assertEqual(rm.read_looks(data), rm.decode_model('t', data=data)['looks'])
+        with self.assertRaises(rm.UnsupportedModelError):
+            rm.read_looks(b'\0' * 64)
+
     def test_a_model_without_geometry_says_what_it_holds(self):
         data = bytearray(build_model())
         dat1 = bytes(data[36:])
@@ -284,6 +290,17 @@ class RealModelTests(unittest.TestCase):
     def decode(self, path):
         key = self.source.resolve(path)[0]
         return rm.decode_for_viewer(self.source, key, path, True)[0]
+
+    def test_puffer_fish_offers_its_blizar_look(self):
+        from nwo.export.models import variant_looks
+        from nwo.games import rcra_game
+        path = 'characters/enemy/enm_puffer_fish_ps4/enm_puffer_fish_ps4.model'
+        key = self.source.resolve(path)[0]
+        looks = rcra_game.GAME.model_looks(self.source, key, path)
+        self.assertEqual(looks, rm.decode_model(path, data=self.source.asset_data(key))['looks'])
+        # squishy repeats Default's meshes, topiary and coll are empty: robot, skeleton and blizar are the versions.
+        self.assertEqual(variant_looks(looks), [(0, 'Default'), (2, 'robot'), (4, 'skeleton'), (5, 'blizar')])
+        self.assertEqual(variant_looks(looks, 'All'), [])
 
     def test_ratchet(self):
         d = self.decode('characters/hero/hero_ratchet/hero_ratchet.model')

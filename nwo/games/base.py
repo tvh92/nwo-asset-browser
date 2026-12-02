@@ -22,7 +22,7 @@ APP_TITLE = 'NWO Asset Browser'
 HOOKS = frozenset({'list_models', 'decode_model', 'material_textures', 'model_texture_list', 'texture_header',
                    'material_rules', 'effect_preview', 'texture_paths', 'load_texture', 'export_textures',
                    'material_maps', 'shadow_only', 'animation_library', 'blender_materials',
-                   'blender_translation_units'})
+                   'blender_translation_units', 'model_looks'})
 
 
 class GameUnavailable(RuntimeError):
@@ -137,6 +137,15 @@ class Game:
         """(decoded, data): the ``formats.native_model.decode_model`` dict schema plus ``packed_sha256``,
         ``codec`` and ``joint_count``, and the model's decompressed bytes."""
         return self._hook('decode_model')(source, model_id, source_path, as_arrays)
+
+    def model_looks(self, source, model_id, source_path):
+        """The model's look table as ``decode_model`` gives it ([{'index', 'name' where stored, 'lods': [{'index',
+        'start', 'count', 'meshes'}]}]); the ``model_looks`` hook reads it without decoding the geometry, else the full
+        decode does."""
+        hook = self.hooks.get('model_looks')
+        if hook is not None:
+            return hook(source, model_id, source_path)
+        return self.decode_model(source, model_id, source_path, False)[0]['looks']
 
     def material_textures(self, source, materials, cache, translations, hd=True):
         return self._hook('material_textures')(source, materials, cache, translations, hd=hd)

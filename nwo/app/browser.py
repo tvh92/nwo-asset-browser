@@ -422,9 +422,10 @@ class AssetBrowser:
         key_box=ttk.Combobox(self.atmosphere_row,textvariable=self.key_light_var,values=self.KEY_LIGHTS,state='readonly',width=14)
         key_box.pack(side='left',padx=(8,0))
         key_box.bind('<<ComboboxSelected>>',lambda _e:self._atmosphere_changed(),add='+')
-        tip("Key light elevation (a presentation choice). Game: the atmosphere's own, 45 degrees up. Frontal (low): 20 degrees up at the "
-            "same azimuth, so models that are wider than tall (shoulders, wings) do not shade themselves. The probe keeps the sun it "
-            'was captured with, so only the key light moves.',key_box)
+        tip("Key light elevation (a presentation choice). Low (the default): 20 degrees up at the atmosphere's azimuth, so the "
+            "light reaches under brows and shells and models that are wider than tall (shoulders, wings) do not shade themselves. "
+            "Game elevation: the atmosphere's own, 45 degrees up. The probe keeps the sun it was captured with, so only the key "
+            'light moves.',key_box)
         lighting_box.bind('<<ComboboxSelected>>',lambda _e:self._atmosphere_changed(),add='+')
         tip("The Rift Apart atmosphere that lights the model: atm_malinon_day, Corson V's Megalopolis by day. Its key light, "
             "environment probe and colour-correction LUT, with the game's auto-exposure metered from the level's probe, so every model gets the same exposure. The environment is "
@@ -1272,11 +1273,11 @@ class AssetBrowser:
         if own is None:own=self._atmosphere_loader=SourcePreviewLoader()
         return own._ensure_archive(root)
 
-    KEY_LIGHTS=('Game elevation','Frontal (low)')
+    KEY_LIGHTS=('Low (20°)','Game elevation')   # the first is the default
 
     def atmosphere_key_elevation(self):
         """The key light elevation chosen for the Game atmosphere lighting in degrees, or None for the atmosphere's own."""
-        if self.key_light_var.get()!=self.KEY_LIGHTS[1]:return None
+        if self.key_light_var.get()!=self.KEY_LIGHTS[0]:return None
         from nwo.games.rcra.atmosphere import FRONTAL_KEY_ELEVATION
         return FRONTAL_KEY_ELEVATION
 

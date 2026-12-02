@@ -598,17 +598,32 @@ class PipelineBatchRunner:
         return return_code
 
 
+def export_jobs(records, looks: dict | None = None) -> list[tuple[object, int, str]]:
+    """(record, look index, look name) per export of a batch, in order: each record once with its default look (0, ''),
+    or once per look ``looks`` ({model_id: [(index, name), ...]}) lists for it (none: the record is left out)."""
+    looks = looks or {}
+    return [(record, index, name) for record in records for index, name in looks.get(record.model_id, [(0, "")])]
+
+
+def look_suffix(index: int, name: str) -> str:
+    """What a look adds to the model's export name: '' for the default look, else its name ('blizar') or 'look5'."""
+    return "" if not index else (name or f"look{index}")
+
+
 class ExportBatchRunner:
     """Export selected archive models to portable files in this process (no Blender unless a
-    Blender format is chosen); same events as the other runners. With ``group_blend`` (a name) and the .blend
-    format, the exported .blend files are then also put side by side into ``groups/<name>.blend``
-    (nwo.export.blend_group), for any game that exports through this runner."""
+    Blender format is chosen); same events as the other runners. ``looks`` ({model_id: [(index, name), ...]}) exports
+    a model once per listed look (``export_jobs``), each named after its look (ExportOptions.variant).
+    With ``group_blend`` (a name, or '' to name it after its members; None: no group) and the .blend format, the
+    exported .blend files are then also put side by side into ``groups/<name>.blend`` (nwo.export.blend_group), for any
+    game that exports through this runner."""
 
     def __init__(self, records: Sequence[PipelineModelCandidate], extracted_root: Path, output_root: Path,
                  options, event: Callable[..., None] | None = None, clip_choices: dict | None = None,
-                 group_blend: str = ""):
+                 group_blend: str | None = None, looks: dict | None = None):
         self.records = list(records)
-        self.group_blend = group_blend.strip()
+        self.jobs = export_jobs(self.records, looks)
+        self.group_blend = None if group_blend is None else group_blend.strip()
         # model_id -> the clips ticked for it; a model not listed exports the clips of ``options`` as they are.
         self.clip_choices = dict(clip_choices or {})
         self.extracted_root = extracted_root.expanduser().resolve()
@@ -625,17 +640,22 @@ class ExportBatchRunner:
     def run(self) -> dict[str, int | bool]:
         from dataclasses import replace as replace_options
         from nwo.export.models import Cancelled, ModelExporter
-        summary = {"total": len(self.records), "exported": 0, "skipped": 0, "failed": 0, "cancelled": False}
-        self.event("batch_started", total=len(self.records))
+        total = len(self.jobs)
+        summary = {"total": total, "exported": 0, "skipped": 0, "failed": 0, "cancelled": False}
+        self.event("batch_started", total=total)
         self.exporter = ModelExporter(self.extracted_root, self.output_root,
                                       log=lambda message: self.event("log", level="output", message=message))
         blends = []   # the .blend of every model exported (or kept) in selection order, for the group
-        for index, record in enumerate(self.records, start=1):
+        for index, (record, look, look_name) in enumerate(self.jobs, start=1):
             if self.cancel_requested.is_set():
                 summary["cancelled"] = True
                 break
-            self.event("model_started", index=index, total=len(self.records), model=record.archive_path)
+            # ``job`` is the queue row (0-based): one model can run once per look.
+            where = dict(model=record.archive_path, job=index - 1)
+            self.event("model_started", index=index, total=total, look=look_suffix(look, look_name), **where)
             options = self.options
+            if look:
+                options = replace_options(options, look=look, variant=look_suffix(look, look_name))
             if record.model_id in self.clip_choices:
                 chosen = self.clip_choices[record.model_id]
                 options = replace_options(options, animations="clips", clips=tuple(chosen)) if chosen \
@@ -648,17 +668,17 @@ class ExportBatchRunner:
                     blends.append(blend_of(result["folder"]))
                 for note in result.get("notes", []):
                     self.event("log", level="output", message="  " + note)
-                self.event("model_done", model=record.archive_path, status=result["status"],
-                           message=f"{result['message']} -> {result['folder']}")
+                self.event("model_done", status=result["status"],
+                           message=f"{result['message']} -> {result['folder']}", **where)
             except Cancelled:
                 summary["cancelled"] = True
-                self.event("model_done", model=record.archive_path, status="cancelled", message="Cancellation requested")
+                self.event("model_done", status="cancelled", message="Cancellation requested", **where)
                 break
             except Exception as error:   # one failed model must not stop the batch
                 summary["failed"] += 1
-                self.event("model_done", model=record.archive_path, status="failed", message=str(error))
+                self.event("model_done", status="failed", message=str(error), **where)
         self.exporter.close()   # its translation workers, if a model started them
-        if self.group_blend and "blend" in self.options.formats and blends and not summary["cancelled"]:
+        if self.group_blend is not None and "blend" in self.options.formats and blends and not summary["cancelled"]:
             self._group(blends, summary)
         self.event("batch_done", summary=summary)
         return summary

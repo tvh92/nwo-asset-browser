@@ -12,7 +12,8 @@ import traceback
 from nwo.app.clip_picker import CLIP_PICKER_THRESHOLD, ClipPickerDialog, needs_picker
 from nwo.app.batch import (
     BatchRunner, ExportBatchRunner, ModelCandidate, PipelineBatchRunner, PipelineIndexScanner,
-    PipelineModelCandidate, discover_models, ensure_disjoint, folder_layout, parse_prefixes, status_for)
+    PipelineModelCandidate, discover_models, ensure_disjoint, export_jobs, folder_layout, look_suffix, parse_prefixes,
+    status_for)
 from nwo.app.settings import _default_blender, _default_interpreter, _load_settings, _save_settings
 from nwo.app.variants import VARIANT_KINDS, search_reveals, variant_kind
 from nwo.common import remember_var, reset_remembered
@@ -69,7 +70,16 @@ HELP = {
               "one lighting and one Render Region fitted around them all, so similar models render with the same pose, "
               "angle and light (show one collection at a time). Each model keeps its own .blend as well. Hidden variants "
               "can join: select the base, search for the variant's kind (for example topiary) and Ctrl+click it; the "
-              "selection stays when the search is cleared."),
+              "selection stays when the search is cleared. Looks of one model (the blizar puffer fish) join through the "
+              "look picker.\n\nLeave the file name empty to name the group after its models (\"sandshark, sandshark "
+              "skeleton.blend\"), so each set gets its own file; a typed name is used as it is, and a group of the same "
+              "name is replaced."),
+    "looks": ("A model can hold several looks: other versions of it (the puffer fish's blizar colours, a robot or "
+              "skeleton version) or parts the game shows on their own. When a selected model has more than one, a list "
+              "opens before the export to tick the looks to export: each becomes its own model named after the look "
+              "(enm_puffer_fish_ps4_blizar), and joins the group .blend. The default look starts ticked, and so does the "
+              "look the 3D view shows.\n\nUnticked, only the default look is exported. Not for the LOD All, which "
+              "exports every mesh."),
     "game_tonemap": ("Blender Scene only. Shows the render through the game's own exposure and tone curve (from a "
                      "captured frame, without a level's colour grade) instead of Khronos PBR Neutral, as the viewer's "
                      "Game (captured) tonemap. Bright glowing colours keep the game's hue: the Amoeboid's red eyes stay "
@@ -287,7 +297,9 @@ class AssetBrowserApp:
         self.export_lod_var = remember_var(tk.StringVar(value="Highest"), "export.lod", ("Highest", "Lowest", "All"))
         self.blend_scene_var = remember_var(tk.BooleanVar(value=False), "export.blend_scene")
         self.group_blend_var = remember_var(tk.BooleanVar(value=False), "export.group_blend")
-        self.group_name_var = remember_var(tk.StringVar(value="Selected models"), "export.group_name")
+        # Empty: the group is named after its models (blend_group.group_title).
+        self.group_name_var = remember_var(tk.StringVar(value=""), "export.group_name")
+        self.look_picker_var = remember_var(tk.BooleanVar(value=True), "export.look_picker")
         self.game_tonemap_var = remember_var(tk.BooleanVar(value=True), "export.game_tonemap")
         # Animation picker: opens when a model has more clips than the threshold; switched off, every clip is exported.
         self.picker_var = remember_var(tk.BooleanVar(value=True), "export.picker")
@@ -543,7 +555,8 @@ class AssetBrowserApp:
         self.group_name_label.grid(row=2, column=0, sticky="w", padx=(22, 0), pady=4)
         self.group_name_entry = ttk.Entry(formats, textvariable=self.group_name_var, width=28)
         self.group_name_entry.grid(row=2, column=1, sticky="w", padx=6, pady=4)
-        ttk.Label(formats, text="saved under groups/", style="Muted.TLabel").grid(row=2, column=2, sticky="w")
+        ttk.Label(formats, text="saved under groups/; empty: named after the models",
+                  style="Muted.TLabel").grid(row=2, column=2, sticky="w")
         self._tip(HELP["group"], self.group_name_label, self.group_name_entry)
         self.game_tonemap_check = ttk.Checkbutton(formats, text="Game tone curve instead of Khronos PBR Neutral",
                                                   variable=self.game_tonemap_var)
@@ -612,6 +625,11 @@ class AssetBrowserApp:
                                                  variable=self.export_attachments_var)
         self.attachments_check.grid(row=10, column=0, columnspan=3, sticky="w", pady=(6, 2))
         self._tip(HELP["attachments"], self.attachments_check)
+        self.look_picker_check = ttk.Checkbutton(include, text="Look picker: ask which looks to export when a model has "
+                                                 "several (other versions, such as the blizar puffer fish)",
+                                                 variable=self.look_picker_var)
+        self.look_picker_check.grid(row=12, column=0, columnspan=3, sticky="w", pady=(6, 2))
+        self._tip(HELP["looks"], self.look_picker_check)
 
         programs = ttk.LabelFrame(window, text="Programs", padding=8)
         programs.grid(row=2, column=0, sticky="ew", padx=12, pady=6)
@@ -798,6 +816,9 @@ class AssetBrowserApp:
         self.faces_check.configure(state="normal" if animated and self._game_has("face_performances") else "disabled")
         self.layers_check.configure(state="normal" if animated and self._game_has("layer_partners") else "disabled")
         self.vertex_check.configure(state="normal" if pipeline and not research_blend and self._game_has("vertex_animation") else "disabled")
+        # Looks are exported by the portable export only, and the LOD All already holds every look's meshes.
+        self.look_picker_check.configure(state="normal" if pipeline and not research_blend
+                                         and self.export_lod_var.get() != "All" else "disabled")
         self.picker_check.configure(state="normal" if animated else "disabled")
         self.picker_spin.configure(state="normal" if animated and self.picker_var.get() else "disabled")
         self.picker_unit.configure(style="TLabel" if animated and self.picker_var.get() else "Disabled.TLabel")
@@ -1524,11 +1545,8 @@ class AssetBrowserApp:
                 return
         # The one-.blend group: the research pipeline's, or the portable export's for every other game.
         grouping = self.group_blend_var.get() and (blend_mode or (export_mode and self._portable_scene()))
-        group_name = self.group_name_var.get().strip() if grouping else ""
-        if grouping and not group_name:
-            self.messagebox.showerror("Group file name", "Type a name for the one-.blend file under Options….")
-            self.show_options()
-            return
+        # Its file name: the one typed under Options…, else the models' (blend_group.group_title).
+        group_name = self.group_name_var.get().strip() if grouping else None
         if not pipeline_mode and any(not isinstance(record, ModelCandidate) or record.animset is None for record in selected):
             self.messagebox.showerror("Selection", "One or more selected models have no exact same-directory animset. Deselect them or choose paired models.")
             return
@@ -1536,6 +1554,19 @@ class AssetBrowserApp:
         clip_choices: dict[str, tuple[str, ...]] = {}
         self.batch_clips = {}
         models = [r for r in selected if isinstance(r, PipelineModelCandidate)]
+        # Looks: a model with several is exported once per look ticked in the look picker.
+        looks: dict[str, list[tuple[int, str]]] = {}
+        if export_mode and self.look_picker_var.get():
+            picked_looks = self._choose_looks(models, output, options)
+            if picked_looks is None:
+                self._append_log("Export cancelled", "muted")
+                return
+            looks = picked_looks
+            models = [r for r in models if looks.get(r.model_id, True)]   # every look unticked: left out
+            selected = [r for r in selected if not isinstance(r, PipelineModelCandidate) or r in models]
+            if not selected:
+                self._append_log("Export cancelled: no look ticked", "muted")
+                return
         reader_options = None
         if export_mode and options.animations == "all":
             reader_options = options
@@ -1550,24 +1581,29 @@ class AssetBrowserApp:
                 self._append_log("Export cancelled", "muted")
                 return
             clip_choices = picked
-        self._append_log(f"Batch started: {len(selected)} model(s)", "success")
+        jobs = len(export_jobs(selected, looks))
+        self._append_log(f"Batch started: {jobs} model(s)" + (f" ({jobs - len(selected)} more look(s))"
+                                                                if jobs > len(selected) else ""), "success")
         self.batch_records = list(selected)
         self.batch_extracted = set()
         self._set_busy(running=True)
         self.progress_done = 0
-        self.progress_total = len(selected)
+        self.progress_total = jobs
         self.progressbar.configure(maximum=self.progress_total, value=0)
-        self.progress_var.set(f"0/{len(selected)} models processed")
+        self.progress_var.set(f"0/{jobs} models processed")
         if export_mode:
             self.runner = ExportBatchRunner(
                 models, Path(self.source_var.get()), output, options,
                 event=lambda kind, **values: self.events.put((kind, values)), clip_choices=clip_choices,
-                group_blend=group_name)
+                group_blend=group_name, looks=looks)
         elif pipeline_mode:
+            if group_name == "":   # the research pipeline takes the name as it is
+                from nwo.export.blend_group import group_title
+                group_name = group_title(Path(record.archive_path).stem for record in models)
             self.runner = PipelineBatchRunner(
                 [record.archive_path for record in models], Path(self.source_var.get()), output, interpreter, blender,
                 event=lambda kind, **values: self.events.put((kind, values)),
-                group_blend=group_name, blend_only=True, skeleton=self.export_skeleton_var.get(),
+                group_blend=group_name or "", blend_only=True, skeleton=self.export_skeleton_var.get(),
                 game_tonemap=self.game_tonemap_var.get(),
                 animations=self.export_animations_var.get(), cinematic=self.export_cutscenes_var.get(),
                 clip_choices={r.archive_path: clip_choices[r.model_id] for r in models if r.model_id in clip_choices})
@@ -1576,10 +1612,73 @@ class AssetBrowserApp:
                 [record for record in selected if isinstance(record, ModelCandidate)], output, interpreter,
                 parse_prefixes(self.prefix_var.get()), True,
                 event=lambda kind, **values: self.events.put((kind, values)))
-        self._fill_queue(selected)
+        self._fill_queue(selected, looks)
         self.worker = threading.Thread(target=self._batch_worker, args=(self.runner,), daemon=True)
         self.worker.start()
         self._update_start_button()
+
+    def _choose_looks(self, records, output: Path, options) -> dict[str, list[tuple[int, str]]] | None:
+        """Read each model's looks (Game.model_looks, without decoding the geometry); when one has several
+        (export.models.variant_looks), let the user tick which to export. Returns {model_id: ticked (index, name)} for
+        the models listed (absent: the default look only), or None when cancelled. A model that cannot be read exports
+        its default look. The look the 3D view shows starts ticked as well as the default."""
+        from nwo.app.look_picker import LookPickerDialog
+        from nwo.export.models import ModelExporter
+        if options.lod == "All" or not records:
+            return {}
+        tk, ttk = self.tk, self.ttk
+        cancel = threading.Event()
+        listed, errors, done = [], [], []
+
+        def read() -> None:
+            reader = ModelExporter(Path(self.source_var.get()), output)
+            for record in records:
+                if cancel.is_set():
+                    return
+                try:
+                    looks = reader.model_looks(record.model_id, record.archive_path, options.lod)
+                except Exception as error:   # the default look is still exported
+                    errors.append((record, error))
+                    looks = []
+                done.append(record)
+                if len(looks) > 1:
+                    listed.append((record, looks))
+
+        worker = threading.Thread(target=read, daemon=True)
+        worker.start()
+        worker.join(0.5)   # Rift Apart reads its look tables in milliseconds: no window for a short read
+        if worker.is_alive():
+            progress = tk.Toplevel(self.root)
+            progress.withdraw()
+            progress.title("Reading looks")
+            progress.transient(self.root)
+            progress.protocol("WM_DELETE_WINDOW", cancel.set)
+            status = tk.StringVar(value="")
+            ttk.Label(progress, textvariable=status, padding=12).grid(row=0, column=0, sticky="w")
+            ttk.Button(progress, text="Cancel", command=cancel.set).grid(row=1, column=0, sticky="e", padx=12, pady=(0, 12))
+
+            def poll() -> None:
+                status.set(f"Reading looks: {len(done)} of {len(records)} model(s)")
+                if worker.is_alive():
+                    progress.after(100, poll)
+                else:
+                    progress.destroy()
+
+            progress.deiconify()
+            progress.update()
+            apply_titlebar(progress)
+            progress.grab_set()
+            progress.after(0, poll)
+            self.root.wait_window(progress)
+            if cancel.is_set():
+                return None
+        for record, error in errors:
+            self._append_log(f"{record.display_name}: its looks could not be read: {error}", "error")
+        if not listed:
+            return {}
+        shown = getattr(self.browser, "source_selection", None)
+        preticked = {shown[1]: {self.browser._look_index()}} if shown else {}
+        return LookPickerDialog(self.tk, self.ttk, self.root, listed, preticked).show()
 
     def _picker_threshold(self) -> int | None:
         """Clip count above which the animation picker opens; None when it is switched off under Options…"""
@@ -1828,16 +1927,19 @@ class AssetBrowserApp:
             return "failed"
         return "done"
 
-    def _fill_queue(self, records) -> None:
-        """One queue row per model the batch runs, all queued, in the order they run."""
+    def _fill_queue(self, records, looks=None) -> None:
+        """One queue row per model the batch runs (one per look, export_jobs), all queued, in the order they run."""
         tree = self.queue_tree
         tree.delete(*tree.get_children())
         self._queue_rows = {}
-        for number, record in enumerate(records):
+        jobs = export_jobs(records, looks) if looks else [(record, 0, "") for record in records]
+        for number, (record, look, name) in enumerate(jobs):
             item = f"queue-{number}"
             self._queue_rows.setdefault(self._queue_key(self._record_path(record)), item)
-            tree.insert("", "end", iid=item, text=record.display_name, values=("queued",), tags=("queued",))
-        tree.heading("#0", text=f"Extracting {len(records)} model{'' if len(records) == 1 else 's'}")
+            suffix = look_suffix(look, name)
+            tree.insert("", "end", iid=item, text=record.display_name + (f" ({suffix})" if suffix else ""),
+                        values=("queued",), tags=("queued",))
+        tree.heading("#0", text=f"Extracting {len(jobs)} model{'' if len(jobs) == 1 else 's'}")
 
     @staticmethod
     def _queue_key(path: str) -> str:
@@ -1847,7 +1949,9 @@ class AssetBrowserApp:
         """Mark the queue row of the model an event names (its candidate, or its archive path)."""
         candidate = values.get("candidate")
         path = self._record_path(candidate) if candidate is not None else str(values.get("model", ""))
-        item = self._queue_rows.get(self._queue_key(path))
+        # ``job``: the row of one look of a model (ExportBatchRunner), which shares its path with the model's other looks.
+        item = (f"queue-{int(values['job'])}" if values.get("job") is not None
+                else self._queue_rows.get(self._queue_key(path)))
         if item is None and values.get("index"):   # an event without a known path: its place in the queue
             item = f"queue-{int(values['index']) - 1}"
         if item is not None and self.queue_tree.exists(item):

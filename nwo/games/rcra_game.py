@@ -50,6 +50,12 @@ def decode_model(source, model_id, source_path, as_arrays):
     return decoded, data
 
 
+def model_looks(source, model_id, source_path):
+    """The model's named looks from its look sections, without decoding the geometry (rcra.model.read_looks)."""
+    from nwo.games.rcra.model import read_looks
+    return read_looks(source.bytes(model_id)[0])
+
+
 def material_textures(source, materials, cache, translations=None, hd=False):
     from nwo.games.rcra.material import material_textures as read
     return read(source, materials, cache, translations, hd=hd)
@@ -154,5 +160,6 @@ GAME = Game(id='rcra', title='Rift Apart', detect=detect, open_source=open_sourc
                        material_rules=material_rules, effect_preview=effect_preview, texture_header=texture_header,
                        texture_paths=texture_paths, load_texture=load_texture, export_textures=export_textures,
                        material_maps=material_maps, list_models=list_models, animation_library=animation_library,
-                       blender_materials=blender_materials, blender_translation_units=blender_translation_units),
+                       blender_materials=blender_materials, blender_translation_units=blender_translation_units,
+                       model_looks=model_looks),
             display_tonemap='Game (Rift Apart)')

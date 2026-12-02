@@ -521,6 +521,21 @@ def decode_model(path, lod='All', look=0, data=None, as_arrays=False):
         skin_sections_present=[f'0x{t:08X}' for t in SKIN_SECTIONS if t in table])
 
 
+def read_looks(data):
+    """The model's named look table (``decode_model``'s 'looks') from the look and mesh sections alone, without decoding
+    the geometry: the ``Game.model_looks`` hook."""
+    data = bytes(data)
+    if len(data) < HEADER + 16 or struct.unpack_from('<I', data, 0)[0] != MODEL_MAGIC or data[HEADER:HEADER + 4] != b'1TAD':
+        raise UnsupportedModelError('Not a Rift Apart model (expected magic 0x%08X)' % MODEL_MAGIC)
+    dat1 = data[HEADER:]
+    table = dat1_sections(dat1)
+    first = min((o for o, _s in table.values()), default=len(dat1))
+    chunk = lambda tag: dat1[table[tag][0]:table[tag][0] + table[tag][1]] if tag in table else b''   # noqa: E731
+    looks = _looks(chunk(LOOK), len(chunk(MESHES)) // MESH_STRIDE)
+    _look_names(dat1, chunk(LOOK_BUILT), (16 + 12 * len(table), first), looks)
+    return looks
+
+
 def attach_shapes(decoded, data):
     """The model's blend shapes (``rcra.morph.model_shapes``): ``decoded['shapes']`` lists their names and hashes in the
     model's order, and each mesh a shape moves gets ``morphs``: [(shape number, mesh vertices, position deltas, normal
