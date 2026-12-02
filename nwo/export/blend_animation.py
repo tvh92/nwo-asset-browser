@@ -18,6 +18,9 @@ CATALOG = 'Animation Catalog.json'
 CONTROLS = 'Animation Controls.py'
 NOTE = 'START HERE'
 OVERVIEW = 'All clips | sequential timeline'   # blend_controls.OVERVIEW
+# The overview clock when the clips' rates share none Blender can hold (All 4 One's characters: dozens of rates
+# such as 330/29): strips are scaled onto it instead.
+SCALED_FPS = 60
 SNAP = 1e-3   # a retimed key this close to a whole frame sits on it (float32 sample times)
 
 
@@ -139,7 +142,8 @@ def layout(scene, entries, owners, **extra):
     on ``owners``. A file that combines models calls it again with both models' entries and owners. ``extra`` goes
     into the catalog. Leaves the file on the overview at frame 1; returns the catalog."""
     import bpy
-    intervals, overview_fps = timeline(entries)
+    intervals, overview_fps = timeline(entries, scaled_fps=SCALED_FPS)
+    scaled = any(not float(i['sample_step']).is_integer() for i in intervals)
     for marker in list(scene.timeline_markers):
         scene.timeline_markers.remove(marker)
     for entry, interval in zip(entries, intervals):
@@ -169,7 +173,7 @@ def layout(scene, entries, owners, **extra):
             # A face that does not move in the next clip must not keep this one's last shape.
             strip.extrapolation = 'HOLD_FORWARD' if kind == 'OBJECT' else 'NOTHING'
     catalog = dict(schema='nwo-blend-clips-v1', owners=owners, overview_fps=overview_fps, clips=entries,
-                   timeline=intervals, **extra)
+                   timeline=intervals, scaled_overview=scaled, **extra)
     _text(CATALOG, json.dumps(catalog, indent=1))
     controls = _text(CONTROLS, Path(__file__).with_name('blend_controls.py').read_text(encoding='utf-8'))
     controls.use_module = True   # registers the panel when the file opens
@@ -177,7 +181,10 @@ def layout(scene, entries, owners, **extra):
                 'To play one clip on a loop, or the rest pose: N > Animations in the 3D View. The panel registers when the '
                 'file opens; if Blender asks about automatic script execution for this file, allow it once.\n\n'
                 'Each clip is keyed on its own samples at its own rate (sample k at frame k + 1). Loading one clip sets the '
-                "scene's frame rate and range to that clip, so playback loops it.\n")
+                "scene's frame rate and range to that clip, so playback loops it.\n"
+                + ('\nThe clips\' frame rates share no common clock Blender can hold, so on the overview each strip is '
+                   f'scaled onto {SCALED_FPS:g} fps and Blender interpolates between its samples. A loaded clip plays on its '
+                   'own samples.\n' if scaled else ''))
     namespace = {}
     exec(controls.as_string(), namespace)   # leave the file on the overview, as the panel's "Load all clips in order"
     namespace['play_all']()
