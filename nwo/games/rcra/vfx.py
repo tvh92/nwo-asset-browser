@@ -46,6 +46,12 @@ RENDER_TYPES = ('SingleQuad', 'MultiQuads', 'SingleLight', 'MultiLights', 'Singl
                 'RadialBlur', 'MultiSplines', 'SingleEffect', 'MultiEffects', 'SingleModel', 'MultiModels',
                 'SingleActor', 'MultiActors', 'SunLensFlare', 'ForceField', 'SingleDecal', 'MultiDecals',
                 'SingleTube', 'SingleDecalTrail')
+# A node's Blend Style (byte +0x17C; the editor reflects kOpaque, kAlpha, kAdd and kModulate) as the material blend
+# names (material.material_blend). The quad draw (0x14139C15E) writes it to the draw packet's blend field (sort word +0x28
+# bits 40 to 46) in place of the material's: 1 -> 1, 2 -> 2, 3 -> 0x10, 0 -> 0 (1 while the instance fades). The
+# model-instance draw (0x1411228E8) fills the same field from a material's flags word: 0x100 (blended) -> 1, 0x80
+# (additive) -> 2, 0x200 (modulate) -> 0x10, none -> 0.
+BLEND_STYLES = ('opaque', 'blended', 'additive', 'modulate')
 # Asset entry type hashes (the loader's switch at 0x14137030E) and the kinds they name.
 ASSET_TYPES = {0xA4070B70: 'model', 0xDABA2AEA: 'visualeffect', 0xEA7EFDD4: 'conduit', 0x37E72F50: 'actor'}
 # A node's eight curve slots. Multi types carry none: their particles take the linked emitter's slots 12 to 19. Single
@@ -250,6 +256,7 @@ def decode_effect(data):
             light_id=light_id, light=light, emitter=emitter_by_hash.get(emitter_hash) if emitter_hash else None,
             rotation=_floats(record, 0x20, 9), position=_floats(record, 0x44, 3), scale=_floats(record, 0xC4, 3),
             sort_order=record[0x17F],
+            blend=BLEND_STYLES[record[0x17C]] if record[0x17C] < len(BLEND_STYLES) else None,
             curves=None if multi else dict(zip(NODE_CURVES, _slots(record, 0x180, 8, len(curves)))),
             rates=None if multi else dict(zip(NODE_CURVES, _rates(record, 0x180, 8))), raw=record))
     settings = _records(data, base, table, SETTINGS)

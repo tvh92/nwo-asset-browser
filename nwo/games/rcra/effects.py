@@ -15,6 +15,9 @@ emitter age. The node's facing (byte +0x178) places them: kLocal and kWorld in t
 kBillboard toward the view in the vertex program (rcra_glsl.BILLBOARD_VERTEX), as the facing switch (0x14139E020) does
 each frame.
 
+A quad draws with its node's Blend Style (vfx.BLEND_STYLES), which the game's quad draw uses in place of the material's
+blend; a lit modulate quad is left out (LIT_MODULATE).
+
 Lights, trails, swipes, decals, lens flares, child effects and the other render types are left out and listed.
 
 A conduit counts as the model's when every locator its activation responses name is a locator or joint of the model: a
@@ -56,6 +59,10 @@ QUAD_NOTE = ('Visual effect quads: node %d (%s, %s facing) of %s, started by %s 
              'custom): %s. The object custom and Misc factors the program applies are not traced and read 1; no near '
              'fade.%s')
 LEFT_NOTE = ' Not drawn from this effect: %s.'
+# A lit modulate quad multiplies the background by its factor times the scene's lighting at the quad (the
+# glow_sphere_mask_01_modulate programs: (1 + alpha x mask x (tint - 1)) x the lighting term under render flag 0x400),
+# which the viewer does not have: with the engine lights at zero it would darken its whole quad to black.
+LIT_MODULATE = "lit modulate: it scales the scene behind by the scene's own lighting, which the viewer does not have"
 
 
 def _kind(path):
@@ -342,6 +349,16 @@ def attach(source, decoded, data, model_path, as_arrays=True):
             added.setdefault(look, []).append(next_index)
         next_index += 1
 
+    lit_materials = {}
+
+    def lit(path):
+        """Whether the material sets the lit bit, which the effect draw turns into render flag 0x400 (material.draw_flags)."""
+        if path not in lit_materials:
+            from nwo.games.rcra.material import draw_flags
+            keys = [k for k in source.resolve(path) if source.entries[k]['type'] == 'material']
+            lit_materials[path] = bool(keys) and bool(draw_flags(source.asset_data(keys[0])))
+        return lit_materials[path]
+
     def model_meshes(path):
         if path not in models:
             keys = source.resolve(path) if path else []
@@ -387,6 +404,9 @@ def attach(source, decoded, data, model_path, as_arrays=True):
                 continue
             if not material_path or not material_path.endswith('.material'):
                 row['skipped'].append(label + ' (material not resolved)')
+                continue
+            if kind in (NODE_QUAD, NODE_QUADS) and node['blend'] == 'modulate' and lit(material_path):
+                row['skipped'].append(label + ' (' + LIT_MODULATE + ')')
                 continue
             facing = node_facing(node)
             if facing == 'unknown':
@@ -437,7 +457,10 @@ def attach(source, decoded, data, model_path, as_arrays=True):
             else:
                 quads = [dict(centre=p['position'], size=np.asarray(node['scale'][:2]) * np.asarray(p['size'][:2]),
                               angle=float(p['rotation'][2])) for p in particles]
-                material = _entry(decoded, material_path, dict(interpolants=quad_interpolants(shown)))
+                draw = dict(interpolants=quad_interpolants(shown))
+                if node['blend']:   # the quad draw's blend is the node's Blend Style, not the material's (vfx)
+                    draw['blend'] = node['blend']
+                material = _entry(decoded, material_path, draw)
                 add(quad_mesh(quads, facing), placed, material, joint)
                 template = QUAD_NOTE
             notes.append((material_path, template, (node['index'], node['render_type_name'], facing) + where

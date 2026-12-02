@@ -168,6 +168,13 @@ def _translate(graph, data, source, program=None):
     from nwo.games.rcra.texture import texture_size
     blend = material_blend(data)
     results, errors = {}, {}
+    blend_note = None
+    node_blend = rshaders.override_blend()
+    if node_blend and program is None:   # a visual-effect quad: its node's Blend Style replaces the material's (vfx)
+        if node_blend != blend:
+            blend_note = ("Blend: %s, the effect node's Blend Style (byte +0x17C), which the quad draw writes to the draw "
+                          "packet in place of the material's own (%s)." % (node_blend, blend))
+        blend = node_blend
     passes = (('forward', rsurface.forward), ('surface', rsurface.surface)) if blend != 'opaque' else \
         (('surface', rsurface.surface),)
     if program is not None:   # an engine program (fur) replaces the graph: its G-buffer writer only
@@ -186,7 +193,7 @@ def _translate(graph, data, source, program=None):
     if blend == 'modulate' and 'forward' in recipes and bexp._reads_background(recipes['forward']):
         errors['forward'] = 'a modulate material that passes the scene behind through is not linear in it'
         del recipes['forward'], results['forward']
-    limitations = [rcra_glsl.LIMITATION]
+    limitations = [rcra_glsl.LIMITATION] + ([blend_note] if blend_note else [])
     if blend != 'opaque' and 'forward' not in recipes:
         limitations.append('The game draws this material %s; its forward program does not translate (%s), so the viewer '
                            'draws its opaque surface.' % (blend, errors.get('forward')))

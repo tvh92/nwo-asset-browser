@@ -359,6 +359,31 @@ class VendorEffectsTest(unittest.TestCase):
         self.assertFalse(extra['Default'] or extra['topiary'] or extra['fittedskeleton'])
         drawn = {row['effect'].rsplit('/', 1)[-1] for row in decoded['effects'] if row.get('drawn')}
         self.assertEqual(drawn, {'enm_grunthor_skeleton_eye_glow.visualeffect', 'skeleton_grunthor_soul_fire.visualeffect'})
+        eyes = [row for row in decoded['effects'] if 'eye_glow' in row['effect']]
+        self.assertTrue(all('3 SingleQuad (lit modulate' in ' '.join(row['skipped']) for row in eyes))
+        by_name = {}
+        for material in decoded['materials']:
+            if material.get('draw'):
+                by_name[material['path'].rsplit('/', 1)[-1]] = material['draw'].get('blend')
+        # The soul fire's flames: an opaque material drawn blended by its node's Blend Style.
+        self.assertEqual(by_name['timmy_sword_flames_blue.material'], 'blended')
+        self.assertEqual(by_name['gbl_glow_lensflare_anamorphic.material'], 'additive')
+
+    def test_node_blend_style(self):
+        decoded = vfx.decode_effect(self.data(
+            'visualeffect/characters/enemy/enm_thugs4less_skeleton_eye_glow/enm_grunthor_skeleton_eye_glow.visualeffect'))
+        self.assertEqual([n['blend'] for n in decoded['nodes']],
+                         ['blended', 'additive', 'additive', 'modulate', 'additive', 'additive'])
+
+    def test_node_blend_replaces_the_material_blend(self):
+        from nwo.games.rcra.viewer_materials import translate
+        path = 'material/visualeffect/global/gbl_lens_flare_glow_01/gbl_lens_flare_glow_01.material'
+        key = next(k for k in self.source.resolve(path) if self.source.entries[k]['type'] == 'material')
+        self.assertEqual(translate(self.source, key)[2], 'opaque')   # its flags word sets no blend bit
+        _surface, forward, blend, limitations, _textures = translate(self.source, key, dict(blend='additive'))
+        self.assertEqual(blend, 'additive')
+        self.assertIsNotNone(forward)
+        self.assertTrue(any('Blend Style' in line for line in limitations))
 
     def test_vendor_view_decode_carries_the_logo(self):
         from nwo.games import rcra_game

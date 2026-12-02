@@ -141,6 +141,12 @@ def override_object():
     return dict((DRAW_OVERRIDE.get() or {}).get('object') or {})
 
 
+def override_blend():
+    """The blend of the current draw_override ('opaque', 'blended', 'additive', 'modulate'), or None to take the
+    material's own (material.material_blend). A visual-effect quad's comes from its node's Blend Style (vfx.BLEND_STYLES)."""
+    return (DRAW_OVERRIDE.get() or {}).get('blend')
+
+
 def override_interpolants():
     """The interpolants of the current draw_override ({} without one)."""
     return dict((DRAW_OVERRIDE.get() or {}).get('interpolants') or {})
