@@ -322,16 +322,43 @@ class VendorEffectsTest(unittest.TestCase):
         self.assertTrue(any(not f['start'] for f in found if f['event'] == 'DeactivatedEvent'))
         self.assertFalse(any(f['condition'] for f in found))
 
-    def test_mission_filtered_effects_stay_off(self):
+    def test_mission_filtered_effects_follow_their_look(self):
         from nwo.games.rcra.effects import activated_effects
         found = vfx.conduit_effects(self.data(
             'conduit/characters/enemy/enm_indigenous_grunthor_vfx/enm_indigenous_grunthor_vfx.conduit'))
         skeleton = [f for f in found if 'skeleton' in f['effect']]
         self.assertTrue(skeleton)
         self.assertTrue(all(f['condition'].startswith('kMissionName kSelOpEQ MIS_') for f in skeleton))
+        model = 'characters/enemy/enm_grunthor_rcf/enm_grunthor_rcf.model'
         names = {'RT_lowlid_half', 'LF_lowlid_half', 'igLoc_chest_soul', 'LF_toeA', 'RT_toeA'}
-        attached = activated_effects(self.source, 'characters/enemy/enm_grunthor_rcf/enm_grunthor_rcf.model', names)
+        looks = ['Default', 'squishy', 'skeleton', 'fittedskeleton', 'topiary']
+        attached = activated_effects(self.source, model, names, looks)
+        gated = {(a['effect'].rsplit('/', 1)[-1], a['locator']): a['looks'] for a in attached if a['looks']}
+        self.assertEqual(gated, {('enm_grunthor_skeleton_eye_glow.visualeffect', 'RT_lowlid_half'): ['skeleton'],
+                                 ('enm_grunthor_skeleton_eye_glow.visualeffect', 'LF_lowlid_half'): ['skeleton'],
+                                 ('skeleton_grunthor_soul_fire.visualeffect', 'igLoc_chest_soul'): ['skeleton']})
+        # Without a look its name names, a filtered response stays off.
+        attached = activated_effects(self.source, model, names, ['Default', 'topiary'])
         self.assertFalse([a for a in attached if 'skeleton' in a['effect']])
+
+    def test_condition_looks_match_whole_words(self):
+        from nwo.games.rcra.effects import condition_looks
+        looks = ['Default', 'skeleton', 'fittedskeleton']
+        self.assertEqual(condition_looks('filter for skeleton mission', looks), ['skeleton'])
+        self.assertEqual(condition_looks('thrusters', looks), [])
+        self.assertEqual(condition_looks(None, looks), [])
+
+    def test_grunthor_skeleton_look_draws_its_glow(self):
+        from nwo.games import rcra_game
+        path = 'characters/enemy/enm_grunthor_rcf/enm_grunthor_rcf.model'
+        key = next(k for k in self.source.resolve(path) if self.source.entries[k]['type'] == 'model')
+        decoded, _data = rcra_game.decode_model(self.source, key, path, True)
+        records = decoded['mesh_record_count']
+        extra = {look['name']: [i for i in look['lods'][0]['meshes'] if i >= records] for look in decoded['looks']}
+        self.assertTrue(extra['skeleton'])
+        self.assertFalse(extra['Default'] or extra['topiary'] or extra['fittedskeleton'])
+        drawn = {row['effect'].rsplit('/', 1)[-1] for row in decoded['effects'] if row.get('drawn')}
+        self.assertEqual(drawn, {'enm_grunthor_skeleton_eye_glow.visualeffect', 'skeleton_grunthor_soul_fire.visualeffect'})
 
     def test_vendor_view_decode_carries_the_logo(self):
         from nwo.games import rcra_game

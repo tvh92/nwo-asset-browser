@@ -28,6 +28,8 @@ Viewer choices, in the material notes: curves with every random value at 0.5; a 
 rated slots at SINGLE_SECONDS; a node's 3x3 applied with its nine floats as rows (not traced; the vendor's logo plane
 has the identity); particle angles turned about X, then Y, then Z.
 """
+import re
+
 import numpy as np
 
 from nwo.games.rcra import vfx
@@ -61,11 +63,21 @@ def _kind(path):
     return name.rsplit('.', 1)[-1] if '.' in name else ''
 
 
-def activated_effects(source, model_path, attach_names):
-    """[{'effect', 'locator', 'conduit', 'actor'}]: the effects the model's actors start on activation, deduplicated by
-    (effect, locator), from the conduits whose activation responses only name ``attach_names`` (locators and joints).
-    Responses behind a game-state filter (``condition``, such as a mission name) are left out: they belong to a
-    look the model only has in those states."""
+def condition_looks(response, look_names):
+    """The looks a game-state filtered response belongs to: those whose name is a word of the response's name. The
+    grunthor's ``filter for skeleton mission`` starts the eye glow and soul fire in the three missions that show its
+    ``skeleton`` look. No file links a mission to a look (the bone actor only tags ``INDIGENOUS_BODY_TYPE SKELETON``),
+    so the response name is the link; a filtered response that names no look stays off."""
+    words = set(re.findall(r'[a-z0-9]+', (response or '').lower()))
+    return [name for name in look_names if name and name.lower() in words]
+
+
+def activated_effects(source, model_path, attach_names, look_names=()):
+    """[{'effect', 'locator', 'conduit', 'actor', 'looks'}]: the effects the model's actors start on activation,
+    deduplicated by (effect, locator, looks), from the conduits whose activation responses only name ``attach_names``
+    (locators and joints). ``looks`` is None for every look. A response behind a game-state filter (``condition``,
+    such as a mission name) is kept only for the looks its name names (condition_looks): it belongs to a look the
+    model only has in those states."""
     from nwo.games.rcra.clip_library import dag_index
     index = dag_index(source)
     model = index.by_path.get(model_path.replace('\\', '/').lower())
@@ -86,13 +98,20 @@ def activated_effects(source, model_path, attach_names):
                 responses = vfx.conduit_effects(source.asset_data(keys[0]))
             except (ValueError, KeyError, OSError):
                 continue
-            started = [r for r in responses if r['event'] == 'ActivatedEvent' and r['start'] and not r['condition']]
-            if not started or any(r['locator'] and r['locator'] not in attach_names for r in started):
+            started = []
+            for r in responses:
+                if r['event'] != 'ActivatedEvent' or not r['start']:
+                    continue
+                looks = condition_looks(r['response'], look_names) if r['condition'] else None
+                if looks is None or looks:
+                    started.append((r, tuple(looks) if looks else None))
+            if not started or any(r['locator'] and r['locator'] not in attach_names for r, _ in started):
                 continue
-            for r in started:
-                if (r['effect'], r['locator']) not in seen:
-                    seen.add((r['effect'], r['locator']))
-                    found.append(dict(effect=r['effect'], locator=r['locator'], conduit=path, actor=index.paths[actor]))
+            for r, looks in started:
+                if (r['effect'], r['locator'], looks) not in seen:
+                    seen.add((r['effect'], r['locator'], looks))
+                    found.append(dict(effect=r['effect'], locator=r['locator'], conduit=path, actor=index.paths[actor],
+                                      looks=list(looks) if looks else None))
     return found
 
 
@@ -297,7 +316,8 @@ def _values_text(values):
 
 
 def attach(source, decoded, data, model_path, as_arrays=True):
-    """Add the activated effects' drawable nodes (DRAWN) to ``decoded`` as meshes in every look and LOD, each with its
+    """Add the activated effects' drawable nodes (DRAWN) to ``decoded`` as meshes in every LOD of every look (a
+    filtered response's only in the looks it names, activated_effects), each with its
     own material entry (``draw``: the per-draw values its translation binds) and a note in ``material_notes``. Returns
     ``decoded['effects']``: one row per attached effect with the nodes drawn and left out."""
     from nwo.formats.native_model import _selected_meshes
@@ -305,18 +325,21 @@ def attach(source, decoded, data, model_path, as_arrays=True):
     from nwo.games.rcra.model import decode_model
     names = {loc['name'] for loc in decoded.get('locators') or []} | {j['name'] for j in decoded.get('joints') or []}
     rows = decoded.setdefault('effects', [])
-    attachments = activated_effects(source, model_path, names)
+    look_names = [look.get('name') or '' for look in decoded['looks']]
+    attachments = activated_effects(source, model_path, names, look_names)
     if not attachments:
         return rows
     worlds = joint_rest_worlds(data, len(decoded.get('joints') or []))
     next_index = max([m['index'] for m in decoded['meshes']] + [decoded.get('mesh_record_count', 0) - 1]) + 1
-    added = []
+    added = {}   # look name or None (every look) -> mesh indices
     models = {}
+    added_to = None
 
     def add(mesh, placement, material, joint):
         nonlocal next_index
         decoded['meshes'].append(_mesh(mesh, placement, next_index, material, joint, as_arrays))
-        added.append(next_index)
+        for look in added_to or (None,):
+            added.setdefault(look, []).append(next_index)
         next_index += 1
 
     def model_meshes(path):
@@ -334,6 +357,7 @@ def attach(source, decoded, data, model_path, as_arrays=True):
         return models[path]
 
     for attachment in attachments:
+        added_to = attachment['looks']
         row = dict(attachment, drawn=[], skipped=[])
         rows.append(row)
         keys = source.resolve(attachment['effect'])
@@ -422,9 +446,11 @@ def attach(source, decoded, data, model_path, as_arrays=True):
         left = LEFT_NOTE % ', '.join(row['skipped']) if row['skipped'] else ''
         for material_path, template, values in notes:
             decoded.setdefault('material_notes', {}).setdefault(material_path, []).append(template % (values + (left,)))
-    if added:
-        for look in decoded['looks']:
-            for level in look['lods']:
-                if level['count']:
-                    level['meshes'] = list(level['meshes']) + added
+    for look in decoded['looks']:
+        extra = added.get(None, []) + added.get(look.get('name'), [])
+        if not extra:
+            continue
+        for level in look['lods']:
+            if level['count']:
+                level['meshes'] = list(level['meshes']) + extra
     return rows
