@@ -28,8 +28,13 @@ A joint's pose starts from the clip's reference rotation, the skeleton's referen
 Rotations are int16 / 32767, normalised; translations int16 / (0x8000 >> translation shift) and scales
 int16 / (0x8000 >> scale shift), the shifts being skeleton bytes +0x12 and +0x10.
 
-Not applied: additive/partial clips (their composition is not decoded), the per-frame root transforms (+0x1C, their
-composition order is not decoded) and the linear speed.
+A clip with flag bit 1 is partial: its control block ends in one byte per joint, a blend weight (byte / 255), and
+its tracks route like any clip's. Tools of Destruction, Quest for Booty and A Crack in Time store only 0 and 255; All
+4 One, Full Frontal Assault and Into the Nexus also tenths (51, 76, 102, 127, 153, 178, 204, 229). The joints it
+weights hold absolute local poses (near the same joints in full clips, tens of degrees from identity, so not additive
+deltas). It plays over a base clip; which base the game picks is decided at run time and is not decoded.
+
+Not applied: the per-frame root transforms (+0x1C, their composition order is not decoded) and the linear speed.
 
 New engine (A Crack in Time and later; ReLunacy ``AnimationMetadataNew.cs``, ``NewAnimationClipStorage.cs`` and
 ``AnimationReader.ReadNewEngine``): a moby's clips are those of its animset (moby record +0x50, an id in assetlookup.dat
@@ -89,6 +94,16 @@ def frame_stride(clip):
     return payload if clip.get('new_engine') else 0x10 + payload
 
 
+def partial_check(main, clip, skeleton, rest_scales):
+    """Decode a partial clip; returns (joints it weights, joints it weights partly). Raises when a weight byte is not a
+    tenth of 255 (51, 76, 102, ... as stored), the steps every partial of the six games uses."""
+    _frames, blend = decode(main, clip, skeleton, rest_scales, partial=True)
+    odd = sorted({int(b) for b in blend if abs(b / 25.5 - round(b / 25.5)) * 25.5 > 0.51})
+    if odd:
+        raise ValueError(f"clip '{clip['name']}': joint weight bytes {odd[:4]} are not tenths of 255")
+    return int((blend > 0).sum()), int(((blend > 0) & (blend < 255)).sum())
+
+
 def control_layout(joints, refs, n16, n8, additive):
     values = _align(joints * 8, 16)
     value_masks = _align(values + refs * 2, 16)
@@ -110,13 +125,14 @@ def _masks(main, at, count, joints, label):
     return joint, channel, component
 
 
-def decode(main, clip, skeleton, rest_scales, reference_only=False):
+def decode(main, clip, skeleton, rest_scales, reference_only=False, partial=False):
     """Per frame, (rotation xyzw (J, 4), translation (J, 3), scale (J, 3)) float64 arrays of a non-additive clip.
     ``rest_scales`` (J, 3): the scale of each joint's local bind. ``reference_only``: one pose, the clip's reference
-    pose without its frame tracks."""
+    pose without its frame tracks. ``partial``: also an additive/partial clip, read with the same routing; returns
+    (frames, the u8 blend byte per joint)."""
     joints = len(skeleton['joints'])
     label = f"clip '{clip['name']}'"
-    if clip['additive']:
+    if clip['additive'] and not partial:
         raise ValueError(f'{label} is additive/partial; its composition is not decoded')
     layout = control_layout(joints, clip['refs'], clip['n16'], clip['n8'], clip['additive'])
     if layout['size'] != clip['control_size']:
@@ -167,4 +183,8 @@ def decode(main, clip, skeleton, rest_scales, reference_only=False):
         if not (np.all(np.isfinite(current)) and np.abs(current[:, 4:7]).max(initial=0) <= 128):
             raise ValueError(f'{label}: frame {frame} is not finite or has an implausible scale')
         out.append((q, current[:, 7:10].copy(), current[:, 4:7].copy()))
+    if partial:
+        blend = (np.frombuffer(main.data, 'u1', joints, base + layout['blend']).copy() if clip['additive']
+                 else np.full(joints, 255, np.uint8))
+        return out, blend
     return out

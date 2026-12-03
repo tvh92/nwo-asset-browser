@@ -29,7 +29,7 @@ All five games have the capabilities `models`, `textures`, `export` and `animati
   - The 3D model view, with the labelled material preview ([Materials](#materials-and-the-preview)) and each moby's own clips ([Animation](#animation)).
   - The Textures tab.
   - Model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender), with skeletons, skin weights and clips.
-- **Not decoded yet:** additive clips and root motion, levels (ufrag terrain and placed instances), the game's own shaders, visual effects, sound.
+- **Not decoded yet:** root motion, which full clip the game plays a partial clip over, levels (ufrag terrain and placed instances), the game's own shaders, visual effects, sound.
 - **Tonemap:** Khronos PBR Neutral, since no display transform of the game has been captured.
 
 ## Install layout
@@ -130,7 +130,7 @@ The counts equal `main.dat`'s in every level; a level whose counts differ keeps 
 
 | Field | |
 | --- | --- |
-| `+0x02` | u16 flags: bit 0 loop, bit 1 additive/partial, bit 2 packed |
+| `+0x02` | u16 flags: bit 0 loop, bit 1 partial (a per-joint weighted layer), bit 2 packed |
 | `+0x04` | u16 active joint count |
 | `+0x06` | u16 frame count |
 | `+0x08` | Name pointer (`ratchet_stand_idle`) |
@@ -150,7 +150,7 @@ The control block is laid out for the skeleton's joint count J, each part 16-byt
 5. The 8-bit track masks.
 6. The 8-bit tracks' int16 base values.
 
-An additive clip adds one blend byte per joint. A mask is an offset into the game's 0x40-byte quantised pose record: joint = mask >> 6, channel = (mask >> 4) & 3 (0 rotation, 1 scale, 2 translation), component = (mask >> 2) & 3. The control size the layout gives equals the record's for every clip.
+A partial clip (flag bit 1) adds one byte per joint. A mask is an offset into the game's 0x40-byte quantised pose record: joint = mask >> 6, channel = (mask >> 4) & 3 (0 rotation, 1 scale, 2 translation), component = (mask >> 2) & 3. The control size the layout gives equals the record's for every clip.
 
 A frame is 0x10 bytes (not read) followed by the tracks: the int16 values, then (16-byte aligned) one signed byte per 8-bit track, whose value is the track's base plus the byte times 4. Frames are 0x10 + align16(stride) bytes apart when packed, and 0x10 + align128(stride) otherwise. A looping clip stores one extra frame, its loop end point.
 
@@ -168,9 +168,10 @@ The reference values, and then the frame's tracks, overwrite single components:
 
 The skin matrix is the clip world times the stored inverse bind. The viewer plays the clips and the exports carry them, like the other games' clips.
 
+**Partial clips** (flag bit 1, ReLunacy's "partial/additive"): the byte per joint is a blend weight, byte / 255. Tools of Destruction, Quest for Booty and A Crack in Time store only 0 and 255. All 4 One, Full Frontal Assault and Into the Nexus also store tenths of 255 (51, 76, 102, 127, 153, 178, 204, 229) on a few joints, such as the wrist of a one-handed weapon pose. The joints a partial weights hold absolute local poses, not additive deltas: for Tools of Destruction's Ratchet their rotations lie within a fraction of a degree of the same joints in his full clips and tens of degrees from identity, and All 4 One's fractionally weighted joints sit about 85 degrees from identity. Most partials are arm, upper-body, weapon and face clips (`ratchet_weapon_two_handed_fire_p` weights 97 of 281 joints). The clip list notes them as "partial layer". Each joint goes from a base pose towards the partial by its weight: rotations slerped, translations and scales lerped (the game's own blend formula is not decoded). Alone a partial plays over the rest pose (kind `partial absolute skeletal`). In the 3D view the **Over** box plays it over a full clip, with both clips running from their first frame on one clock and the base looping. Which clip the game plays a partial over is decided at run time and is not decoded, so there is no default base, and exports keep partials on the rest pose. A partial that weights no joint is listed as unplayable.
+
 Not applied:
 
-- **Additive/partial clips** (flag bit 1): they are listed as "does not drive this skeleton", since their composition is not decoded (ReLunacy does not play them either).
 - **Per-frame root transforms** (`+0x1C`): their composition order is not decoded, so clips play in place.
 - **The linear speed.**
 
@@ -293,7 +294,7 @@ and pose decode are the old engine's.
 python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --summary --verify
 ```
 
-`--verify` decodes every moby, tie, material, texture (resident and streamed) and non-additive clip of every level's own copy, and counts failures by cause. The reports are `summary.json` and `verify.json` under the output root. Every one decodes on the PSN releases (Full Frontal Assault: its trial):
+`--verify` decodes every moby, tie, material, texture (resident and streamed) and clip of every level's own copy (a partial clip's joint weight bytes are also checked as tenths of 255), and counts failures by cause. The reports are `summary.json` and `verify.json` under the output root. Every one decodes on the PSN releases (Full Frontal Assault: its trial):
 
 | | ToD (`NPUA80965`) | QfB (`NPUA80145`) | ACiT (`NPUA80966`) | A4O (`NPUA80695`) | FFA trial (`NPUA80642`) | ItN (`NPUA80908`) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -301,7 +302,8 @@ python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --
 | Entries after merging | 2,657 | 493 | 2,750: 896 mobys, 1,854 ties | 2,612: 916 mobys, 1,696 ties | 811: 284 mobys, 527 ties | 1,549: 456 mobys, 1,093 ties |
 | Materials | 10,521 | 1,985 | 14,179 | 6,493 | 6,220 | 3,780 |
 | Textures | 22,591 | 4,666 | 30,178 (30,126 named) | 13,742 (13,709 named) | 11,984 | 7,643 (7,615 named) |
-| Clips (and additive, not played) | 11,337 (833) | 2,870 (390) | 14,907 (1,308) | 16,818 (1,410) | 11,699 (1,839) | 5,009 (754) |
+| Full clips | 11,337 | 2,870 | 14,907 | 16,818 | 11,699 | 5,009 |
+| Partial clips (with tenths; weighting no joint) | 833 (0; 28) | 390 (0; 4) | 1,308 (0; 43) | 1,410 (346; 49) | 1,839 (247; 35) | 754 (68; 0) |
 
 All 4 One's EU release (`NPEA00356`) indexes to the same counts.
 

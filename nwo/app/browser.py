@@ -246,7 +246,8 @@ def count_clips(tree):
 
 
 # What a clip note means, shown beside the clip when copies and layers are listed (AnimationLibrary.clip_notes).
-NOTE_TEXT = {'duplicate': 'copy of another clip', 'layer': 'additive layer', 'unplayable': 'does not play on this model'}
+NOTE_TEXT = {'duplicate': 'copy of another clip', 'layer': 'additive layer', 'partial': 'partial layer',
+             'unplayable': 'does not play on this model'}
 
 
 def clip_leaves(nodes):
@@ -906,8 +907,9 @@ class AssetBrowser:
             return dict(clip=index,error=str(error))
 
     def _show_layer_base(self,payload):
-        """The Over box for the clip shown: its base choices when it is an additive layer, else disabled."""
-        layer=payload.get('pose',{}).get('kind')=='relative/additive-style layer'
+        """The Over box for the clip shown: its base choices when it is a layer (additive, or partial on a game
+        that composes one), else disabled."""
+        layer=bool(payload.get('pose',{}).get('layer'))
         if not layer or self.playback.sequence is not None or payload.get('clip')!=self.clip_index:
             self.layer_base_box.configure(state='disabled',values=(LAYER_REST,));self.layer_base_var.set(LAYER_REST)
             self.layer_base_items=[];return

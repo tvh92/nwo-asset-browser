@@ -78,6 +78,17 @@ class SeamTests(unittest.TestCase):
         self.assertEqual([(r['index'], r['name']) for r in rows[:3]],
                          [(0, 'default bangles'), (1, 'all bangles'), (2, 'bangle 0')])
 
+    def test_partial_blend_slerps_by_joint_weight(self):
+        from nwo.games.luna.hooks import blend_rows
+        half = np.sqrt(0.5)
+        base = [dict(hash='a', rotation_xyzw=[0, 0, 0, 1], translation=[0, 0, 0], scale=[1, 1, 1])] * 3
+        over = [dict(hash='b', rotation_xyzw=[0, 0, half, half], translation=[2, 0, 0], scale=[3, 3, 3])] * 3
+        rows = blend_rows(base, over, np.array([0.0, 0.5, 1.0]))
+        self.assertEqual((rows[0]['rotation_xyzw'], rows[0]['hash']), ([0, 0, 0, 1], 'b'))
+        self.assertEqual(rows[2], over[2])
+        np.testing.assert_allclose(rows[1]['rotation_xyzw'], [0, 0, np.sin(np.pi / 8), np.cos(np.pi / 8)], atol=1e-12)
+        self.assertEqual((rows[1]['translation'], rows[1]['scale']), ([1.0, 0.0, 0.0], [2.0, 2.0, 2.0]))
+
     def test_clip_rates_snap_to_their_fraction(self):
         from fractions import Fraction
         from nwo.games.luna.hooks import clip_rate
@@ -158,15 +169,41 @@ class RealGameTests(unittest.TestCase):
         names = [c['name'] for c in library.clips]
         self.assertIn('ratchet_stand_idle', names)
         notes = library.clip_notes()
-        self.assertTrue(any(n == 'unplayable' for n in notes))   # additive clips are listed, not played
+        self.assertEqual((notes.count('partial'), notes.count('unplayable')), (28, 1))   # one partial marks no joint
         clip, kind, frames = library.clip_frames(names.index('ratchet_forward_run'))
         self.assertEqual((kind, clip['metadata']['sample_rate_fps'], len(frames)), ('absolute skeletal', 30.0, 20))
         pose = library.pose(names.index('ratchet_forward_run'))
         self.assertEqual(len(pose['frames']), 20)
+        self.assertFalse(pose['layer'])
         self.assertTrue(all(np.all(np.isfinite(f)) for f in pose['frames']))
         from nwo.viewer.animation import NotPlayable
         with self.assertRaises(NotPlayable):
             library.clip_frames(notes.index('unplayable'))
+
+    def test_partial_clips_replace_their_marked_joints_of_a_base(self):
+        library = RCF_TOD.animation_library(self.source, b'', 'mobys/HERO_Ratchet')
+        names = [c['name'] for c in library.clips]
+        partial, base = names.index('ratchet_weapon_two_handed_fire_p'), names.index('ratchet_stand_idle')
+        mask = library._sampled(partial)[1] > 0   # ToD weights are 0 or 1 only
+        self.assertEqual(int(mask.sum()), 97)
+        self.assertEqual(set(library._sampled(partial)[1].tolist()), {0.0, 1.0})
+        clip, kind, alone = library.clip_frames(partial)
+        self.assertEqual((kind, clip['layer'], clip.get('base')), ('partial absolute skeletal', True, None))
+        rest = library.rows
+        unmarked = int(np.flatnonzero(~mask)[0])
+        self.assertEqual(alone[0][unmarked]['rotation_xyzw'], rest[unmarked]['rotation_xyzw'])
+        clip, kind, over = library.clip_frames(partial, base=base)
+        _c, _k, base_frames = library.clip_frames(base)
+        self.assertEqual(clip['base'], 'ratchet_stand_idle')
+        rates = [library.clips[i]['record']['fps'] for i in (partial, base)]
+        under = round(5 / rates[0] * rates[1]) % len(base_frames)   # the base frame at the partial's frame 5
+        for j in range(len(rest)):
+            self.assertEqual(over[5][j], alone[5][j] if mask[j] else base_frames[under][j])
+        pose = library.pose(partial, base=base)
+        self.assertEqual((pose['layer'], pose['base'], len(pose['frames'])), (True, 'ratchet_stand_idle', len(alone)))
+        from nwo.viewer.animation import NotPlayable
+        with self.assertRaises(NotPlayable):   # a partial does not play over another partial
+            library.clip_frames(partial, base=partial)
 
     def test_a_tie_decodes(self):
         path = 'ties/cobalia/tie_005'
@@ -338,6 +375,14 @@ class RealAll4OneTests(unittest.TestCase):
         names = [c['name'] for c in library.clips]
         pose = library.pose(names.index('ratchet_stand_idle'))
         self.assertTrue(pose['frames'] and np.all(np.isfinite(pose['frames'][0])))
+        # A later-game partial weights some joints by tenths: 127 / 255 on five of them.
+        partial = names.index('ratchet_weapon_one_handed_idle_p')
+        weights = library._sampled(partial)[1]
+        self.assertEqual((int((weights == 1).sum()), int(((weights > 0) & (weights < 1)).sum())), (30, 5))
+        self.assertAlmostEqual(float(weights[(weights > 0) & (weights < 1)][0]), 127 / 255)
+        _clip, kind, frames = library.clip_frames(partial, base=names.index('ratchet_stand_idle'))
+        self.assertEqual(kind, 'partial absolute skeletal')
+        self.assertTrue(all(abs(np.linalg.norm(r['rotation_xyzw']) - 1) < 1e-9 for r in frames[0]))
 
 
 @unittest.skipUnless(ITN_FOLDER, 'RCF_ITN_GAME is not set')

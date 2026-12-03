@@ -4,7 +4,8 @@
     python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --verify
 
 --verify decodes every moby, tie and texture of every level (each level's own copy, not only the merged one the browser
-shows), every material record and every non-additive clip of every moby, and counts failures by cause. Results are JSON under the output root; nothing is
+shows), every material record and every clip of every moby (a partial clip also has its joint weight bytes checked as
+tenths of 255), and counts failures by cause. Results are JSON under the output root; nothing is
 written to the game folder.
 """
 from __future__ import annotations
@@ -85,7 +86,8 @@ def verify_new(source, log=print):
             scales = [r['scale'] for r in _rest_rows(skeleton)]
             for clip in animation.animset_clips(file):
                 if clip['additive']:
-                    row['clip_additive'] += 1
+                    check('clip_partial', f'animset {animset} {clip["name"]}',
+                          lambda clip=clip: _partial(row, animation.partial_check(file, clip, skeleton, scales)))
                     continue
                 check('clip', f'animset {animset} {clip["name"]}',
                       lambda clip=clip: animation.decode(file, clip, skeleton, scales))
@@ -133,23 +135,25 @@ def verify(source, log=print):
         refs = texture_mod.stream_refs(main)
         descriptors = texture_mod.descriptors(main)
         checks.append(('texture', len(descriptors), lambda i: texture_mod.decode(descriptors[i], level_read, None)))
-        clips = []   # (moby index, clip record) of every non-additive clip, each pointer once
+        clips, partials = [], []   # (moby index, clip record) of every full / partial clip, each pointer once
         seen = set()
         for index in range(moby_mod.count(main)):
             rec = moby_mod.record(main, index)
             for clip in animation.moby_clips(main, rec) if rec['skeleton'] else []:
-                row['clip_additive'] += clip['additive'] and clip['pointer'] not in seen
-                if not clip['additive'] and clip['pointer'] not in seen:
-                    clips.append((index, clip))
+                if clip['pointer'] not in seen:
+                    (partials if clip['additive'] else clips).append((index, clip))
                 seen.add(clip['pointer'])
 
-        def decode_clip(i):
-            index, clip = clips[i]
+        def decode_clip(i, rows=clips, partial=False):
+            index, clip = rows[i]
             from nwo.games.luna.hooks import _rest_rows
             skeleton = moby_mod.skeleton(main, moby_mod.record(main, index))
             scales = [r['scale'] for r in _rest_rows(skeleton)]
+            if partial:
+                return _partial(row, animation.partial_check(main, clip, skeleton, scales))
             return animation.decode(main, clip, skeleton, scales)
         checks.append(('clip', len(clips), decode_clip))
+        checks.append(('clip_partial', len(partials), lambda i: decode_clip(i, partials, True)))
         has_stream = level.has('texstream.dat')
         checks.append(('texture_hd', len(descriptors) if has_stream else 0,
                        lambda i: texture_mod.decode(descriptors[i], level_read, refs.get(i))))
@@ -170,6 +174,15 @@ def verify(source, log=print):
     report['seconds'] = round(time.perf_counter() - started, 1)
     report['totals'] = dict(sum((Counter(r) for r in report['levels'].values()), Counter()))
     return report
+
+
+def _partial(row, counts):
+    """Count a partial clip that weights no joint (it plays nothing; listed as unplayable) or some joints partly."""
+    weighted, partly = counts
+    if not weighted:
+        row['clip_partial_empty'] += 1
+    if partly:
+        row['clip_partial_fractional'] += 1
 
 
 def main(argv=None):

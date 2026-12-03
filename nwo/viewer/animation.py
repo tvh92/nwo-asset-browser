@@ -38,6 +38,7 @@ BASIS = np.array([[1.0, 0, 0, 0], [0, 0, -1.0, 0], [0, 1.0, 0, 0], [0, 0, 0, 1.0
 PLAYABLE = ('absolute skeletal', 'partial absolute skeletal', 'relative/additive-style layer')
 # AnimationLibrary.clip_notes: why a clip list may hide a clip. The others play on their own.
 HIDDEN_NOTES = {'duplicate': 'a copy of another clip', 'layer': 'an additive layer (aim, head look, lean, twitch)',
+                'partial': 'a partial layer (arms, upper body, face) over another clip',
                 'unplayable': 'does not drive this skeleton'}
 
 
@@ -409,7 +410,8 @@ class AnimationLibrary:
 
     def pose(self, index, root_motion=False, base=None):
         """Per-frame skin matrices (joints x 4 x 4, preview basis) for clip ``index``; ``root_motion`` and ``base`` as
-        in ``clip_frames``. ``base`` in the result names the clip a layer plays over (None: the rest pose)."""
+        in ``clip_frames``. ``base`` in the result names the clip a layer plays over (None: the rest pose).
+        ``layer``: the clip can play over another (an additive layer, or a partial clip its library composes)."""
         entry = self.clips[index]
         clip, kind, frames = self.clip_frames(index, root_motion, base) if base is not None else \
             self.clip_frames(index, root_motion)
@@ -422,4 +424,5 @@ class AnimationLibrary:
             skin = np.stack(worlds(self.rows, frame, self.inheritance)) @ inverse
             poses.append((BASIS @ skin @ BASIS.T).astype(np.float32))
         return dict(name=entry['name'], kind=kind, fps=float(clip['metadata']['sample_rate_fps'] or 30.0),
-                    frames=poses, joint_count=len(self.rows), base=clip.get('base'), weight=clip.get('weight'))
+                    frames=poses, joint_count=len(self.rows), base=clip.get('base'), weight=clip.get('weight'),
+                    layer=kind == 'relative/additive-style layer' or bool(clip.get('layer')))

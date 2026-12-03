@@ -419,6 +419,34 @@ def clip_rate(fps):
     return float(fps)
 
 
+def blend_rows(base, over, weights):
+    """Sampled rows ``over`` blended onto ``base`` per joint by ``weights`` (0 keeps the base row, 1 takes ``over``'s):
+    rotations slerped along the shorter arc, translations and scales lerped."""
+    out = []
+    for j, (b, o) in enumerate(zip(base, over)):
+        w = float(weights[j])
+        if w <= 0.0:
+            out.append(dict(b, hash=o['hash']))
+            continue
+        if w >= 1.0:
+            out.append(o)
+            continue
+        qb, qo = np.array(b['rotation_xyzw'], np.float64), np.array(o['rotation_xyzw'], np.float64)
+        dot = float(qb @ qo)
+        if dot < 0.0:
+            qo, dot = -qo, -dot
+        if dot > 0.9995:
+            q = qb + (qo - qb) * w
+        else:
+            theta = np.arccos(min(dot, 1.0))
+            q = (np.sin((1 - w) * theta) * qb + np.sin(w * theta) * qo) / np.sin(theta)
+        q /= np.linalg.norm(q)
+        mix = (lambda a, c: (np.array(a) * (1 - w) + np.array(c) * w).tolist())
+        out.append(dict(hash=o['hash'], rotation_xyzw=q.tolist(), translation=mix(b['translation'], o['translation']),
+                        scale=mix(b['scale'], o['scale'])))
+    return out
+
+
 def _library_base():
     from nwo.viewer.animation import AnimationLibrary
     return AnimationLibrary
@@ -429,7 +457,12 @@ class LunaAnimationLibrary(_library_base()):
 
     The rows are the local rest transforms of the world binds and ``inverse`` the stored inverse binds. Clip worlds
     leave a joint with flag bit 0 out of its parent's scale ('segment_scale_compensation_bit0'), as ReLunacy's player
-    does; additive/partial clips are listed but not played (their composition is not decoded)."""
+    does. A clip with flag bit 1 is partial: its control block's per-joint byte is a weight (byte / 255; the old engine
+    and A Crack in Time store only 0 and 255, the later games also tenths such as 127 and 178), and the joints it
+    weights hold absolute local poses. It plays as 'partial absolute skeletal' on the rest pose, or over a base clip
+    (``clip_frames`` ``base``): each joint goes from the base towards the partial by its weight (rotations slerped,
+    translations and scales lerped; the game's own blend formula is not decoded). Which base the game plays a partial
+    over is decided at run time and is not decoded."""
 
     def __init__(self, skeleton, main=None, clip_records=(), clips=True):
         self.rows = _rest_rows(skeleton)
@@ -474,28 +507,64 @@ class LunaAnimationLibrary(_library_base()):
         return labels
 
     def clip_notes(self):
-        return ['duplicate' if c['duplicate'] else 'unplayable' if c['record']['additive'] else None
-                for c in self.clips]
+        notes = []
+        for c in self.clips:
+            if c['duplicate']:
+                notes.append('duplicate')
+            elif c['record']['additive']:
+                notes.append('partial' if self._weights(c) is not None else 'unplayable')
+            else:
+                notes.append(None)
+        return notes
 
     def clip_kind(self, clip, frames):
-        return ('relative/additive-style layer' if clip['record']['additive'] else 'absolute skeletal'), 'clip flags'
+        return ('partial absolute skeletal' if clip['record']['additive'] else 'absolute skeletal'), 'clip flags'
+
+    def _sampled(self, index):
+        """(frames, joint weights or None) of clip ``index`` as stored; weights (J,) in 0..1 for a partial clip."""
+        from nwo.games.luna import animation
+        from nwo.viewer.animation import NotPlayable
+        cached = self._frames.get(index)
+        if cached is None:
+            entry = self.clips[index]
+            try:
+                sampled, blend = animation.decode(self.main, entry['record'], self.skeleton, self.rest_scales, partial=True)
+            except ValueError as error:
+                raise NotPlayable(str(error)) from None
+            weights = blend / 255.0 if entry['record']['additive'] else None
+            if weights is not None and not weights.any():
+                raise NotPlayable(f"'{entry['name']}' is a partial clip that weights no joint")
+            cached = self._frames[index] = ([self._rows(q, t, s) for q, t, s in sampled], weights)
+        return cached
+
+    def _weights(self, entry):
+        """A partial clip's joint weights (None when it weights no joint or does not decode)."""
+        try:
+            return self._sampled(self.clips.index(entry))[1]
+        except Exception:   # noqa: BLE001 - listed as unplayable; the full decode says why
+            return None
 
     def clip_frames(self, index, root_motion=False, base=None):
-        from nwo.games.luna import animation
         from nwo.viewer.animation import NotPlayable
         entry = self.clips[index]
         clip = entry['record']
-        if clip['additive']:
-            raise NotPlayable(f"'{entry['name']}' is an additive/partial clip; its composition is not decoded")
-        frames = self._frames.get(index)
-        if frames is None:
-            try:
-                sampled = animation.decode(self.main, clip, self.skeleton, self.rest_scales)
-            except ValueError as error:
-                raise NotPlayable(str(error)) from None
-            frames = self._frames[index] = [self._rows(q, t, s) for q, t, s in sampled]
-        meta = dict(sample_rate_fps=clip_rate(clip['fps']), frame_count=clip['frames'], looping=clip['looping'])
-        return dict(name=entry['name'], metadata=meta), 'absolute skeletal', frames
+        frames, weights = self._sampled(index)
+        fps = clip_rate(clip['fps'])
+        meta = dict(sample_rate_fps=fps, frame_count=clip['frames'], looping=clip['looping'])
+        decoded = dict(name=entry['name'], metadata=meta, layer=weights is not None)
+        if weights is None:
+            return decoded, 'absolute skeletal', frames
+        under = [[dict(r) for r in self.rows]] * len(frames)
+        if base is not None:
+            base_entry = self.clips[base]
+            if base_entry['record']['additive']:
+                raise NotPlayable(f"'{base_entry['name']}' is itself a partial clip; a partial plays over a full clip")
+            base_frames = self._sampled(base)[0]
+            base_fps = clip_rate(base_entry['record']['fps'])
+            # Both clips run on one clock from their first frame; the base loops under a longer partial.
+            under = [base_frames[round(i / fps * base_fps) % len(base_frames)] for i in range(len(frames))]
+            decoded.update(base=base_entry['name'], weight=1.0)
+        return decoded, 'partial absolute skeletal', [blend_rows(b, f, weights) for b, f in zip(under, frames)]
 
     def with_cinematic(self, *_args, **_kwargs):
         return self
