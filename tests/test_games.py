@@ -152,10 +152,10 @@ class LoaderDispatchTests(unittest.TestCase):
         with patch('nwo.games.rcra.model.decode_for_viewer', return_value=('decoded', b'data')) as decode, \
                 patch('nwo.games.rcra.effects.attach') as attach:
             self.assertEqual(RCRA.decode_model('source', 'id', 'a.model', True), ('decoded', b'data'))
-            attach.assert_called_once_with('source', 'decoded', b'data', 'a.model')   # the view decode carries effects
+            attach.assert_called_once_with('source', 'decoded', b'data', 'a.model', as_arrays=True, facing_view=True)
             attach.reset_mock()
-            RCRA.decode_model('source', 'id', 'a.model', False)
-            attach.assert_not_called()                                                 # the export decode does not
+            RCRA.decode_model('source', 'id', 'a.model', False)   # the export decode: lists, no view-facing nodes
+            attach.assert_called_once_with('source', 'decoded', b'data', 'a.model', as_arrays=False, facing_view=False)
         self.assertEqual(decode.call_count, 2)
         decode.assert_called_with('source', 'id', 'a.model', False)
 

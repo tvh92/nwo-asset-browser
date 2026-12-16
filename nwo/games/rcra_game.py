@@ -37,16 +37,15 @@ def open_source(folder, output, log):
 
 
 def decode_model(source, model_id, source_path, as_arrays):
-    """decode_for_viewer; the view decode (``as_arrays``) also carries the visual effects the model's actors start
-    (rcra.effects.attach). The export decode leaves them out."""
+    """decode_for_viewer, with the visual effects the model's actors start (rcra.effects.attach). The export decode (not
+    ``as_arrays``) leaves out the nodes that face the view, which a file has no view for."""
     from nwo.games.rcra.model import decode_for_viewer
     decoded, data = decode_for_viewer(source, model_id, source_path, as_arrays)
-    if as_arrays:
-        from nwo.games.rcra.effects import attach
-        try:
-            attach(source, decoded, data, source_path)
-        except (ValueError, KeyError, OSError, struct.error) as error:
-            decoded.setdefault('effects', []).append(dict(error=str(error)))
+    from nwo.games.rcra.effects import attach
+    try:
+        attach(source, decoded, data, source_path, as_arrays=as_arrays, facing_view=as_arrays)
+    except (ValueError, KeyError, OSError, struct.error) as error:
+        decoded.setdefault('effects', []).append(dict(error=str(error)))
     return decoded, data
 
 
@@ -148,7 +147,9 @@ def blender_materials(source, materials, folder):
 
 def blender_translation_units(source, materials, folder):
     from nwo.games.rcra.blender_export import translation_units
-    return translation_units(source, [m['path'] for m in materials.values() if m.get('path')], folder)
+    # An effect mesh's material (its per-draw values in 'draw') is translated in blender_materials, not by the workers.
+    return translation_units(source, [m['path'] for m in materials.values() if m.get('path') and not m.get('draw')],
+                             folder)
 
 
 # Browse, models, textures, glTF export, and skeletal animation with root motion and face performances (viewer

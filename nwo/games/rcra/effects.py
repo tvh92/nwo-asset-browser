@@ -47,6 +47,7 @@ MULTI = (NODE_QUADS, NODE_MODELS)
 FACINGS = ('camera', 'local', 'world', 'billboard')   # node byte +0x178, in the reflected kCamera ... kBillboard order
 # rcra_glsl.BILLBOARD_VERTEX's facing codes: the view's axes (kCamera) or turned toward the eye, native Y up (kBillboard).
 FACING_CODES = {'camera': 1.0, 'billboard': 2.0}
+VIEW_FACING = '%s facing: it turns toward the view each frame, which an exported file has no view for'
 CURVE_TIME = 0.5
 CURVE_RANDOM = 0.5
 # TEXCOORD6.z of a particle with random byte b: frac(round(b x 171.6) x 0.0022883), for b = 128 (u 0.5).
@@ -223,6 +224,9 @@ def _mesh(source_mesh, matrix, index, material, joint, as_arrays):
     else:
         mesh.update(positions=[tuple(p) for p in placed.tolist()], normals=[tuple(n) for n in normals.tolist()],
                     tangents=[tuple(t) for t in tangents.tolist()])
+        for key in ('uv0', 'triangles', 'tangent_signs', 'tangent_w'):   # a quad mesh's arrays, in the list decode's form
+            if isinstance(mesh.get(key), np.ndarray):
+                mesh[key] = [tuple(x) if isinstance(x, list) else x for x in mesh[key].tolist()]
     return mesh
 
 
@@ -331,11 +335,14 @@ def _values_text(values):
                                                      ', '.join('%.4g' % c for c in values['custom'][:3]))
 
 
-def attach(source, decoded, data, model_path, as_arrays=True):
+def attach(source, decoded, data, model_path, as_arrays=True, facing_view=True):
     """Add the activated effects' drawable nodes (DRAWN) to ``decoded`` as meshes in every LOD of every look (a
     filtered response's only in the looks it names, activated_effects), each with its
     own material entry (``draw``: the per-draw values its translation binds) and a note in ``material_notes``. Returns
-    ``decoded['effects']``: one row per attached effect with the nodes drawn and left out."""
+    ``decoded['effects']``: one row per attached effect with the nodes drawn and left out.
+
+    Without ``facing_view`` (the export decode: a file has no view to turn toward) nodes that face the view (kCamera,
+    kBillboard) are left out and listed (VIEW_FACING)."""
     from nwo.formats.native_model import _selected_meshes
     from nwo.games.rcra import particles as replay
     from nwo.games.rcra.model import decode_model
@@ -420,6 +427,9 @@ def attach(source, decoded, data, model_path, as_arrays=True):
             facing = node_facing(node)
             if facing == 'unknown':
                 row['skipped'].append('%s (facing %d)' % (label, node['raw'][0x178]))
+                continue
+            if facing in FACING_CODES and not facing_view:
+                row['skipped'].append('%s (%s)' % (label, VIEW_FACING % facing))
                 continue
             place = np.eye(4)
             place[:3, :3] = np.asarray(node['rotation'], np.float64).reshape(3, 3)

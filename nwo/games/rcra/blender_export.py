@@ -521,8 +521,17 @@ def _forward_lit(source, graph, data, surface):
     return forward_light_matches_surface(lit, surface, apply) or True
 
 
-def material_entry(source, material_path, folder, texture_cache=None, graph_cache=None):
-    """The Blender entry of one material: dict(blend, recipe, forward, images, limitations), or dict(error)."""
+def material_entry(source, material_path, folder, texture_cache=None, graph_cache=None, override=None):
+    """The Blender entry of one material: dict(blend, recipe, forward, images, limitations), or dict(error).
+    ``override``: a visual-effect mesh's per-draw values (its material entry's ``draw``, nwo.games.rcra.effects), bound in
+    place of the neutral draw as the viewer binds them (shaders.draw_override); a quad's blend is its node's."""
+    from nwo.games.rcra import shaders as rshaders
+    with rshaders.draw_override(override):
+        return _material_entry(source, material_path, folder, texture_cache, graph_cache)
+
+
+def _material_entry(source, material_path, folder, texture_cache=None, graph_cache=None):
+    from nwo.games.rcra import shaders as rshaders
     from nwo.games.rcra.material import _graphs, _material_key, double_sided, draw_flags, material_blend
     key = _material_key(source, material_path)
     if key is None:
@@ -553,6 +562,12 @@ def material_entry(source, material_path, folder, texture_cache=None, graph_cach
     except ValueError as error:
         return dict(error='ValueError: %s' % error, graph=graph_path)
     errors, results, limitations, forward_lit = {}, {}, [], None
+    node_blend = rshaders.override_blend() if program is None else None
+    if node_blend:   # a visual-effect quad: its node's Blend Style replaces the material's (as viewer_materials._translate)
+        if node_blend != blend:
+            limitations.append("Blend: %s, the effect node's Blend Style (byte +0x17C), which the quad draw writes to the "
+                               "draw packet in place of the material's own (%s)." % (node_blend, blend))
+        blend = node_blend
     # A lit blended material on a forward technique: Cycles lights its surface in place of the forward program's own
     # lighting, so the surface takes the program's diffuse colour (surface.BLENDED_ALBEDO_NOTE).
     passes = (('forward', rsurface.forward),
@@ -853,10 +868,12 @@ def _cached(source, key, folder, compute):
     return entry
 
 
-def cached_material_entry(source, material_path, folder, texture_cache=None, graph_cache=None):
-    """material_entry, kept across sessions (_cached)."""
-    return _cached(source, entry_cache_key(source, material_path), folder,
-                   lambda: material_entry(source, material_path, folder, texture_cache, graph_cache))
+def cached_material_entry(source, material_path, folder, texture_cache=None, graph_cache=None, override=None):
+    """material_entry, kept across sessions (_cached); an ``override``'s entry under its own key."""
+    import hashlib
+    part = 'draw %s' % hashlib.sha256(json.dumps(override, sort_keys=True).encode()).hexdigest() if override else ''
+    return _cached(source, entry_cache_key(source, material_path, part), folder,
+                   lambda: material_entry(source, material_path, folder, texture_cache, graph_cache, override))
 
 
 def cached_shell_layer(source, material_path, data, k, folder, texture_cache=None):
@@ -871,8 +888,8 @@ def blender_materials(source, materials, folder):
     texture_cache, graph_cache, entries, errors = {}, {}, {}, {}
     for name, material in materials.items():
         path = material.get('path')
-        entry = cached_material_entry(source, path, folder / 'textures' / 'units', texture_cache, graph_cache) if path \
-            else dict(error='no material asset')
+        entry = cached_material_entry(source, path, folder / 'textures' / 'units', texture_cache, graph_cache,
+                                      material.get('draw')) if path else dict(error='no material asset')
         entries[name] = dict(entry, material=path)
         if 'error' in entry:
             errors[name] = entry['error']

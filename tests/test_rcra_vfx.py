@@ -426,9 +426,24 @@ class VendorEffectsTest(unittest.TestCase):
         entry = rmat.material_textures(self.source, [logo['material']], {})[logo['material']['index']]
         self.assertEqual(entry['forward']['kind'], rmat.TRANSLATED_KIND)
         self.assertIn('m_ColorRGFp16 (0, 6.52)', entry['forward']['limitation'])
+        # The export decode carries the nodes with a fixed facing and leaves out those that face the view.
         export, _data = rcra_game.decode_model(self.source, key, path, False)
-        self.assertNotIn('effects', export)                       # the export decode leaves effects out
-        self.assertEqual(len(export['meshes']), len(decoded['meshes']) - len(extra))
+        facing = [m for m in extra if m.get('billboard') is not None]
+        self.assertEqual(len(export['meshes']), len(decoded['meshes']) - len(facing))
+        exported = {m['material']['path'].rsplit('/', 1)[-1] for m in export['meshes'][len(decoded['meshes']) - len(extra):]}
+        self.assertIn('enm_neo_nefarious_swarmer_thrust_ring.material', exported)
+        self.assertNotIn('npc_weapon_vendor_holo_logo.material', exported)
+        self.assertTrue(all(isinstance(m['triangles'], list) for m in export['meshes']))
+        rows = {r['effect'].rsplit('/', 1)[-1]: r for r in export['effects']}
+        self.assertTrue(any('billboard facing' in s for s in rows['npc_weapon_vendor_holo_logo.visualeffect']['skipped']))
+        # Blender translates an effect material with its node's draw values and Blend Style, under its own cache key.
+        from nwo.games.rcra.blender_export import material_entry
+        ring = next(m for m in export['materials'] if m['path'].endswith('enm_neo_nefarious_swarmer_thrust_ring.material'))
+        with tempfile.TemporaryDirectory() as folder:
+            entry = material_entry(self.source, ring['path'], folder, override=dict(ring['draw'], blend='additive'))
+        self.assertEqual(entry['game_blend'], 'additive')
+        self.assertTrue(any("effect node's Blend Style" in x for x in entry['limitations']))
+        self.assertTrue(any('Interpolants the caller sets' in x for x in entry['limitations']))
 
 
 if __name__ == '__main__':

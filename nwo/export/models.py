@@ -1025,6 +1025,13 @@ class ModelExporter:
             if row.get('note') and row['mesh'] in shown:
                 moved.setdefault(row['note'], []).append(Path(row['material']).stem)
         notes += [f"{', '.join(dict.fromkeys(names))}: {note}" for note, names in moved.items()]
+        for row in decoded.get('effects') or ():   # Rift Apart visual effects as meshes (nwo.games.rcra.effects.attach)
+            if row.get('error'):
+                notes.append(f"Visual effects not attached: {row['error']}")
+            elif row.get('drawn') or row.get('skipped'):
+                notes.append(f"Visual effect {Path(row['effect']).stem} at {row['locator']}: "
+                             f"{', '.join(row['drawn']) or 'no node'} drawn as meshes, still at one moment"
+                             + (f"; left out: {'; '.join(row['skipped'])}" if row['skipped'] else '') + '.')
         if not meshes:
             raise ValueError('The selected look/LOD has no geometry')
         need_gltf = any(f in options.formats for f in ('glb', 'gltf', 'fbx', 'usd', 'blend'))   # Blender imports the GLB
