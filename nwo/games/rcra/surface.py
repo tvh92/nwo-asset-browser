@@ -524,9 +524,15 @@ def _reads_nan(result):
                for i in g.reachable(list(result['terms'].values())))
 
 
-def surface(graph_data, material_data, slot=rshaders.SLOT_GBUFFER, texture_sizes=None, program=None):
+def surface(graph_data, material_data, slot=rshaders.SLOT_GBUFFER, texture_sizes=None, program=None,
+            blended_albedo=False):
     """The material's surface terms as one expression DAG. ``texture_sizes(path)`` gives a texture's (width, height, depth or
     array size, mip count) for programs that query sizes (nwo.games.rcra.texture.texture_size); without it they fail.
+
+    An opaque material on a forward technique takes its albedo and unlit colour from its forward program (forward_albedo).
+    With ``blended_albedo``, a lit blended one on a forward technique takes the albedo too, but not the unlit colour, which
+    its forward colour already holds (BLENDED_ALBEDO_NOTE): for a renderer that lights the surface in place of the forward
+    program's own lighting (the Blender export; the viewer draws that lighting itself).
 
     A writer whose terms depend on NaN under the review screen position (it reads the view direction) is translated again
     with the forward profile's view (_ViewBindings, VIEW_NOTE), and that translation is used when it has no NaN.
@@ -539,11 +545,11 @@ def surface(graph_data, material_data, slot=rshaders.SLOT_GBUFFER, texture_sizes
 
     Returns dict(graph, terms {name: node}, textures {binding: path}, inputs [names], limitations [text]).
     Raises Unsupported when the writer is not the engine packing or keeps non-portable operations."""
-    result = _surface(graph_data, material_data, slot, texture_sizes, _Bindings, program)
+    result = _surface(graph_data, material_data, slot, texture_sizes, _Bindings, program, blended_albedo)
     if not _reads_nan(result):
         return result
     try:
-        viewed = _surface(graph_data, material_data, slot, texture_sizes, _ViewBindings, program)
+        viewed = _surface(graph_data, material_data, slot, texture_sizes, _ViewBindings, program, blended_albedo)
     except Unsupported:
         viewed = None
     if viewed is not None and not _reads_nan(viewed):
@@ -553,7 +559,7 @@ def surface(graph_data, material_data, slot=rshaders.SLOT_GBUFFER, texture_sizes
     return result
 
 
-def _surface(graph_data, material_data, slot, texture_sizes, binding_class, program=None):
+def _surface(graph_data, material_data, slot, texture_sizes, binding_class, program=None, blended_albedo=False):
     if program is None:
         shader = rshaders.pass_shader(graph_data, slot)
         cb2, units = rshaders.material_constants(graph_data, material_data), rshaders.material_units(graph_data, material_data)
@@ -630,18 +636,23 @@ def _surface(graph_data, material_data, slot, texture_sizes, binding_class, prog
                    "G-buffer's rounding; F0 and gloss keep it."]
     limitations += program['limitations'] if program else []
     limitations += depth_limitations
-    if program is None and rmaterial.forward_technique(graph_data) and rmaterial.material_blend(material_data) == 'opaque':
-        # an opaque material the game draws in the forward layer: its albedo from the forward program's diffuse part
+    technique = program is None and rmaterial.forward_technique(graph_data)
+    blend = rmaterial.material_blend(material_data) if technique else None
+    blended = bool(blended_albedo and blend == 'blended' and rmaterial.draw_flags(material_data))
+    if technique and (blend == 'opaque' or blended):
+        # a material the game draws in the forward layer: its albedo from the forward program's diffuse part
         try:
             lit = forward_albedo(graph_data, material_data, texture_sizes)
         except (Unsupported, ValueError, KeyError) as error:
             limitations.append(rmaterial.FORWARD_TECHNIQUE_NOTE % error)
         else:
-            names = [k for k in ('albedo.r', 'albedo.g', 'albedo.b', 'unlit.r', 'unlit.g', 'unlit.b') if k in lit['terms']]
+            keys = ('albedo.r', 'albedo.g', 'albedo.b') + (() if blended else ('unlit.r', 'unlit.g', 'unlit.b'))
+            names = [k for k in keys if k in lit['terms']]
             imported = dict(zip(names, _import(g, lit['graph'], [lit['terms'][k] for k in names])))
             terms.update({k: g.op('sat', x) if k.startswith('albedo.') else g.op('max', x, zero)
                           for k, x in imported.items()})
-            limitations += [x for x in lit['limitations'] if x not in limitations]
+            notes = [x for x in lit['limitations'] if not (blended and x == FORWARD_UNLIT_NOTE)]
+            limitations += [x for x in notes if x not in limitations] + ([BLENDED_ALBEDO_NOTE] if blended else [])
     limitations += class_limitations
     return _portable(g, terms, bindings, graph_data, material_data, tr, limitations, 'Surface')
 
@@ -1852,6 +1863,9 @@ FORWARD_ALBEDO_NOTE = ('The game draws this graph with its forward program (tech
                        'colour is split exactly into F0 + Y_d x L_d + Y_s x L_s per channel (L_d its diffuse light, L_s its '
                        'specular light), and Y_d is lit by the renderer\'s diffuse light. The G-buffer writer\'s normal, F0, '
                        'gloss and occlusion are kept.')
+BLENDED_ALBEDO_NOTE = ('Blended: the renderer lights this albedo in place of the forward program\'s own diffuse light, and '
+                       'the result is blended by the forward alpha. The forward program\'s unlit part is not added here: '
+                       'its forward colour (every light 0) already holds it.')
 FORWARD_UNLIT_ZERO_NOTE = ' Its unlit part F0 is 0 at every tested input and texel.'
 FORWARD_UNLIT_ONLY_NOTE = ('The game draws this graph with its forward program (technique flag 0x200); its G-buffer writer is '
                            'a stub that stores black albedo. The forward program has no diffuse light factor (its colour '

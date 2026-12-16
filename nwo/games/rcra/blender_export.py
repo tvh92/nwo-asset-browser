@@ -553,7 +553,10 @@ def material_entry(source, material_path, folder, texture_cache=None, graph_cach
     except ValueError as error:
         return dict(error='ValueError: %s' % error, graph=graph_path)
     errors, results, limitations, forward_lit = {}, {}, [], None
-    passes = (('forward', rsurface.forward), ('recipe', rsurface.surface)) if blend != 'opaque' else \
+    # A lit blended material on a forward technique: Cycles lights its surface in place of the forward program's own
+    # lighting, so the surface takes the program's diffuse colour (surface.BLENDED_ALBEDO_NOTE).
+    passes = (('forward', rsurface.forward),
+              ('recipe', lambda g, d, **k: rsurface.surface(g, d, blended_albedo=True, **k))) if blend != 'opaque' else \
         (('recipe', rsurface.surface),)
     if program is not None:   # an engine program replaces the graph: its G-buffer writer only
         passes = (('recipe', lambda g, d, **k: rsurface.surface(g, d, program=program, **k)),)
