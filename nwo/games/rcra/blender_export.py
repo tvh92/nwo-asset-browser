@@ -58,6 +58,9 @@ BLEND_LIMITATIONS = {
                 'state is not in the files.',
     'modulate': 'Modulate: the background multiplied by the colour (lerped to white by alpha), the standard factors for that '
                 'mode; the pipeline\'s blend state is not in the files.'}
+UNLIT_BLENDED_LIMITATION = ('Unlit (the material\'s lit bit is clear): its forward program reads no light, so its '
+                            'forward colour is the whole of what it draws, and the renderer does not light its G-buffer '
+                            'surface over it.')
 MAX_SLICES = 32
 # Recipes above this many operations (after lookup_tables) are not built: Blender takes minutes to build and compile them.
 # Tables the compiler unrolled into select chains (512-entry noise permutations, about 21,000 operations each recipe) are
@@ -595,6 +598,8 @@ def material_entry(source, material_path, folder, texture_cache=None, graph_cach
             if 'recipe' not in results:
                 limitations.append('The G-buffer surface does not translate (%s): only the forward colour is drawn, '
                                    'unlit by the renderer.' % errors['recipe'])
+            elif blend == 'blended' and not draw_flags(data):
+                limitations.append(UNLIT_BLENDED_LIMITATION)
             elif blend == 'additive' and draw_flags(data):
                 forward_lit = _forward_lit(source, graph, data, recipes['recipe'])
                 if forward_lit is not True:
@@ -632,6 +637,8 @@ def material_entry(source, material_path, folder, texture_cache=None, graph_cach
     entry.update(recipes)
     if forward_lit is True:   # an additive material lit as its G-buffer surface: Blender adds that surface, lit
         entry['forward_lit'] = True
+    if blend == 'blended' and 'forward' in results and not draw_flags(data):   # Blender draws the forward colour alone
+        entry['unlit'] = True
     if skin is not None:
         entry['skin_profile'] = skin
     if program is not None:

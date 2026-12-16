@@ -205,6 +205,9 @@ def _translate(graph, data, source, program=None):
         raise NotTranslated(errors.get('surface') or errors.get('forward') or 'nothing translates')
     if blend != 'opaque':
         limitations.append(bexp.BLEND_LIMITATIONS[blend])
+    if blend == 'blended' and 'forward' in recipes and not draw_flags(data):
+        recipes['forward']['unlit'] = True   # rcra_glsl draws the forward colour alone (bexp.UNLIT_BLENDED_LIMITATION)
+        limitations.append(bexp.UNLIT_BLENDED_LIMITATION)
     if 'forward' in recipes and blend in ('blended', 'additive') and not rsurface.reads_scene(recipes['forward']):
         try:   # the program's own key-light term, drawn once per review light (rcra_glsl)
             lit = rsurface.forward_lighting(graph, data, texture_sizes=lambda path: texture_size(source, path))

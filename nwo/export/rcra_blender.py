@@ -53,7 +53,8 @@ Blended materials (entry ``blend`` additive, blended or modulate) carry a forwar
 blends, with every engine light source zero, and a background tint B where the program passes the scene behind it
 through (colour = A + B x background). ``apply_recipe`` composes it with a Transparent BSDF by the mode, and for 'blended'
 adds the G-buffer surface lit by Blender (its emission left to the forward colour, which already holds it), as for an
-'additive' entry with ``forward_lit`` (its forward colour reads the key light, which is 0 in the recipe). A lit
+'additive' entry with ``forward_lit`` (its forward colour reads the key light, which is 0 in the recipe). A 'blended'
+entry with ``unlit`` (the material's lit bit clear: its program reads no light) draws its forward colour alone. A lit
 background term arrives folded into B at a unit light (nwo.games.rcra.surface.unit_irradiance):
 - blended: Transparent(mix(white, B, alpha)) + alpha x (BRDF + Emission(colour)), i.e. mix(Transparent, body, alpha)
   when B = 0
@@ -1309,7 +1310,7 @@ def apply_recipe(material, entry, uv_maps, colour_attribute=None, tangent=False)
     if entry.get('recipe'):
         shader, surface = _surface_shader(tree, entry, images, uv_maps, colour_attribute, mode != 'opaque', tangent)
     if mode != 'opaque':
-        lit = mode == 'blended' or (mode == 'additive' and entry.get('forward_lit'))
+        lit = (mode == 'blended' and not entry.get('unlit')) or (mode == 'additive' and entry.get('forward_lit'))
         shader, forward = _forward_shader(tree, entry, images, uv_maps, colour_attribute, shader if lit else None,
                                           tangent)
         if hasattr(material, 'surface_render_method'):   # EEVEE draws it sorted and blended

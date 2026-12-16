@@ -595,10 +595,18 @@ def fragment_source(receipt):
     else:
         factor = ('mix(vec3(1.0), rcraBackground, rcraAlpha)' if blend == 'blended'
                   else 'vec3(1.0) + rcraAlpha * rcraBackground')
-        colour = ('(%s + rcraColour) * rcraAlpha' % lit if blend == 'blended' or 'rcraOwn' in lit
+        # An unlit blended material (forward 'unlit': its program reads no light) draws its forward colour alone.
+        lit_blended = blend == 'blended' and not receipt['forward'].get('unlit')
+        colour = ('(%s + rcraColour) * rcraAlpha' % lit if lit_blended or 'rcraOwn' in lit
                   else 'rcraColour * rcraAlpha')
-        body.append('    if (%s == 0) { sceneOutput(vec4(%s, 1.0)); return; }' % (PASS_UNIFORM, factor))
-        body.append('    sceneOutput(vec4(display(%s), rcraAlpha));' % colour)
+        body.append('    vec3 rcraFactor = %s;' % factor)
+        body.append('    if (%s == 0) { sceneOutput(vec4(rcraFactor, 1.0)); return; }' % PASS_UNIFORM)
+        # Coverage (the colour pass's alpha, which the blended pass accumulates as 1 - (1 - cover) x (1 - a)): how much of
+        # what is behind the multiply pass took away, 1 - the mean factor. It is the alpha for a plain blended material
+        # (B = 0); a program that passes the scene behind through (heat haze: B = 1) covers nothing.
+        cover = 'clamp(1.0 - (rcraFactor.r + rcraFactor.g + rcraFactor.b) / 3.0, 0.0, 1.0)' if blend == 'blended' \
+            else 'rcraAlpha'
+        body.append('    sceneOutput(vec4(display(%s), %s));' % (colour, cover))
     declarations = '\n'.join('uniform %s %s;' % ('samplerCube' if layouts[b]['kind'] == 'cube' else 'sampler2D', uniform(b))
                              for b in sorted(layouts))
     declarations += '\nuniform int %s;\n' % PASS_UNIFORM
