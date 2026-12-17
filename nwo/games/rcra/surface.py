@@ -2114,6 +2114,95 @@ def forward_specular(graph_data, material_data, texture_sizes=None):
     return result
 
 
+# The F0 and gloss a lit forward technique's program lights its specular with (forward_reflectance). Its key-light specular
+# term (forward_specular) holds the engine's GGX: a Schlick Fresnel F0 + (1 - F0) x, with x read from the key light's and
+# the view's directions (the (1 - V.H)^5 factor), and the roughness r = 0.9725 - 0.7514 gloss of the deferred apply programs
+# (nwo.games.rcra.lighting.gloss_roughness). The Fresnel's F0 per channel and the gloss inside that roughness are the
+# program's own values; the Blender export checks that the class-0 apply program on them gives the same specular term
+# (blender_export.forward_specular_matches_surface) before it uses them.
+ROUGHNESS_BASE, ROUGHNESS_SLOPE = 0.9725, -0.7514
+FORWARD_REFLECTANCE_NOTE = ("Blended: F0 and gloss are the forward program's own, in place of the stub's constants: the F0 "
+                            "of its Schlick Fresnel term (F0 + (1 - F0) x, x read from the key light's and the view's "
+                            'directions) and the gloss of its roughness 0.9725 - 0.7514 gloss, both found in its key-light '
+                            "specular term. The class-0 apply program on them gives that term (within the G-buffer's 8-bit "
+                            "F0 and gloss, which the apply program rounds to), so the renderer's specular light and "
+                            "reflections stand in for the program's own key light, probes and screen-space reflections.")
+
+
+def _const_near(g, i, value):
+    v = g.value(i)
+    return isinstance(v, float) and abs(v - value) <= 1e-6
+
+
+def _reflectance_nodes(g, root):
+    """({F0 nodes}, {gloss nodes}) in the expression ``root``: F in add(F, add(mul(neg(X), F), X)) (either operand order)
+    where X reads L.* and VIEW.* and F reads neither, and G in add(mul(G, ROUGHNESS_SLOPE), ROUGHNESS_BASE)."""
+    reads = {}
+
+    def inputs(i):
+        if i not in reads:
+            reads[i] = {g.nodes[j]['name'] for j in g.reachable([i]) if g.nodes[j]['op'] == 'input'}
+        return reads[i]
+
+    def pairs(i, op):
+        n = g.nodes[i]
+        return [tuple(n['args']), tuple(n['args'][::-1])] if n['op'] == op else []
+    fresnel, gloss = set(), set()
+    for i in g.reachable([root]):
+        for f, rest in pairs(i, 'add'):
+            for m, x in pairs(rest, 'add'):
+                for p, q in pairs(m, 'mul'):
+                    if p != f or g.nodes[q]['op'] != 'neg' or g.nodes[q]['args'][0] != x:
+                        continue
+                    if any(n.startswith('L.') for n in inputs(x)) and any(n.startswith('VIEW.') for n in inputs(x)) \
+                            and not any(n.startswith(('L.', 'LIGHT.', 'VIEW.', 'ENGINE.')) for n in inputs(f)):
+                        fresnel.add(f)
+            if _const_near(g, rest, ROUGHNESS_BASE):
+                for p, q in pairs(f, 'mul'):
+                    if _const_near(g, q, ROUGHNESS_SLOPE):
+                        gloss.add(p)
+    return fresnel, gloss
+
+
+def forward_reflectance(graph_data, material_data, texture_sizes=None):
+    """The F0 and gloss of a lit forward technique's specular (FORWARD_REFLECTANCE_NOTE): terms f0.r/g/b and gloss (each
+    saturated, as the G-buffer holds them), plus colour.r/g/b, the key-light specular term they come from
+    (forward_specular), for the caller's check. Raises Unsupported when that term has no specular term of its own (the
+    own-light fallback) or does not hold exactly one Schlick F0 per channel and one gloss."""
+    result = forward_specular(graph_data, material_data, texture_sizes)
+    if FORWARD_SPECULAR_NOTE not in result['limitations']:
+        raise Unsupported('the forward colour has diffuse light factors with different coefficients')
+    g, terms = result['graph'], dict(result['terms'])
+    glosses = set()
+    for c in 'rgb':
+        fresnel, gloss = _reflectance_nodes(g, terms['colour.' + c])
+        if len(fresnel) != 1:
+            raise Unsupported('the forward specular term has %d Schlick F0 values in %s' % (len(fresnel), c))
+        terms['f0.' + c] = g.op('sat', fresnel.pop())
+        glosses |= gloss
+    if len(glosses) != 1:
+        raise Unsupported('the forward specular term has %d engine roughness values' % len(glosses))
+    terms['gloss'] = g.op('sat', glosses.pop())
+    return dict(result, terms=terms, limitations=result['limitations'] + [FORWARD_REFLECTANCE_NOTE])
+
+
+def with_forward_reflectance(surface_result, reflectance):
+    """``surface_result`` (surface) with its F0 and gloss replaced by those of ``reflectance`` (forward_reflectance),
+    imported into its graph, and FORWARD_REFLECTANCE_NOTE added. Both translate the same graph and material, so their
+    texture bindings name the same units."""
+    g = surface_result['graph']
+    names = ('f0.r', 'f0.g', 'f0.b', 'gloss')
+    imported = _import(g, reflectance['graph'], [reflectance['terms'][k] for k in names])
+    terms = dict(surface_result['terms'], **dict(zip(names, imported)))
+    reach = g.reachable(list(terms.values()))
+    textures = dict(surface_result['textures'])
+    textures.update({b: p for b, p in reflectance['textures'].items()
+                     if any(g.nodes[i]['op'] == 'sample' and g.nodes[i].get('binding') == b for i in reach)})
+    inputs = sorted({g.nodes[i]['name'] for i in reach if g.nodes[i]['op'] == 'input'})
+    return dict(surface_result, terms=terms, textures=textures, inputs=inputs,
+                limitations=surface_result['limitations'] + [FORWARD_REFLECTANCE_NOTE])
+
+
 def _zero_inputs(g, terms, wanted):
     """``terms`` with every input ``wanted(name)`` accepts set to 0 (_set_inputs). A product with 0 folds to 0 when the
     other factor has known bounds (Graph.bounds: never NaN or infinite), so it stays exact: a reflection blend weight times

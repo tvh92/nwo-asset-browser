@@ -9,7 +9,9 @@ A blended material (nwo.games.rcra.material.material_blend: additive, blended or
 translated (nwo.games.rcra.surface.forward) as ``forward``: the colour and alpha the game blends, with every light source
 zero. Its G-buffer surface, when it translates, stays as ``recipe`` and is lit by the renderer; an additive material's
 only when its forward program's key-light term is that surface under the class-0 apply program (``forward_lit``,
-forward_light_matches_surface), as on the unicroid wasp's wings. A blended material whose
+forward_light_matches_surface), as on the unicroid wasp's wings. A lit blended material on a forward technique takes
+its forward program's diffuse colour as albedo and, where the class-0 apply program on them gives the program's specular
+term, its F0 and gloss (_blended_reflectance). A blended material whose
 forward program does not translate keeps the opaque surface and says why.
 
 Unit textures keep their stored values. 8-bit formats are written as RGBA PNG with the D3D defaults for channels a format
@@ -458,11 +460,31 @@ def _unit(rng):
     return [x / n for x in v]
 
 
-def forward_light_matches_surface(forward_lit, surface, apply, trials=FORWARD_LIT_TRIALS, seed=3):
+def _specular_bracket(apply, inputs):
+    """([low per channel], [high per channel]) of the apply program's specular part with F0 and gloss at the G-buffer's
+    8-bit steps on either side of ``inputs``' values (F0 stored as its square root, gloss as itself): the apply program
+    rounds them to those steps, which a forward program's unrounded values fall between."""
+    def steps(x):
+        x = min(max(x, 0.0), 1.0) * 255.0
+        return sorted({math.floor(x) / 255.0, math.ceil(x) / 255.0})
+    outs = []
+    for gloss in steps(inputs['gloss']):
+        for side in (0, -1):
+            values = dict(inputs, gloss=gloss)
+            values.update({'f0.' + c: steps(math.sqrt(max(inputs['f0.' + c], 0.0)))[side] ** 2 for c in 'rgb'})
+            out = rsurface.evaluate_recipe(apply, values, lambda *a: (0.0, 0.0, 0.0, 0.0))
+            outs.append([out['specular.' + c] for c in 'rgb'])
+    return [min(o[k] for o in outs) for k in range(3)], [max(o[k] for o in outs) for k in range(3)]
+
+
+def forward_light_matches_surface(forward_lit, surface, apply, trials=FORWARD_LIT_TRIALS, seed=3, specular=False):
     """None when the forward key-light term (recipe ``forward_lit``, terms colour.r/g/b of L and LIGHT) equals ``apply``
-    (lighting.direct of class 0) on the terms of ``surface`` (a G-buffer recipe), else the reason. Each trial draws a
-    normal (TEXCOORD2), a tangent (TEXCOORD3) and UVs, a key light on the normal's side and a camera in front, and one
-    texel per binding shared by both recipes; inputs neither names are uniform in [-1, 1]."""
+    (lighting.direct of class 0) on the terms of ``surface`` (a G-buffer recipe), else the reason. With ``specular`` the
+    term is the forward program's specular term alone (surface.forward_specular), and it must lie between the apply
+    program's specular parts at the 8-bit F0 and gloss steps around the surface's (_specular_bracket), within the
+    tolerance. Each trial draws a normal (TEXCOORD2), a tangent (TEXCOORD3) and UVs, a key light on the
+    normal's side and a camera in front, and one texel per binding shared by both recipes; inputs neither names are
+    uniform in [-1, 1]."""
     import random
     rng = random.Random(seed)
     names = set(forward_lit['inputs']) | set(surface['inputs'])
@@ -496,8 +518,16 @@ def forward_light_matches_surface(forward_lit, surface, apply, trials=FORWARD_LI
         inputs = {name: terms[name] for name in lighting.INPUTS if name in terms}
         inputs.update({name: values[name] for name in ('L.x', 'L.y', 'L.z', 'VIEW.x', 'VIEW.y', 'VIEW.z')})
         inputs.update({'LIGHT.r': 1.0, 'LIGHT.g': 1.0, 'LIGHT.b': 1.0, 'DEPTH': depth})
-        want = lighting.evaluate(apply, inputs)
         got = [on['colour.' + c] - off['colour.' + c] for c in 'rgb']
+        if specular:
+            lows, highs = _specular_bracket(apply, inputs)
+            if not all(math.isfinite(x) for x in got + lows + highs):
+                continue
+            compared += 1
+            worst = max([worst] + [max(lo - a, a - hi, 0.0) / max(FORWARD_LIT_FLOOR, abs(hi))
+                                   for a, lo, hi in zip(got, lows, highs)])
+            continue
+        want = lighting.evaluate(apply, inputs)
         if not all(math.isfinite(x) for x in got + want):
             continue
         compared += 1
@@ -505,7 +535,8 @@ def forward_light_matches_surface(forward_lit, surface, apply, trials=FORWARD_LI
     if not compared:
         return 'no finite trial'
     if worst > FORWARD_LIT_TOLERANCE:
-        return 'its key-light term is not its G-buffer surface under the class-0 apply program (%.3g relative)' % worst
+        return 'its key-light %sterm is not its G-buffer surface under the class-0 apply program (%.3g relative)' % (
+            'specular ' if specular else '', worst)
     return None
 
 
@@ -521,12 +552,38 @@ def _forward_lit(source, graph, data, surface):
     return forward_light_matches_surface(lit, surface, apply) or True
 
 
+def _blended_reflectance(source, graph, data, surface):
+    """(surface result, Blender recipe) of a lit blended forward-technique material whose G-buffer surface (``surface``,
+    the stub with the forward diffuse colour as albedo) takes its forward program's own F0 and gloss
+    (surface.forward_reflectance), when the class-0 apply program on them gives the program's key-light specular term
+    (forward_light_matches_surface with ``specular``); else (None, the reason)."""
+    try:
+        reflectance = rsurface.forward_reflectance(graph, data, texture_sizes=lambda path: texture_size(source, path))
+    except (rsurface.Unsupported, ValueError, KeyError) as error:
+        return None, str(error)
+    replace_missing(source, graph, reflectance)
+    merged = rsurface.with_forward_reflectance(surface, reflectance)
+    recipe = rsurface.blender_recipe(rsurface.export_recipe(merged))
+    if len(recipe['nodes']) > MAX_RECIPE_NODES:
+        return None, '%d operations, over the Blender limit of %d' % (len(recipe['nodes']), MAX_RECIPE_NODES)
+    specular = rsurface.fold_nan(rsurface.export_recipe(dict(reflectance, terms={
+        'colour.' + c: reflectance['terms']['colour.' + c] for c in 'rgb'})))
+    apply = lighting.direct(source.root, 0, disk=getattr(source, 'translation_disk_cache', None))
+    reason = forward_light_matches_surface(specular, recipe, apply, specular=True)
+    return (None, reason) if reason else (merged, recipe)
+
+
+BLENDED_STUB_SPECULAR = ("Blended: the forward program's own F0 and gloss are not used (%s), so the stub's constant F0 and "
+                         'gloss give the specular.')
+
+
 def material_entry(source, material_path, folder, texture_cache=None, graph_cache=None, override=None):
     """The Blender entry of one material: dict(blend, recipe, forward, images, limitations), or dict(error).
     ``override``: a visual-effect mesh's per-draw values (its material entry's ``draw``, nwo.games.rcra.effects), bound in
     place of the neutral draw as the viewer binds them (shaders.draw_override); a quad's blend is its node's."""
     from nwo.games.rcra import shaders as rshaders
-    with rshaders.draw_override(override):
+    # The surface's forward albedo and the blended reflectance share one forward split (surface.shared_forward_split).
+    with rshaders.draw_override(override), rsurface.shared_forward_split():
         return _material_entry(source, material_path, folder, texture_cache, graph_cache)
 
 
@@ -569,7 +626,8 @@ def _material_entry(source, material_path, folder, texture_cache=None, graph_cac
                                "draw packet in place of the material's own (%s)." % (node_blend, blend))
         blend = node_blend
     # A lit blended material on a forward technique: Cycles lights its surface in place of the forward program's own
-    # lighting, so the surface takes the program's diffuse colour (surface.BLENDED_ALBEDO_NOTE).
+    # lighting, so the surface takes the program's diffuse colour (surface.BLENDED_ALBEDO_NOTE), and below its F0 and
+    # gloss (_blended_reflectance).
     passes = (('forward', rsurface.forward),
               ('recipe', lambda g, d, **k: rsurface.surface(g, d, blended_albedo=True, **k))) if blend != 'opaque' else \
         (('recipe', rsurface.surface),)
@@ -603,6 +661,15 @@ def _material_entry(source, material_path, folder, texture_cache=None, graph_cac
         del results['forward'], recipes['forward']
         if 'recipe' not in results:
             return dict(error=errors.get('recipe') or errors['forward'], graph=graph_path, blend=blend)
+    stub_specular = None
+    if blend == 'blended' and 'forward' in recipes and 'recipe' in recipes \
+            and rsurface.BLENDED_ALBEDO_NOTE in results['recipe']['limitations']:
+        # A lit blended forward technique: Cycles' specular stands in for the program's own (its F0 and gloss)
+        merged, recipe = _blended_reflectance(source, graph, data, results['recipe'])
+        if merged is None:
+            stub_specular = BLENDED_STUB_SPECULAR % recipe
+        else:
+            results['recipe'], recipes['recipe'] = merged, recipe
     try:
         images = _images(source, [(recipes[n], results[n]) for n in recipes], folder, texture_cache)
     except (rsurface.Unsupported, ValueError, KeyError, OSError) as error:
@@ -628,8 +695,8 @@ def _material_entry(source, material_path, folder, texture_cache=None, graph_cac
                                'Blender gets its opaque G-buffer surface.' % (blend, errors['forward']))
     skin = None
     if 'recipe' in results:
-        limitations += results['recipe']['limitations']
-        cls = results['recipe']['graph'].value(results['recipe']['terms']['class'])
+        limitations += results['recipe']['limitations'] + ([stub_specular] if stub_specular else [])
+        cls =results['recipe']['graph'].value(results['recipe']['terms']['class'])
         cls = int(cls) if cls is not None else 0
         own = cls in CLASS_LIMITATIONS and all('extra.%d' % k in recipes['recipe']['terms']
                                                for k in range(len(lighting.EXTRA_FIELDS[cls])))

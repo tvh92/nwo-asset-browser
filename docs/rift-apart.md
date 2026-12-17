@@ -1592,6 +1592,21 @@ A material that lights the scene behind it (`lit_background`, [The scene behind]
 
 A lit blended material on a forward technique ([Techniques](#techniques)) has a stub G-buffer writer that stores black albedo, so the BRDF it gives Blender adds no light: Nefarious's glass dome (`gbl_arch_glass`) drew as dark grey glass, without its green. For the Blender export, `surface.surface(..., blended_albedo=True)` gives that surface the forward program's diffuse coefficient Y_d as its albedo, as for an opaque forward-technique material, so Cycles lights it in place of the program's own diffuse light (`BLENDED_ALBEDO_NOTE`). The program's unlit part is not added, because the forward colour already holds it. The viewer keeps the stub, because it draws the program's own key-light and ambient terms.
 
+The stub also stores F0 0, so Cycles drew only a white Fresnel rim where the game draws the glass's highlight and reflections. The surface takes the forward program's own F0 and gloss instead (`surface.forward_reflectance`, `FORWARD_REFLECTANCE_NOTE`), read from its key-light specular term (`surface.forward_specular`):
+
+- **F0:** per channel, the F of the term's Schlick Fresnel, F + (x − F·x), where x reads the key light's and the view's directions (the (1 − V·H)⁵ factor) and F reads neither (`_reflectance_nodes`).
+- **Gloss:** the G of the engine's roughness 0.9725 − 0.7514 G, the mapping the deferred apply programs use (`lighting.gloss_roughness`).
+- **Check:** the export uses them only when the class-0 apply program on the surface with them gives the program's specular term (`blender_export.forward_light_matches_surface` with `specular`). The apply program rounds F0 (as its square root) and gloss to the G-buffer's 8-bit steps, so the term must lie between its results at the steps on either side (`_specular_bracket`), within the 2 % tolerance. Otherwise the stub's F0 and gloss stay, and the limitations give the reason (`BLENDED_STUB_SPECULAR`).
+
+On `gbl_arch_glass` (the escape ship's canopy, the emperor mech's dome and arms) F0 is the `_g` map's rgb and the gloss 0.85 × its alpha; the Nefarious boss ship's glass and the mech's glowing chest and eye glass follow the same form. Each lies inside the bracket at all 24 trials, the chest glass within 0.2 %. Of the 343 lit blended materials on forward techniques, 317 get the forward albedo, and 73 of those (26 graphs: the arch, kit and Nefarious glass, domes, bulbs, a few effects) also get the program's F0 and gloss. The others keep the stub's:
+
+- **No material F0 or gloss in the term** (191): a constant F0 or gloss folds into the expression, so neither form remains, or the program's specular has another form (water, goo, bubbles).
+- **No key-light specular** (31): holograms and solid colours.
+- **Check failed** (11): the mech heart's weak-point glass (3.3 times off), four puddle decals and a rain-covered dome (2.9 %).
+- **Other** (7): the different-diffuse fallback (4), a colour not linear in the key light (2), and a foam with two F0 values in one channel.
+
+Cycles then lights that F0 and gloss with its own lights and environment; the program's own reflections (probes, screen-space) are not translated for Blender.
+
 A lit additive material is drawn with its lit surface when its forward program lights that surface as the deferred apply does (the entry's `forward_lit`, `blender_export.forward_light_matches_surface`): the program's key-light term (`surface.forward_lighting`, colour(L, LIGHT) − colour(L, 0)) equals the class-0 apply program run on the G-buffer surface's terms, at 24 random normals, lights, views and texels, within 2 % (the G-buffer's 8-bit F0 and gloss). The hummingbird wing on the unicroid wasp agrees within 0.9 %; its forward colour with every light at 0 is black, so without its surface it added nothing. Star fields and the wine glass light other terms (14 and 44 times off) and keep their forward colour alone, with the reason in their limitations, as do unlit additive materials.
 
 #### Additive light on a transparent film

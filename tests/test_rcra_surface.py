@@ -318,6 +318,22 @@ class FactorSplitTests(unittest.TestCase):
         self.assertAlmostEqual(sm5.evaluate(g, [bound], {'TEXCOORD.x': 0.0})[bound], rsurface.REVIEW_KEY_DIRECTION[1],
                                places=6)
 
+    def test_reflectance_is_the_schlick_f0_and_the_roughness_gloss(self):
+        """In (F0 + (x - F0 x)) x D(r) x LIGHT, with x read from L and VIEW and r = 0.9725 - 0.7514 gloss, the F0 and the
+        gloss are found; a Fresnel-shaped term whose 'F0' reads the view, or whose x reads no light, is not an F0."""
+        g = sm5.Graph()
+        f0, gloss = g.input('TEXCOORD.x'), g.input('TEXCOORD.y')
+        x = g.op('sat', g.op('add', g.op('mul', g.input('L.x'), g.input('VIEW.x')), g.input('L.y')))
+        fresnel = g.op('add', f0, g.op('add', g.op('mul', g.op('neg', x), f0), x))
+        r = g.op('add', g.op('mul', gloss, g.const('f', -0.7514)), g.const('f', 0.9725))
+        spec = g.op('mul', g.op('mul', fresnel, g.op('mul', r, r)), g.input('LIGHT.r'))
+        self.assertEqual(rsurface._reflectance_nodes(g, spec), ({f0}, {gloss}))
+        viewed = g.input('VIEW.y')
+        unlit = g.op('sat', g.input('TEXCOORD1.x'))
+        for f, y in ((viewed, x), (f0, unlit)):
+            other = g.op('mul', g.op('add', f, g.op('add', g.op('mul', g.op('neg', y), f), y)), g.input('LIGHT.r'))
+            self.assertEqual(rsurface._reflectance_nodes(g, other)[0], set())
+
 
 class ConstantNormalTests(unittest.TestCase):
     def test_constant_words_invert_the_packing(self):
@@ -772,6 +788,43 @@ class RealSurfaceTests(unittest.TestCase):
             self.assertEqual(entry.get('forward_lit', False), lit, path)
             self.assertEqual(any(line.startswith('Additive and unlit by the renderer') for line in entry['limitations']),
                              not lit, path)
+
+    def test_lit_blended_glass_takes_its_forward_f0_and_gloss(self):
+        """The escape ship's glass (gbl_arch_glass) is lit, blended and on a forward technique: its stub writer stores F0 0,
+        but its forward program lights a GGX specular with the _g map's rgb as Schlick F0 and 0.85 x its alpha as gloss.
+        Blender's surface takes those, and the class-0 apply program on them gives the program's key-light specular
+        term; on the stub's F0 and gloss it does not."""
+        from nwo.games.rcra import lighting, material as rmat
+        path = 'material/vehicle/veh_escape_ship_05/veh_escape_ship_05.material'
+        key = next(k for k in self.source.resolve(path) if self.source.entries[k]['type'] == 'material')
+        data = self.source.asset_data(key)
+        graph = self.source.asset_data(next(k for k in self.source.resolve(rmat._graphs(self.source, key)[0])
+                                            if self.source.entries[k]['type'] == 'materialgraph'))
+        sizes = lambda p: rtexture.texture_size(self.source, p)   # noqa: E731
+        with rsurface.shared_forward_split():
+            stub = rsurface.surface(graph, data, blended_albedo=True, texture_sizes=sizes)
+            reflectance = rsurface.forward_reflectance(graph, data, texture_sizes=sizes)
+        g = reflectance['graph']
+        unit = next(b for b, p in reflectance['textures'].items() if p.endswith('_g.texture'))
+        texel = [0.3, 0.5, 0.7, 0.6]
+        values = sm5.evaluate(g, [reflectance['terms'][k] for k in ('f0.r', 'f0.g', 'f0.b', 'gloss')],
+                              defaultdict(float, {'TEXCOORD.x': 0.4, 'TEXCOORD.y': 0.4}),
+                              lambda node, args: texel if node['binding'] == unit else [0.5, 0.5, 0.5, 1.0])
+        got = [values[reflectance['terms'][k]] for k in ('f0.r', 'f0.g', 'f0.b', 'gloss')]
+        for a, b in zip(got, texel[:3] + [0.85 * texel[3]]):
+            self.assertAlmostEqual(a, b, places=5)
+        apply = lighting.direct(self.source.root, 0)
+        specular = rsurface.fold_nan(rsurface.export_recipe(dict(reflectance, terms={
+            'colour.' + c: reflectance['terms']['colour.' + c] for c in 'rgb'})))
+        merged = rsurface.with_forward_reflectance(stub, reflectance)
+        for result, match in ((merged, True), (stub, False)):
+            recipe = rsurface.blender_recipe(rsurface.export_recipe(result))
+            reason = blender_export.forward_light_matches_surface(specular, recipe, apply, specular=True)
+            self.assertEqual(reason is None, match, reason)
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = blender_export.material_entry(self.source, path, Path(tmp))
+        self.assertIn(rsurface.FORWARD_REFLECTANCE_NOTE, entry['limitations'])
+        self.assertIn(unit, {n.get('binding') for n in entry['recipe']['nodes'] if n['op'] == 'sample'})
 
     def forward_of(self, path):
         key = self.source.resolve(path)[0]
