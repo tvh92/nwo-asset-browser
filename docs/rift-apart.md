@@ -1607,7 +1607,7 @@ The reopen check validates the coverage group with the view (`rcra_coverage.chec
 
 B is the background tint of a program that passes the scene behind it through ([Forward profile](#forward-profile)); a modulate material that does so is not linear in it and keeps its opaque surface.
 
-Back-face culling follows the flags word's DoubleSided bit (`material.double_sided`; [Double-sided](#double-sided)): off for a double-sided material, on for the others. Cycles ignores it.
+Back-face culling follows the flags word's DoubleSided bit (`material.double_sided`; [Double-sided](#double-sided)): off for a double-sided material, on for the others. Cycles ignores that setting, so a single-sided blended material also mixes its shader with a white Transparent BSDF by Geometry Backfacing (`rcra_blender.cull_back_faces`, node `Back faces culled`), as the game's rasterizer skips those faces. Without it a closed glass shell (a cockpit dome modelled outside and inside) draws its far side as a second layer, and a pilot behind 85% glass shows through 2% instead of 15%. The reopen check requires the node. Single-sided opaque materials keep only the setting: their back faces are hidden behind their front faces.
 
 `VIEW` and `CAMERA` come from Geometry Incoming and Camera Data View Distance. EEVEE materials use the blended render method. The engine names the modes, but the blend factors are the standard ones for those names and are labelled as such. A blended material whose forward program does not translate keeps its opaque surface, with the reason in its limitations.
 

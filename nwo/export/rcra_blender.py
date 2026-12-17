@@ -1289,11 +1289,29 @@ def _forward_shader(tree, entry, images, uv_maps, colour_attribute, lit, tangent
     return total.outputs[0], group
 
 
+BACK_FACE_CULL = 'Back faces culled'
+
+
+def cull_back_faces(tree, shader):
+    """``shader`` on front faces and a white Transparent BSDF on back faces (Geometry Backfacing): the game's back-face
+    culling of a single-sided material, which Cycles does not apply from ``use_backface_culling``. Returns the output."""
+    geometry = tree.nodes.new('ShaderNodeNewGeometry')
+    clear = tree.nodes.new('ShaderNodeBsdfTransparent')
+    cull = tree.nodes.new('ShaderNodeMixShader')
+    cull.name = cull.label = BACK_FACE_CULL
+    geometry.location, clear.location, cull.location = (800, 250), (800, 100), (950, 0)
+    tree.links.new(geometry.outputs['Backfacing'], cull.inputs['Fac'])
+    tree.links.new(shader, cull.inputs[1])
+    tree.links.new(clear.outputs[0], cull.inputs[2])
+    return cull.outputs[0]
+
+
 def apply_recipe(material, entry, uv_maps, colour_attribute=None, tangent=False):
     """Replace ``material``'s nodes with the translated material.
 
     ``entry``: dict(blend, recipe (G-buffer surface), forward (blended materials), images {binding: row}, limitations,
-    double_sided (the flags word's DoubleSided, which sets the back-face culling)).
+    double_sided (the flags word's DoubleSided, which sets the back-face culling; a single-sided blended material
+    also passes its back faces through in Cycles, ``cull_back_faces``)).
     An opaque entry needs ``recipe``; a blended one needs ``forward`` and uses ``recipe`` for its lit part when present
     (an additive one only with ``forward_lit``).
     ``tangent``: the mesh carries the decoded tangent (``store_tangent_frame``); else the UV0 frame stands in, labelled."""
@@ -1317,6 +1335,9 @@ def apply_recipe(material, entry, uv_maps, colour_attribute=None, tangent=False)
             material.surface_render_method = 'BLENDED'
     if shader is None:
         raise ValueError('Entry has no surface recipe')
+    if mode != 'opaque' and entry.get('double_sided') is False:
+        # Cycles ignores use_backface_culling: without this a closed glass shell draws its far side as a second layer
+        shader = cull_back_faces(tree, shader)
     tree.links.new(shader, output.inputs['Surface'])
     for key, group, prop in (('recipe', surface, RECIPE_PROPERTY), ('forward', forward, FORWARD_PROPERTY)):
         if group is not None:
@@ -1420,6 +1441,10 @@ def validate_material(material):
     mode = material.get('rc_rcra_blend', 'opaque')
     if 'rc_rcra_double_sided' in material and material.use_backface_culling == bool(material['rc_rcra_double_sided']):
         problems.append('%s: back-face culling does not follow the DoubleSided flag' % material.name)
+    if mode != 'opaque' and material.get('rc_rcra_double_sided', True) is False:
+        cull = tree.nodes.get(BACK_FACE_CULL) if tree else None
+        if cull is None or not any(link.from_node == cull for link in tree.links if link.to_node.type == 'OUTPUT_MATERIAL'):
+            problems.append('%s: single-sided blended material draws its back faces in Cycles' % material.name)
     digest = material.get(RECIPE_PROPERTY)
     if mode == 'opaque' and not digest:
         problems.append('%s: opaque material without a surface recipe' % material.name)

@@ -533,6 +533,65 @@ print('FRAME ' + json.dumps(dict(baked=baked, native=native.tolist())))
         np.testing.assert_allclose(result['baked']['tangent'], result['native'], atol=0.01)
         np.testing.assert_allclose(np.asarray(result['baked']['w'])[:, 0], [2.0] * 3 + [-3.0] * 3, atol=0.01)
 
+    @unittest.skipUnless(os.path.isfile(BLENDER), 'Blender is not installed')
+    def test_blender_single_sided_blended_back_faces_pass_through(self):
+        """cull_back_faces: Cycles ignores use_backface_culling, so a single-sided blended material shows its shader on
+        front faces and passes back faces through (alpha 0), as the game's culling does; the reopen check asks for it."""
+        import json
+        import subprocess
+        script = r'''
+import json, sys
+import bpy
+import numpy as np
+sys.path.insert(0, sys.argv[sys.argv.index('--') + 1])
+from nwo.export import rcra_blender
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+material = bpy.data.materials.new('glass')
+material.use_nodes = True
+tree = material.node_tree
+tree.nodes.clear()
+out, emit = tree.nodes.new('ShaderNodeOutputMaterial'), tree.nodes.new('ShaderNodeEmission')
+tree.links.new(rcra_blender.cull_back_faces(tree, emit.outputs[0]), out.inputs['Surface'])
+material['rc_rcra_blend'], material['rc_rcra_double_sided'] = 'blended', False
+material.use_backface_culling = True
+problems = [p for p in rcra_blender.validate_material(material) if 'back faces' in p]
+for x, normal_up in ((-1.5, True), (1.5, False)):   # the camera looks down -Z: one plane faces it, one faces away
+    mesh = bpy.data.meshes.new('plane')
+    corners = [(x - 1, -1, 0), (x + 1, -1, 0), (x + 1, 1, 0), (x - 1, 1, 0)]
+    mesh.from_pydata(corners, [], [(0, 1, 2, 3) if normal_up else (3, 2, 1, 0)])
+    mesh.materials.append(material)
+    obj = bpy.data.objects.new('plane', mesh)
+    scene.collection.objects.link(obj)
+camera = bpy.data.objects.new('camera', bpy.data.cameras.new('camera'))
+camera.data.type, camera.data.ortho_scale = 'ORTHO', 6.0
+camera.location = (0, 0, 5)
+scene.collection.objects.link(camera)
+scene.camera = camera
+scene.render.engine = 'CYCLES'
+scene.cycles.device, scene.cycles.samples = 'CPU', 4
+scene.render.film_transparent = True
+scene.render.resolution_x = scene.render.resolution_y = 32
+scene.render.filepath = sys.argv[sys.argv.index('--') + 2]
+scene.render.image_settings.color_mode = 'RGBA'
+bpy.ops.render.render(write_still=True)
+image = bpy.data.images.load(scene.render.filepath)
+alpha = np.array(image.pixels[:]).reshape(32, 32, 4)[16, :, 3]
+print('CULL ' + json.dumps(dict(front=float(alpha[8]), back=float(alpha[24]), problems=problems)))
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'cull.py'
+            path.write_text(script)
+            run = subprocess.run([BLENDER, '--background', '--factory-startup', '--python-exit-code', '1', '--python',
+                                  str(path), '--', str(Path(__file__).resolve().parents[1]), str(Path(tmp) / 'cull.png')],
+                                 capture_output=True, text=True, timeout=600)
+        line = next((x for x in run.stdout.splitlines() if x.startswith('CULL ')), None)
+        self.assertIsNotNone(line, run.stdout[-2000:] + run.stderr[-2000:])
+        result = json.loads(line[5:])
+        self.assertGreater(result['front'], 0.99)
+        self.assertLess(result['back'], 0.01)
+        self.assertEqual(result['problems'], [])
+
     def test_non_finite_sample_coordinates_are_undefined(self):
         """A coordinate divided by a neutral 0 (here u * inf) samples nowhere: the pixel is left out, not a crash."""
         nodes = [dict(op='input', type='f', name='TEXCOORD.x', args=[]), dict(op='input', type='f', name='TEXCOORD.y', args=[]),
