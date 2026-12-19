@@ -568,8 +568,10 @@ material.use_nodes = True
 tree = material.node_tree
 tree.nodes.clear()
 out, emit = tree.nodes.new('ShaderNodeOutputMaterial'), tree.nodes.new('ShaderNodeEmission')
-tree.links.new(rcra_blender.cull_back_faces(tree, emit.outputs[0]), out.inputs['Surface'])
+tree.links.new(rcra_blender.camera_rays_only(tree, rcra_blender.cull_back_faces(tree, emit.outputs[0])),
+               out.inputs['Surface'])
 material['rc_rcra_blend'], material['rc_rcra_double_sided'] = 'blended', False
+material[rcra_blender.FORWARD_PROPERTY] = 'synthetic'   # a translated material, so the reopen check runs
 material.use_backface_culling = True
 problems = [p for p in rcra_blender.validate_material(material) if 'back faces' in p]
 for x, normal_up in ((-1.5, True), (1.5, False)):   # the camera looks down -Z: one plane faces it, one faces away
@@ -607,6 +609,86 @@ print('CULL ' + json.dumps(dict(front=float(alpha[8]), back=float(alpha[24]), pr
         self.assertGreater(result['front'], 0.99)
         self.assertLess(result['back'], 0.01)
         self.assertEqual(result['problems'], [])
+
+    @unittest.skipUnless(os.path.isfile(BLENDER), 'Blender is not installed')
+    def test_blender_blended_glass_lets_light_through(self):
+        """camera_rays_only: the game's blended layer casts no shadow, so a sun shining through 75 % glass lights the floor
+        under it fully in Cycles; the glass itself still shows to the camera. Without the node the floor gets a quarter."""
+        import json
+        import subprocess
+        script = r"""
+import json, sys
+import bpy
+import numpy as np
+sys.path.insert(0, sys.argv[sys.argv.index('--') + 1])
+from nwo.export import rcra_blender
+
+
+def render(through):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    glass = bpy.data.materials.new('glass')
+    tree = glass.node_tree if glass.node_tree else (setattr(glass, 'use_nodes', True) or glass.node_tree)
+    tree.nodes.clear()
+    out, clear, emit = (tree.nodes.new(t) for t in ('ShaderNodeOutputMaterial', 'ShaderNodeBsdfTransparent',
+                                                     'ShaderNodeEmission'))
+    clear.inputs['Color'].default_value = (0.25, 0.25, 0.25, 1.0)   # alpha 0.75 over the scene behind
+    emit.inputs['Color'].default_value = (1.0, 0.3, 0.0, 1.0)
+    emit.inputs['Strength'].default_value = 0.75
+    add = tree.nodes.new('ShaderNodeAddShader')
+    tree.links.new(clear.outputs[0], add.inputs[0])
+    tree.links.new(emit.outputs[0], add.inputs[1])
+    shader = rcra_blender.camera_rays_only(tree, add.outputs[0]) if through else add.outputs[0]
+    tree.links.new(shader, out.inputs['Surface'])
+    glass['rc_rcra_blend'] = 'blended'
+    glass[rcra_blender.FORWARD_PROPERTY] = 'synthetic'   # a translated material, so the reopen check runs
+    floor_material = bpy.data.materials.new('floor')
+    for name, z, size, material in (('floor', 0.0, 4.0, floor_material), ('glass', 1.0, 0.6, glass)):
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([(-size, -size, z), (size, -size, z), (size, size, z), (-size, size, z)], [], [(0, 1, 2, 3)])
+        mesh.materials.append(material)
+        scene.collection.objects.link(bpy.data.objects.new(name, mesh))
+    sun = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN'))
+    sun.data.energy, sun.data.angle = 3.0, 0.0
+    scene.collection.objects.link(sun)   # straight down: the glass's shadow falls on the floor's centre
+    camera = bpy.data.objects.new('camera', bpy.data.cameras.new('camera'))
+    camera.data.type, camera.data.ortho_scale = 'ORTHO', 6.0
+    camera.location = (0, 0, 5)
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    scene.world = None
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device, scene.cycles.samples = 'CPU', 8
+    scene.render.resolution_x = scene.render.resolution_y = 32
+    scene.render.image_settings.file_format = 'OPEN_EXR'   # scene-linear, no view transform
+    scene.render.filepath = sys.argv[sys.argv.index('--') + 2]
+    bpy.ops.render.render(write_still=True)
+    pixels = np.array(bpy.data.images.load(scene.render.filepath).pixels[:]).reshape(32, 32, 4)
+    problems = [p for p in rcra_blender.validate_material(glass) if 'blocks light' in p]
+    # row 16: column 3 is floor outside the glass, column 16 floor seen through the glass's centre
+    return float(pixels[16, 3, 0]), [float(x) for x in pixels[16, 16, :3]], problems
+
+
+lit, centre, problems = render(True)
+_, centre_without, problems_without = render(False)
+print('LIGHT ' + json.dumps(dict(lit=lit, centre=centre, centre_without=centre_without, problems=problems,
+                                problems_without=problems_without)))
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'light.py'
+            path.write_text(script)
+            run = subprocess.run([BLENDER, '--background', '--factory-startup', '--python-exit-code', '1', '--python',
+                                  str(path), '--', str(Path(__file__).resolve().parents[1]), str(Path(tmp) / 'light.exr')],
+                                 capture_output=True, text=True, timeout=600)
+        line = next((x for x in run.stdout.splitlines() if x.startswith('LIGHT ')), None)
+        self.assertIsNotNone(line, run.stdout[-2000:] + run.stderr[-2000:])
+        result = json.loads(line[6:])
+        # through the glass: 0.25 x the fully lit floor + the glass's own 0.75 x (1, 0.3, 0)
+        expected = [0.25 * result['lit'] + 0.75 * c for c in (1.0, 0.3, 0.0)]
+        np.testing.assert_allclose(result['centre'], expected, rtol=0.03, atol=0.003)
+        self.assertLess(result['centre_without'][2], result['centre'][2] * 0.3)   # blocked: blue (no glass emission) at 1/4
+        self.assertEqual(result['problems'], [])
+        self.assertEqual(len(result['problems_without']), 1)
 
     def test_non_finite_sample_coordinates_are_undefined(self):
         """A coordinate divided by a neutral 0 (here u * inf) samples nowhere: the pixel is left out, not a crash."""

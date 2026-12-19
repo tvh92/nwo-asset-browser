@@ -1306,12 +1306,32 @@ def cull_back_faces(tree, shader):
     return cull.outputs[0]
 
 
+CAMERA_ONLY = 'Seen by camera rays only'
+
+
+def camera_rays_only(tree, shader):
+    """``shader`` for camera rays and a white Transparent BSDF for every other ray (Light Path Is Camera Ray): a material
+    the game draws in its blended (forward) layer lights nothing behind it and shows in no reflection. Its draws come
+    after the screen-space reflections and outside the shadow and probe passes, so without this Cycles would shade a
+    cockpit under 75 % glass with a quarter of its light. Returns the output."""
+    path = tree.nodes.new('ShaderNodeLightPath')
+    clear = tree.nodes.new('ShaderNodeBsdfTransparent')
+    seen = tree.nodes.new('ShaderNodeMixShader')
+    seen.name = seen.label = CAMERA_ONLY
+    path.location, clear.location, seen.location = (950, 300), (950, 150), (1050, 0)
+    tree.links.new(path.outputs['Is Camera Ray'], seen.inputs['Fac'])
+    tree.links.new(clear.outputs[0], seen.inputs[1])
+    tree.links.new(shader, seen.inputs[2])
+    return seen.outputs[0]
+
+
 def apply_recipe(material, entry, uv_maps, colour_attribute=None, tangent=False):
     """Replace ``material``'s nodes with the translated material.
 
     ``entry``: dict(blend, recipe (G-buffer surface), forward (blended materials), images {binding: row}, limitations,
     double_sided (the flags word's DoubleSided, which sets the back-face culling; a single-sided blended material
-    also passes its back faces through in Cycles, ``cull_back_faces``)).
+    also passes its back faces through in Cycles, ``cull_back_faces``)). A blended material is seen by camera rays only
+    (``camera_rays_only``).
     An opaque entry needs ``recipe``; a blended one needs ``forward`` and uses ``recipe`` for its lit part when present
     (an additive one only with ``forward_lit``).
     ``tangent``: the mesh carries the decoded tangent (``store_tangent_frame``); else the UV0 frame stands in, labelled."""
@@ -1338,6 +1358,8 @@ def apply_recipe(material, entry, uv_maps, colour_attribute=None, tangent=False)
     if mode != 'opaque' and entry.get('double_sided') is False:
         # Cycles ignores use_backface_culling: without this a closed glass shell draws its far side as a second layer
         shader = cull_back_faces(tree, shader)
+    if mode != 'opaque':   # the game's blended layer casts no shadow and is in no reflection or probe
+        shader = camera_rays_only(tree, shader)
     tree.links.new(shader, output.inputs['Surface'])
     for key, group, prop in (('recipe', surface, RECIPE_PROPERTY), ('forward', forward, FORWARD_PROPERTY)):
         if group is not None:
@@ -1443,8 +1465,13 @@ def validate_material(material):
         problems.append('%s: back-face culling does not follow the DoubleSided flag' % material.name)
     if mode != 'opaque' and material.get('rc_rcra_double_sided', True) is False:
         cull = tree.nodes.get(BACK_FACE_CULL) if tree else None
-        if cull is None or not any(link.from_node == cull for link in tree.links if link.to_node.type == 'OUTPUT_MATERIAL'):
+        if cull is None or not any(link.from_node == cull for link in tree.links if link.to_node.type == 'MIX_SHADER'
+                                   and link.to_node.name == CAMERA_ONLY):
             problems.append('%s: single-sided blended material draws its back faces in Cycles' % material.name)
+    if mode != 'opaque':
+        seen = tree.nodes.get(CAMERA_ONLY) if tree else None
+        if seen is None or not any(link.from_node == seen for link in tree.links if link.to_node.type == 'OUTPUT_MATERIAL'):
+            problems.append('%s: blended material blocks light in Cycles' % material.name)
     digest = material.get(RECIPE_PROPERTY)
     if mode == 'opaque' and not digest:
         problems.append('%s: opaque material without a surface recipe' % material.name)
