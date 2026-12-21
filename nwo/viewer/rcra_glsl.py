@@ -634,6 +634,19 @@ def reads_scene(recipe):
     return any(n['op'] == 'input' and n.get('name', '').startswith('BACKGROUND.') for n in recipe['nodes'])
 
 
+def plain_lerp(receipt):
+    """True when a blended receipt's background factor is the constant 0, so its two passes (multiply by
+    mix(1, B, alpha), add the premultiplied colour) reduce to the engine's Lerp blend, colour x alpha + scene x (1 - alpha).
+    The viewer then draws it in one pass with that blend state, so triangles that overlap within the draw cover each other
+    as in the game instead of adding up."""
+    forward = (receipt or {}).get('forward')
+    if receipt is None or receipt.get('blend') != 'blended' or not forward or 'lit_background.r' in forward['terms']:
+        return False
+    nodes, terms = forward['nodes'], forward['terms']
+    return all(nodes[terms[k]]['op'] == 'const' and nodes[terms[k]].get('value') == 0.0
+               for k in ('background.r', 'background.g', 'background.b'))
+
+
 def receipt_sha256(surface, forward, blend, layouts, lighting=None, ambient=None):
     payload = dict(version=EMITTER_VERSION, surface=surface, forward=forward, blend=blend, layouts=layouts)
     if lighting:

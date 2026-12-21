@@ -2966,9 +2966,11 @@ class ModelViewport(_TkFrame):
     def _draw_translated_forward(self, index_array, entry, forward, first, count, skin):
         """One translated Rift Apart forward batch (nwo.viewer.rcra_glsl) in its own program: the multiply pass scales what
         is behind by the material's background factor (blended: mix(1, B, alpha); additive: 1 + alpha B; modulate: the
-        tint), then the colour pass adds its premultiplied colour, coverage blended over. Depth is tested, not written. A
+        tint), then the colour pass adds its premultiplied colour, coverage blended over. A plain Lerp material (background
+        factor 0, rcra_glsl.plain_lerp) is drawn in the colour pass alone over ONE_MINUS_SRC_ALPHA, so triangles that overlap
+        within the batch cover each other as the game's blend does. Depth is tested, not written. A
         program that samples the scene behind (forward rule reads_scene) reads a copy of the frame taken before the batch."""
-        from nwo.viewer.rcra_glsl import PASS_UNIFORM
+        from nwo.viewer.rcra_glsl import PASS_UNIFORM, plain_lerp
         from nwo.viewer.shading import BONE_TEXTURE_UNIT
         gl, sh = self._gl, self._shading
         program, u = self._surface_program(entry, 2)
@@ -2999,6 +3001,12 @@ class ModelViewport(_TkFrame):
                 gl.glBlendFunc(colour[0], colour[1])
         gl.glDepthMask(0); gl.glEnable(self.GL_BLEND)
         (gl.glDisable if forward.get('two_sided') else gl.glEnable)(self.GL_CULL_FACE)
+        if mode == 'blended' and plain_lerp(entry.get('native_translation')):
+            sh.glUniform1i(u[PASS_UNIFORM], 1)
+            blend((one, one_minus_src_alpha), (one, one_minus_src_alpha))
+            self._draw_range(index_array, first, count)
+            self._blend_over()
+            return
         sh.glUniform1i(u[PASS_UNIFORM], 0)
         blend((zero, src_colour), (zero, one))
         self._draw_range(index_array, first, count)

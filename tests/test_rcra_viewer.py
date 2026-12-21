@@ -193,6 +193,17 @@ class EmitterTests(unittest.TestCase):
                          ['rcraTangent.x', 'rcraTangent.y', 'rcraTangent.z', 'rcraHandedness'])
         self.assertNotIn('not decoded', rcra_glsl.LIMITATION)
 
+    def test_plain_lerp_needs_a_zero_background(self):
+        # FORWARD's background is (0, 0, 0.5): the two-pass form; a zero background is the engine's Lerp blend alone.
+        self.assertFalse(rcra_glsl.plain_lerp(_receipt('blended')))
+        layouts = {'textureUnit5': dict(kind='slice')}
+        f = _recipe(dict(FORWARD, **{'background.b': 'zero'}))
+        lerp = dict(kind='rcra', blend='blended', surface=None, forward=f, layouts=layouts,
+                    translation_sha256=rcra_glsl.receipt_sha256(None, f, 'blended', layouts))
+        self.assertTrue(rcra_glsl.plain_lerp(lerp))
+        self.assertFalse(rcra_glsl.plain_lerp(dict(lerp, blend='additive')))
+        self.assertFalse(rcra_glsl.plain_lerp(None))
+
 
 class TangentPayloadTests(unittest.TestCase):
     """The loader passes the decoded tangent with Rift Apart's whole TEXCOORD3.w; R&C 2016 meshes keep their sign."""
