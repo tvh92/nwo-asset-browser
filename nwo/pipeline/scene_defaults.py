@@ -23,8 +23,9 @@ SHARED_LIGHTING_FILE = Path(__file__).resolve().parents[2] / "assets" / "lightin
 _LIGHTING_KEYS = ("hdri", "hdri_rotation_x_degrees", "hdri_rotation_z_degrees", "world_strength", "view_transform", "look", "exposure", "gamma",
                   "use_compositing")
 # Render Region padding (fractions of the model's own screen size): the longer screen axis gets the
-# first value, the shorter axis the second.  The horizontal axis gets at least the side value, so the
-# crop leaves breathing space beside the model (the hand-widened npc_ryno_dealer.blend crop).
+# first value, the shorter axis the second.  A model taller than wide gets at least the side value
+# horizontally, so the crop leaves breathing space beside it (the hand-widened npc_ryno_dealer.blend crop);
+# a wider model keeps the long padding, since the minimum would only add empty space at its sides.
 # Optional "game_tonemap" setting (run.py --tonemap game): in place of the file's view transform, the game's display
 # chain as compositor nodes (nwo/pipeline/game_view_compositor.py) with an identity grade, as the model viewer's
 # "Game (captured)" tonemap: the captured exposure on top of the file's, then the tone curve. The lighting is unchanged.
@@ -466,13 +467,11 @@ def region_paddings(width_px: float, height_px: float, long_padding: float = REG
     """(pad_x, pad_y) fractions for a model box of ``width_px`` x ``height_px`` on screen.
 
     The longer screen axis (judged in pixels) takes ``long_padding``, the shorter takes ``short_padding``,
-    and the horizontal padding is raised to at least ``side_padding``.  The camera fit and the Render
+    and for a model taller than wide the horizontal padding is raised to at least ``side_padding``.  The camera fit and the Render
     Region both use this rule, so the axis that decides the camera distance is the one the crop pads."""
     if height_px >= width_px:  # taller than wide: vertical gets the long padding
-        pad_x, pad_y = short_padding, long_padding
-    else:
-        pad_x, pad_y = long_padding, short_padding
-    return max(pad_x, side_padding), pad_y
+        return max(short_padding, side_padding), long_padding
+    return long_padding, short_padding
 
 
 def padded_region(bounds: Any, pixel_size: Any, long_padding: float = REGION_PADDING_LONG,

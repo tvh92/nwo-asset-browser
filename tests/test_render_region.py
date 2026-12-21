@@ -26,15 +26,21 @@ class PaddedRegionTests(unittest.TestCase):
         self.assert_region(region, (0.5 - 0.2 * 1.10 / 2, 0.35 - 0.3 * 1.07 / 2,
                                     0.5 + 0.2 * 1.10 / 2, 0.35 + 0.3 * 1.07 / 2))
 
-    def test_horizontal_padding_is_at_least_the_side_padding(self):
+    def test_tall_model_horizontal_padding_is_at_least_the_side_padding(self):
         # Default: a tall model gets 25% beside it (12.5% each side) instead of the short-axis 7%.
         region = padded_region((0.4, 0.2, 0.6, 0.8), (1000, 1000))
         self.assert_region(region, (0.5 - 0.2 * 1.25 / 2, 0.5 - 0.6 * 1.10 / 2,
                                     0.5 + 0.2 * 1.25 / 2, 0.5 + 0.6 * 1.10 / 2))
         # A wider padding than the side minimum is kept.
-        region = padded_region((0.3, 0.4, 0.7, 0.5), (1000, 1000), long_padding=0.4)
-        self.assert_region(region, (0.5 - 0.4 * 1.40 / 2, 0.45 - 0.1 * 1.07 / 2,
-                                    0.5 + 0.4 * 1.40 / 2, 0.45 + 0.1 * 1.07 / 2))
+        region = padded_region((0.4, 0.2, 0.6, 0.8), (1000, 1000), short_padding=0.4)
+        self.assert_region(region, (0.5 - 0.2 * 1.40 / 2, 0.5 - 0.6 * 1.10 / 2,
+                                    0.5 + 0.2 * 1.40 / 2, 0.5 + 0.6 * 1.10 / 2))
+
+    def test_wide_model_keeps_the_long_padding_beside_it(self):
+        # Wider than tall: the side minimum does not apply, so only the 10% long padding sits beside it.
+        region = padded_region((0.3, 0.4, 0.7, 0.5), (1000, 1000))
+        self.assert_region(region, (0.5 - 0.4 * 1.10 / 2, 0.45 - 0.1 * 1.07 / 2,
+                                    0.5 + 0.4 * 1.10 / 2, 0.45 + 0.1 * 1.07 / 2))
 
     def test_region_is_clamped_to_the_frame(self):
         self.assert_region(padded_region((0.0, 0.0, 1.0, 1.0), (100, 100)), (0.0, 0.0, 1.0, 1.0))
