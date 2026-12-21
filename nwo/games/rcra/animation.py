@@ -127,6 +127,8 @@ CLIP_MAGIC = 0x0F64FFE8
 HEADER = 36
 BUILT, BASE, ELEMENTS, SAMPLES, JOINT_HASHES = 0x9DF23F77, 0x2BB5BC8F, 0xD070D358, 0x3A7B4855, 0xA3B26640
 CUSTOM_TRACKS = 0x14014CB6
+# cinematic2 sections: clip table, tracks, curve block table, curve blocks (cinematic_bindings).
+CINE_CLIPS, CINE_TRACKS, CINE_BLOCKS, CINE_CURVES = 0xB79CF1D7, 0xF2A2B07B, 0xADCF5096, 0x85272DB0
 FLAG_ADDITIVE, FLAG_FRAME_TABLE = 0x40, 0x10000
 # Runtime S/Q/T byte offsets inside a 48-byte joint record (scale xyz, quaternion xyzw, translation xyz).
 COMPONENTS = frozenset((0, 4, 8, 16, 20, 24, 28, 32, 36, 40))
@@ -188,6 +190,16 @@ def header(data):
                 sample_stride_bytes=stride, unknown_u32_28=tail_blocks, base_tail_blocks=tail_blocks,
                 base_tail_records=tail_records, stored_sample_count=stored, frame_table=bool(flags & FLAG_FRAME_TABLE),
                 skeletal=BASE in table and JOINT_HASHES in table)
+
+
+def clip_joints(data):
+    """The joint hashes a skeletal clip asset drives, from its hash section alone; empty for any other clip."""
+    dat1, table = clip_dat1(data)
+    if BASE not in table or JOINT_HASHES not in table:
+        return set()
+    offset, size = table[JOINT_HASHES]
+    require(size >= 4 and size % 4 == 0, 'joint count/terminator mismatch')
+    return set(struct.unpack_from(f'<{size // 4 - 1}I', dat1, offset))
 
 
 def _unpack(payload, stride, widths, rows):
@@ -391,6 +403,44 @@ POSE_NAMES_SECTION = 0x495BA079
 POSE_NAMES = ('vis_xxx vis_aaa vis_eee vis_iii vis_ooo vis_uuu vis_ow vis_www vis_lll vis_rrr vis_fv vis_bmp vis_nnn '
               'Mouth_Open Mouth_Closed Eyes_Open Eyes_Closed Left_Eye_Closed Right_Eye_Closed mouth_open '
               'mouth_closed Smile Idle eyes_up eyes_down Eyes_left Eyes_right brows_up brows_down lids_closed').split()
+
+
+def cinematic_bindings(data, actors):
+    """{clip asset id: {actor asset ids}} of a cinematic2 asset (toc header + DAT1): the actors whose tracks play
+    each listed clip. ``actors``: the asset ids of the actors it depends on. {} without the four sections; a clip
+    played only by tracks without an actor gets an empty set.
+
+    The clip table (CINE_CLIPS, 24 bytes: u32 clip name hash, u32, i32, u64 clip asset id, u32) names the clips.
+    The block table (CINE_BLOCKS, 24 bytes: u64 property, u64 track, u32 offset, u32) cuts CINE_CURVES into
+    blocks, and a block that holds a clip's name hash belongs to that track. A track's record in CINE_TRACKS has
+    its u64 id and, 16 bytes on, its u64 actor asset id (0 for a track without one)."""
+    dat1 = data[HEADER:]
+    table = dat1_sections(dat1)
+    if any(tag not in table for tag in (CINE_CLIPS, CINE_TRACKS, CINE_BLOCKS, CINE_CURVES)):
+        return {}
+    clips, tracks, blocks, curves = (dat1[at:at + size] for at, size in
+                                     (table[t] for t in (CINE_CLIPS, CINE_TRACKS, CINE_BLOCKS, CINE_CURVES)))
+    cuts = sorted((struct.unpack_from('<I', blocks, o + 16)[0], blocks[o + 8:o + 16])
+                  for o in range(0, len(blocks) - 23, 24))
+    offsets = [c[0] for c in cuts]
+    found, wanted = {}, {}   # name hash -> the actor sets of its clips
+    for o in range(0, len(clips) - 23, 24):
+        name, asset = struct.unpack_from('<I', clips, o)[0], struct.unpack_from('<Q', clips, o + 12)[0]
+        wanted.setdefault(name, []).append(found.setdefault(asset, set()))
+    if not wanted:
+        return found
+    hashes = np.fromiter(wanted, np.uint32)
+    for shift in range(min(4, len(curves))):   # a name hash sits at any byte offset
+        words = np.frombuffer(curves, '<u4', (len(curves) - shift) // 4, shift)
+        for word in np.nonzero(np.isin(words, hashes))[0].tolist():
+            block = bisect.bisect_right(offsets, shift + 4 * word) - 1
+            record = tracks.find(cuts[block][1]) if block >= 0 else -1
+            if 0 <= record <= len(tracks) - 24:
+                actor = struct.unpack_from('<Q', tracks, record + 16)[0]
+                if actor in actors:
+                    for bound in wanted[int(words[word])]:
+                        bound.add(actor)
+    return found
 
 
 def pose_names(data):

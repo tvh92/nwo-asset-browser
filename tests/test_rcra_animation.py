@@ -344,6 +344,87 @@ class FacePerformanceTests(unittest.TestCase):
                          ['Animset animations', 'Cutscene animations', 'Face performances'])
 
 
+def build_cinematic(clips, tracks, blocks):
+    """A cinematic2 asset: ``clips`` [(clip name, clip asset id)], ``tracks`` [(track id, actor asset id)] and
+    ``blocks`` [(track id, clip names the block holds)]."""
+    table = b''.join(struct.pack('<IIiQI', game_crc32(name), 0, -1, asset, 0) for name, asset in clips)
+    records = b''.join(struct.pack('<QQQ', track, 0, actor) for track, actor in tracks)
+    cuts, curves = b'', b''
+    for track, names in blocks:
+        cuts += struct.pack('<QQII', 0, track, len(curves), 0)
+        curves += b'\x01' + b''.join(struct.pack('<I', game_crc32(n)) for n in names)   # at odd offsets too
+    sections = {ra.CINE_CLIPS: table, ra.CINE_TRACKS: records, ra.CINE_BLOCKS: cuts, ra.CINE_CURVES: curves}
+    offset = 16 + 12 * len(sections)
+    entries, body = b'', b''
+    for tag, data in sections.items():
+        entries += struct.pack('<III', tag, offset + len(body), len(data))
+        body += data
+    dat1 = struct.pack('<4sIIHH', b'1TAD', 0, offset + len(body), len(sections), 0) + entries + body
+    return bytes(36) + dat1
+
+
+class LinkedCinematicClipTests(unittest.TestCase):
+    MODEL, OTHER = 'characters/a/a.model', 'characters/b/b.model'
+
+    def test_bindings_follow_the_block_to_its_track_actor(self):
+        data = build_cinematic([('One', 101), ('Two', 102), ('Camera', 103)], [(1, 11), (2, 12), (3, 0)],
+                               [(1, ['One']), (2, ['Two']), (3, ['Camera'])])
+        self.assertEqual(ra.cinematic_bindings(data, {11, 12}), {101: {11}, 102: {12}, 103: set()})
+        self.assertEqual(ra.cinematic_bindings(build_cinematic([], [], []), {11}), {})
+
+    def test_clip_joints_reads_the_hash_section(self):
+        self.assertEqual(ra.clip_joints(build_clip([(0, 0)])), {ROOT, CHILD})
+
+    def source(self):
+        """A dag of two models, their actors, one of both models, and one cinematic that plays a clip on each."""
+        from types import SimpleNamespace
+        deps = {self.MODEL: [], self.OTHER: [], 'a.actor': [self.MODEL], 'b.actor': [self.OTHER],
+                'both.actor': [self.MODEL, self.OTHER]}
+        clips = dict(mine='a.actor', theirs='b.actor', shared='both.actor', other_rig='a.actor', held='a.actor')
+        deps.update({name + '.animclip': [] for name in clips})
+        deps['x/vign.cinematic2'] = ['a.actor', 'b.actor', 'both.actor'] + [n + '.animclip' for n in clips]
+        paths = list(deps)
+        by_path = {p: i for i, p in enumerate(paths)}
+        users = {}
+        for path, wanted in deps.items():
+            for target in wanted:
+                users.setdefault(by_path[target], []).append(by_path[path])
+        index = SimpleNamespace(paths=paths, by_path=by_path, users=users, dag=SimpleNamespace(ids=range(100, 100 + len(paths))),
+                                deps=lambda i: [by_path[p] for p in deps[paths[i]]])
+        actors = ['a.actor', 'b.actor', 'both.actor']
+        cinematic = build_cinematic(
+            [(n, 100 + by_path[n + '.animclip']) for n in clips],
+            [(actors.index(a) + 1, 100 + by_path[a]) for a in actors],
+            [(actors.index(a) + 1, [n]) for n, a in clips.items()])
+        walk = build_clip([(0, 0)])
+        foreign = walk.replace(struct.pack('<2I', ROOT, CHILD), struct.pack('<2I', 1, 2))
+        files = {n + '.animclip': foreign if n == 'other_rig' else walk for n in clips}
+        files['x/vign.cinematic2'] = cinematic
+        return SimpleNamespace(_rcra_clip_index=index, resolve=lambda p: [p], bytes=lambda k: (files[k], None))
+
+    def test_links_need_one_model_and_a_clip_that_drives_it(self):
+        from nwo.games.rcra.clip_library import linked_clips
+        found = linked_clips(self.source(), self.MODEL, {ROOT, CHILD}, skip={'held.animclip'})
+        # 'theirs' plays on another model, 'shared' on an actor of two models, 'other_rig' drives other joints.
+        self.assertEqual(found, [('x/vign.cinematic2', 'mine.animclip')])
+        self.assertEqual(linked_clips(self.source(), self.MODEL, set()), [])
+
+    def test_linked_labels_leave_the_other_labels_alone(self):
+        from nwo.games.rcra.clip_library import RcraAnimationLibrary
+        library = RcraAnimationLibrary.__new__(RcraAnimationLibrary)
+        animset = dict(animset='a/a.animset', name='Idle')
+        linked = dict(animset='x/vign.cinematic2', name='Idle', source='cinematic2', linked=True)
+        library.clips = [animset, linked, dict(linked)]
+        library.animset_data = dict.fromkeys(c['animset'] for c in library.clips)
+        library._register_owners()
+        self.assertEqual(library.labels(), ['Idle', 'vign: Idle', 'vign: Idle (2)'])
+        self.assertEqual(list(library.animset_data), ['a/a.animset'])   # keeps 'Idle' an animset clip in the menu
+        library.clips.insert(1, dict(animset='a/b.animset', name='Idle'))
+        library._register_owners()
+        self.assertEqual(library.labels(), ['a: Idle', 'b: Idle', 'vign: Idle', 'vign: Idle (2)'])
+        self.assertIn('x/vign.cinematic2', library.animset_data)
+
+
 class SkinBatchTests(unittest.TestCase):
     def test_groups_of_one_and_several_influences(self):
         # 18 vertices: a full one-influence group (joint 2), then a two-vertex group of (joint, weight) pairs.
@@ -502,6 +583,21 @@ class RealAnimationTests(unittest.TestCase):
             left, right = int(np.argmin(phase[:len(frames)])), int(np.argmax(phase[:len(frames)]))
             self.assertLess(height[left, 0], height[left, 1], name)      # left foot down at -1
             self.assertLess(height[right, 1], height[right, 0], name)    # right foot down at +1
+
+    def test_vignette_clips_are_linked_through_the_cinematics_actors(self):
+        library = self.library('characters/npc/npc_miner_blizar/npc_blizar_miner.model')
+        before = library.labels()
+        shots = library.with_cinematic()
+        labels = shots.labels()
+        self.assertEqual(labels[:len(before)], before)
+        self.assertEqual(len(labels), len(set(labels)))
+        stem = 'vign_blizar_pre_honeyquest_chef_idle'
+        index = labels.index(f'{stem}: {stem}_shot_npc_blizar_miner_master')
+        self.assertTrue(shots.clips[index]['animset'].endswith(f'/{stem}.cinematic2'))
+        self.assertIsNone(shots.clip_notes()[index])
+        _clip, kind, frames = shots.clip_frames(index)
+        self.assertEqual((kind, len(frames)), ('absolute skeletal', 320))
+        self.assertFalse([c for c in shots.clips if c['path'].endswith('blz_prop_honey_pot_master.animclip')])
 
     def test_face_performances_open_ratchets_jaw(self):
         from nwo.games.rcra.clip_library import PERFORMANCE

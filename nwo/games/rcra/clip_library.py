@@ -17,6 +17,9 @@ by joint coverage alone:
   ``_shot<N>_<performer>`` where the performer is the model's file stem or one of its folder names holding
   an underscore (optionally followed by ``_master<N>`` or a copy number), as for R&C 2016. The clip's
   ``.cinematic2`` (the asset that depends on it) is its source.
+* **Linked cinematic clips** (also ``with_cinematic``; ``linked_clips``): clips not offered otherwise that a
+  ``.cinematic2`` (vignettes included) plays on a track whose actor names this model and no other, and that drive
+  its skeleton. Their labels always carry the ``.cinematic2`` name.
 * **Face performances** (``with_performances``): the voice-line lip sync of the speaker whose face pose clip
   the model plays (``performance_sources``), blended from that pose clip (``rcra.animation.performance_frames``).
 
@@ -41,9 +44,9 @@ import numpy as np
 
 from nwo.common import sha
 from nwo.formats.animation_transforms import sample_transforms
-from nwo.games.rcra.animation import (NODE_CLIP, NODE_PAIR, PAIR_WEIGHT, clip_dat1, clip_references, decode_clip,
-                                         driver_graph, graph_reach, header, motion, performance_clip,
-                                         performance_frames, pose_table)
+from nwo.games.rcra.animation import (NODE_CLIP, NODE_PAIR, PAIR_WEIGHT, cinematic_bindings, clip_dat1,
+                                         clip_joints, clip_references, decode_clip, driver_graph, graph_reach,
+                                         header, motion, performance_clip, performance_frames, pose_table)
 from nwo.games.rcra.morph import clip_weights, shape_hashes
 from nwo.games.rcra.toc import path_crc64_many, sections as dat1_sections
 from nwo.viewer.animation import AnimationLibrary, _quat_mul, _quat_rotate, on_rest
@@ -57,6 +60,9 @@ COPY_SUFFIX = re.compile(r'(_master\d*|\d+)$')
 FOLDER_FIT = 0.5
 # Where an animset's clips may live for it to count as the model folder's own ('' is the folder itself).
 CLIP_FOLDERS = ('', 'animations/', 'animation/')
+# A linked cinematic clip drives a model's skeleton when the joints they share are at least this share of the smaller
+# of the two: cinematic rigs carry joints the model lacks, and props or partial clips drive few of the model's.
+LINK_FIT = 0.5
 FOLLOW = ('actor', 'config')
 LAYER = 'relative/additive-style layer'   # AnimationLibrary kinds (nwo.formats.clips.classify)
 ABSOLUTE = ('absolute skeletal', 'partial absolute skeletal')
@@ -195,6 +201,52 @@ def cutscene_clips(source, model_path):
     return sorted(set(found))
 
 
+def linked_clips(source, model_path, joint_hashes, skip=()):
+    """[(cinematic2 path, clip path)] of the clips a cinematic2 plays on this model, ``skip`` left out.
+
+    The dag names the actors that depend on the model and the cinematics that depend on those actors; the
+    cinematic's tracks name the actor each clip plays on (``rcra.animation.cinematic_bindings``). A clip is left
+    out when those actors name another model too (ambiguous: an actor of several models, or one clip on actors
+    of different models), when it is not skeletal, or when it does not drive the skeleton (LINK_FIT). A
+    clip several cinematics play is listed under the first by path. ``skip``: clip paths already offered
+    (``with_cinematic``: the animsets' and the cutscene shots), which are not read."""
+    index = dag_index(source)
+    model = index.by_path.get(model_path.replace('\\', '/').lower())
+    if model is None or not joint_hashes:
+        return []
+    actors = [u for u in index.users.get(model, []) if _kind(index.paths[u]) == 'actor']
+    cinematics = {u for a in actors for u in index.users.get(a, []) if _kind(index.paths[u]) == 'cinematic2'}
+    found, seen = [], set()
+    for node in sorted(cinematics, key=index.paths.__getitem__):
+        key = _key(source, index.paths[node])
+        if key is None:
+            continue
+        deps = {int(index.dag.ids[d]): int(d) for d in index.deps(node) if _kind(index.paths[d]) in ('actor', 'animclip')}
+        ids = {i for i, d in deps.items() if _kind(index.paths[d]) == 'actor'}
+        try:
+            bindings = cinematic_bindings(source.bytes(key)[0], ids)
+        except (ValueError, struct.error):
+            continue
+        for asset, bound in bindings.items():
+            clip = deps.get(asset)
+            if clip is None or clip in seen or index.paths[clip] in skip:
+                continue
+            models = {int(m) for a in bound for m in index.deps(deps[a]) if _kind(index.paths[m]) == 'model'}
+            if models != {model}:
+                continue
+            clip_key = _key(source, index.paths[clip])
+            if clip_key is None:
+                continue
+            try:
+                drives = clip_joints(source.bytes(clip_key)[0])
+            except ValueError:
+                continue
+            if drives and len(drives & joint_hashes) >= LINK_FIT * min(len(drives), len(joint_hashes)):
+                seen.add(clip)
+                found.append((index.paths[node], index.paths[clip]))
+    return found
+
+
 def performance_sources(source, model_path, offered, joint_hashes):
     """[(pose clip path, [(owner animset, performance clip path)])] of the model's face performances.
 
@@ -244,6 +296,7 @@ class RcraAnimationLibrary(AnimationLibrary):
         self.rows, self.inverse, self.clips, self.animset_data = [], [], [], {}
         self._kinds, self.retarget, self._cutscenes, self._last = {}, {}, None, (None, None)
         self._performances = None
+        self._linked = None   # linked_clips, found on the first with_cinematic
         self._partners = None   # {layer clip path: [(base clip path, weight)]} from the animation graphs (layer_partners)
         self.inheritance = self.rest_inheritance = 'full'
         self.names = {}
@@ -336,7 +389,45 @@ class RcraAnimationLibrary(AnimationLibrary):
         for pose, clips in self._performances or ():
             for owner, clip in clips:
                 other._add(owner, clip, PERFORMANCE, pose=pose)
+        other._register_owners()
         return other
+
+    def _register_owners(self):
+        """Order ``animset_data`` (the assets the clips come from) after linked clips were added.
+
+        With one other owner, an animset, the linked cinematics stay unlisted: ``labels`` leaves that animset's
+        clips without a prefix, and the browser takes unprefixed labels among several assets for cutscene shots."""
+        linked = [c['animset'] for c in self.clips if c.get('linked')]
+        if not linked:
+            return
+        owners = dict.fromkeys(c['animset'] for c in self.clips if not c.get('linked'))
+        if len(owners) != 1 or not next(iter(owners)).endswith('.animset'):
+            owners.update(dict.fromkeys(linked))
+        self.animset_data = dict.fromkeys(owners)
+
+    def labels(self):
+        """``AnimationLibrary.labels`` for the other clips, as without linked clips; a linked clip is
+        ``<cinematic2 name>: <clip name>``, numbered where that label is taken."""
+        linked = [c for c in self.clips if c.get('linked')]
+        if not linked:
+            return super().labels()
+        other = copy.copy(self)
+        other.clips = [c for c in self.clips if not c.get('linked')]
+        other.animset_data = dict.fromkeys(c['animset'] for c in other.clips)
+        plain = AnimationLibrary.labels(other)
+        taken, rest, labels = set(plain), iter(plain), []
+        for clip in self.clips:
+            if not clip.get('linked'):
+                labels.append(next(rest))
+                continue
+            label = first = f"{Path(clip['animset']).stem}: {clip['name']}"
+            number = 1
+            while label in taken:
+                number += 1
+                label = f'{first} ({number})'
+            taken.add(label)
+            labels.append(label)
+        return labels
 
     def clip_notes(self):
         """``AnimationLibrary.clip_notes``; a face performance plays on its own (None) and is not decoded here."""
@@ -508,7 +599,8 @@ class RcraAnimationLibrary(AnimationLibrary):
         return rotation, translation
 
     def with_cinematic(self, archive=None, model_path=None, replace=False, sources=None):
-        """Copy that also offers the model's cutscene shots (``cutscene_clips``); with ``replace`` only them."""
+        """Copy that also offers the model's cutscene shots (``cutscene_clips``) and the clips cinematics play on it
+        (``linked_clips``); with ``replace`` only those."""
         other = copy.copy(self)
         other.clips = [] if replace else list(self.clips)
         other.animset_data = {} if replace else dict(self.animset_data)
@@ -517,6 +609,13 @@ class RcraAnimationLibrary(AnimationLibrary):
             self._cutscenes = cutscene_clips(self.source, model_path or self.model_path)
         for owner, clip in self._cutscenes or ():
             other._add(owner, clip, CUTSCENE_SOURCE)
+        if self._linked is None and self.rows:
+            self._linked = linked_clips(self.source, model_path or self.model_path, set(self.names),
+                                        skip={clip for _owner, clip in self._cutscenes or ()}
+                                        | {c['path'] for c in self.clips})
+        for owner, clip in self._linked or ():
+            other._add(owner, clip, CUTSCENE_SOURCE, linked=True)
+        other._register_owners()
         return other
 
 
