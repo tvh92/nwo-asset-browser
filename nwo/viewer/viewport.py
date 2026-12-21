@@ -458,6 +458,7 @@ class ModelViewport(_TkFrame):
     GL_TEXTURE_MIN_FILTER = 0x2801
     GL_TEXTURE_MAG_FILTER = 0x2800
     GL_TEXTURE_WRAP_S = 0x2802
+    GL_ADDRESS = {1: 0x2901, 2: 0x8370, 3: 0x812F}   # D3D wrap, mirror, clamp -> GL_REPEAT, GL_MIRRORED_REPEAT, CLAMP_TO_EDGE
     GL_TEXTURE_WRAP_T = 0x2803
     GL_LINEAR = 0x2601
     GL_REPEAT = 0x2901
@@ -1293,8 +1294,13 @@ class ModelViewport(_TkFrame):
         gl.glGetError()
         gl.glGenTextures(1, ctypes.byref(name))
         gl.glBindTexture(self.GL_TEXTURE_2D, name.value)
-        for parameter, value in ((self.GL_TEXTURE_MIN_FILTER, self.GL_LINEAR), (self.GL_TEXTURE_MAG_FILTER, self.GL_LINEAR),
-                                 (self.GL_TEXTURE_WRAP_S, self.GL_REPEAT), (self.GL_TEXTURE_WRAP_T, self.GL_REPEAT)):
+        sampler = texture.get("sampler") or {}   # Rift Apart: the texture header's own filter and address modes
+        point = sampler.get("filter") == 0       # MIN_MAG_MIP_POINT, such as the colour palettes: no blend, no mips
+        mipmaps = mipmaps and not point
+        linear = 0x2600 if point else self.GL_LINEAR   # GL_NEAREST
+        wrap = [self.GL_ADDRESS.get(mode, self.GL_REPEAT) for mode in (*sampler.get("address", ()), 1, 1)[:2]]
+        for parameter, value in ((self.GL_TEXTURE_MIN_FILTER, linear), (self.GL_TEXTURE_MAG_FILTER, linear),
+                                 (self.GL_TEXTURE_WRAP_S, wrap[0]), (self.GL_TEXTURE_WRAP_T, wrap[1])):
             gl.glTexParameteri(self.GL_TEXTURE_2D, parameter, value)
         compressed = self._upload_image(self.GL_TEXTURE_2D, texture, decode_srgb)
         if gl.glGetError():

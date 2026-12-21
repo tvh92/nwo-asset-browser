@@ -620,8 +620,9 @@ class ExportBatchRunner:
 
     def __init__(self, records: Sequence[PipelineModelCandidate], extracted_root: Path, output_root: Path,
                  options, event: Callable[..., None] | None = None, clip_choices: dict | None = None,
-                 group_blend: str | None = None, looks: dict | None = None):
+                 group_blend: str | None = None, looks: dict | None = None, setups: dict | None = None):
         self.records = list(records)
+        self.setups = dict(setups or {})   # model_id -> games.setup.ModelSetup of the models exported painted or with props
         self.jobs = export_jobs(self.records, looks)
         self.group_blend = None if group_blend is None else group_blend.strip()
         # model_id -> the clips ticked for it; a model not listed exports the clips of ``options`` as they are.
@@ -656,6 +657,10 @@ class ExportBatchRunner:
             options = self.options
             if look:
                 options = replace_options(options, look=look, variant=look_suffix(look, look_name))
+            setup = self.setups.get(record.model_id)
+            if setup:
+                options = replace_options(options, setup=setup,
+                                          variant="_".join(part for part in (options.variant, setup.suffix()) if part))
             if record.model_id in self.clip_choices:
                 chosen = self.clip_choices[record.model_id]
                 options = replace_options(options, animations="clips", clips=tuple(chosen)) if chosen \

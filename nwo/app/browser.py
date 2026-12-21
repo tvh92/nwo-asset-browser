@@ -23,6 +23,9 @@ LAYER_REST = 'Rest pose'   # the Over box: an additive layer on its own
 FOLDER_MIN, TABLE_MIN = 160, 300   # narrowest folder tree and model list when the divider between them is dragged
 
 
+OWN_PAINT = 'Own'   # the Paint box: the colours the model's materials hold themselves
+
+
 def look_label(look, index=0):
     """'index: name' of a look row, or the index alone when the model does not name it; a variant the game makes of
     several looks says so."""
@@ -61,6 +64,12 @@ def source_details(payload, used_by='', native_translation=True):
                  f"{len(payload.get('selected_mesh_indices') or [])} meshes, "
                  f"{len(payload['vertices']):,} vertices, {len(payload['triangles']):,} triangles")
     lines += variant_lines(looks)
+    setup = payload.get('setup')
+    if setup:
+        if setup.paint is not None:
+            lines.append(f'Paint: {setup.paint} (chosen under Materials)')
+        lines += [f'Attached: {prop.text()}' for prop in setup.props]
+        lines += [f'  {note}' for note in payload.get('setup_notes') or []]
     locators = payload.get('locators') or []
     if locators:
         named = [m['name'] + (f" (on {m.get('joint_name') or 'joint %d' % m['joint']})" if m.get('joint') is not None else '')
@@ -400,6 +409,11 @@ class AssetBrowser:
         mode_box.bind('<<ComboboxSelected>>',self._mode_changed)
         reset_button=ttk.Button(viewrow,text='Reset view',style='Compact.TButton',command=self.viewport._reset_camera)
         reset_button.pack(side='left',padx=4)
+        # What the shown model wears, per model id for this session: games.setup.ModelSetup (paint, attached models).
+        self.setups={};self.attach_dialog=None
+        self.attach_button=ttk.Button(viewrow,text='Attach…',style='Compact.TButton',command=self.open_attach)
+        tip('Attach other models to this one: a tool in a hand, a pilot in a seat. Each is held at a locator or joint, follows '
+            'the animations, and can stand in a frame of one of its own animations. Exports of the model include them.',self.attach_button)
         tip('Shaded: the game BRDF (_c base colour, _g gloss, _n normals, self-lit) under the chosen lighting. It predicts the Blender review render, not game lighting.\nTextured: base colour only. Solid and Wireframe: geometry only.',mode_box)
         tip('Frame the whole model again.\nDrag orbits, right-drag pans, the wheel zooms.',reset_button)
         # Source: which meshes of the file are drawn. Shown only when the model has a choice (see _update_source_controls).
@@ -479,6 +493,15 @@ class AssetBrowser:
         tip('Draw the effects the model starts by itself: glows, thrusters, holograms (Rift Apart). They are still frames and can '
             'cover a small model. Off shows, and frames, the model alone. Exports have their own choice in Options…\n'
             'Shown only for models with such effects.',self.effects_check)
+        self.paint_row=ttk.Frame(materials)
+        ttk.Label(self.paint_row,text='Paint').pack(side='left')
+        self.paint_var=self.tk.StringVar(value=OWN_PAINT)
+        self.paint_box=ttk.Combobox(self.paint_row,textvariable=self.paint_var,values=(OWN_PAINT,),state='readonly',width=10)
+        self.paint_box.pack(side='left',padx=4)
+        self.paint_box.bind('<<ComboboxSelected>>',lambda _e:self._paint_chosen())
+        tip('The colour scheme of a model with colour palettes (helper bots, enemy factions). The game gives each character it '
+            'places a number, its ColorID; Own shows the one the materials themselves hold. Maynard is a helper bot with paint 2. '
+            'Exports of the model use the paint chosen here.',self.paint_box)
         self.motion_work=LatestWork();self.motion_job=None;self.motion_busy=False;self.motion_start=0.0
         tip('Play the vertex programs that move this model\'s vertices over time (crowds and other vertex-animation '
             'textures, flags, wind sway, rotating parts) on the shader clock, from time 0. The 3D view shows the newest '
@@ -801,14 +824,28 @@ class AssetBrowser:
             self.model_textures._clear_texture_list('Loose-file transform mode has no archive textures to list.')
             self.viewport.clear('Loose-file transform mode has no archive geometry identity. Use the full archive browser to preview native models.')
 
+    def show_look(self,record,look):
+        """Show a model's look, as a grid tile asks: at once when the model is the one shown or loading, else with the
+        load that selecting it starts."""
+        selection=self.source_selection
+        if selection and selection[1]==record.model_id and selection[0]==str(self.app.source_var.get()):
+            self.pending_look=None
+            if self._look_index()!=look:
+                self.native_look.set(str(look));self._reload_source()
+        else:self.pending_look=(record.model_id,look)
+
     def _load_source_identity(self,model_id,source_path,source_root):
         selection=(str(source_root),model_id,source_path)
         if selection==self.source_selection and self.source_payload is not None:return
+        pending,self.pending_look=getattr(self,'pending_look',None),None
+        look=self._look_index() if selection==self.source_selection else 0   # a restarted load keeps its look
+        if pending and pending[0]==model_id:look=pending[1]
         self.source_selection=selection
         self.source_payload=None
         self.source_text=''
         self.model_textures._clear_texture_list('Loading the selected model\'s textures…')
-        self.native_look.set('0');self.native_lod.set('Highest')
+        self.native_look.set(str(look));self.native_lod.set('Highest')
+        self._redraw_gallery()
         self.viewport.clear('Loading selected source geometry…')
         self.native_look_box.configure(state='disabled');self.native_lod_box.configure(state='disabled')
         self.source_row.grid_remove();self.materials_group.grid_remove()   # re-shown for the model that loads
@@ -821,7 +858,8 @@ class AssetBrowser:
         self.material_work.submit(lambda:None)    # and its materials
         self.source_output_root=self._output_root()
         self.draw_effects=bool(self.effects_var.get())   # read here: the worker never touches Tk
-        self.source_work.submit(self._load_geometry,source_root,model_id,source_path,'Highest',0,self.source_output_root)
+        if self.attach_dialog is not None and self.attach_dialog.model_id!=model_id:self.attach_dialog.close();self.attach_dialog=None
+        self.source_work.submit(self._load_geometry,source_root,model_id,source_path,'Highest',look,self.source_output_root,self.setups.get(model_id))
 
     def _output_root(self):
         # The pipeline's reference index there links models to their animsets.
@@ -837,11 +875,57 @@ class AssetBrowser:
         self.material_work.submit(lambda:None)
         self.source_output_root=self._output_root()
         self.draw_effects=bool(self.effects_var.get())   # read here: the worker never touches Tk
-        self.source_work.submit(self._load_geometry,root,ident,path,self.native_lod.get(),self._look_index(),self.source_output_root)
+        self.source_work.submit(self._load_geometry,root,ident,path,self.native_lod.get(),self._look_index(),self.source_output_root,self.setups.get(ident))
+        self._redraw_gallery()
 
-    def _load_geometry(self,root,ident,path,lod,look,output_root):
+    # Paint and attached models (games.setup) ------------------------------
+    def _set_setup(self,model_id,**changes):
+        """Change what a model wears and reload it when it is the one shown."""
+        from dataclasses import replace
+        from nwo.games.setup import ModelSetup
+        setup=replace(self.setups.get(model_id) or ModelSetup(),**changes)
+        if setup:self.setups[model_id]=setup
+        else:self.setups.pop(model_id,None)
+        if self.source_selection and self.source_selection[1]==model_id:self._reload_source()
+
+    def _paint_chosen(self):
+        if not self.source_selection:return
+        text=self.paint_var.get()
+        self._set_setup(self.source_selection[1],paint=int(text) if text.isdigit() else None)
+
+    def open_attach(self):
+        from nwo.app.attach_dialog import AttachDialog
+        payload=self.source_payload
+        if payload is None or not self.source_selection:return
+        if self.attach_dialog is not None and self.attach_dialog.exists():
+            self.attach_dialog.top.lift();self.attach_dialog.search.focus_set();return
+        root=self.source_selection[0];setup=self.setups.get(payload['model_id'])
+        self.attach_dialog=AttachDialog(self.tk,self.ttk,self.app.root,payload,setup.props if setup else (),self.app.records,
+                                        lambda path:self.source_loader.prop_clips(root,path),
+                                        lambda model_id,props:self._set_setup(model_id,props=props))
+
+    def _update_dress_controls(self,payload):
+        """The Paint box for a model with colour palettes, and Attach… for one with places to attach to."""
+        setup=self.setups.get(payload['model_id']);game=getattr(self.source_loader,'game',None)
+        can=game is not None and game.has('dress') and bool(payload.get('joint_names') or payload.get('locators'))
+        self.attach_button.configure(text=f'Attached ({len(setup.props)})…' if setup and setup.props else 'Attach…')
+        self.attach_button.pack(side='left',padx=4) if can else self.attach_button.pack_forget()
+        paint=payload.get('paint')
+        if paint:
+            self.paint_box.configure(values=(OWN_PAINT,*map(str,range(paint['count']))))
+            self.paint_var.set(OWN_PAINT if setup is None or setup.paint is None else str(setup.paint))
+            self.paint_row.grid(row=2,column=0,columnspan=2,sticky='w',pady=(2,0))
+        else:self.paint_row.grid_remove()
+        return bool(paint)
+
+    def _redraw_gallery(self):
+        """The grid highlights the tile of the look shown."""
+        gallery=getattr(self,'gallery',None)
+        if gallery is not None:gallery._schedule_redraw()
+
+    def _load_geometry(self,root,ident,path,lod,look,output_root,setup=None):
         """The source worker's load: geometry first; animations and materials follow on their own workers."""
-        return self.source_loader.load(root,ident,path,lod,look,output_root,True,defer_materials=True,effects=self.draw_effects)
+        return self.source_loader.load(root,ident,path,lod,look,output_root,True,defer_materials=True,effects=self.draw_effects,setup=setup)
 
     def _model_info_text(self,pending=False):
         notes=[self.viewport.shading_error,getattr(self.viewport,'shading_warning','')]
@@ -852,7 +936,7 @@ class AssetBrowser:
         """A model's materials (load_materials) for the model still shown: textures, rules and the texture list."""
         current=self.source_payload
         if current is None or (current['model_id'],current['source_path'])!=(payload['model_id'],payload['source_path']):return
-        current.update({key:payload[key] for key in self.viewport.MATERIAL_KEYS},materials_pending=False)
+        current.update({key:payload[key] for key in self.viewport.MATERIAL_KEYS},paint=payload.get('paint'),materials_pending=False)
         self.viewport.set_materials(payload)
         self._update_source_controls(current)
         self.model_textures._set_texture_list(current)
@@ -985,7 +1069,7 @@ class AssetBrowser:
         if not payload or not self.source_selection:return
         self._stop_animation(reset=True)
         self.clip_list_work.submit(self.source_loader.load_animation,self.source_selection[0],
-                                   payload['model_id'],payload['source_path'],self.source_output_root,self.borrowed_var.get())
+                                   payload['model_id'],payload['source_path'],self.source_output_root,self.borrowed_var.get(),payload.get('setup'))
 
     def _apply_clip_list(self,clips):
         """Clips that finished loading after the mesh: only for the model still shown."""
@@ -1364,7 +1448,7 @@ class AssetBrowser:
         self._vertex_motion_changed()
         effects=bool(payload.get('effect_meshes'))
         self.effects_check.grid(row=1,column=1,sticky='w',padx=(8,0)) if effects else self.effects_check.grid_remove()
-        applicable=self.native_applicable or self.experimental_applicable or motion or effects
+        applicable=self._update_dress_controls(payload) or self.native_applicable or self.experimental_applicable or motion or effects
         self.materials_group.grid() if applicable else self.materials_group.grid_remove()
         # A toggle that is hidden must not keep changing the picture.
         self.viewport.set_experimental_materials(self.experimental_applicable and self.experimental_materials_var.get())
@@ -1538,11 +1622,11 @@ class AssetBrowser:
                         if payload.get('animation_pending') and self.source_selection:
                             self.clip_list_work.submit(self.source_loader.load_animation,self.source_selection[0],
                                                        payload['model_id'],payload['source_path'],self.source_output_root,
-                                                       self.borrowed_var.get())
+                                                       self.borrowed_var.get(),payload.get('setup'))
                         pending=bool(payload.get('materials_pending'))
                         if pending and self.source_selection:
                             self.material_work.submit(self.source_loader.load_materials,self.source_selection[0],
-                                                      payload['model_id'],payload['source_path'],self.source_output_root)
+                                                      payload['model_id'],payload['source_path'],self.source_output_root,payload.get('setup'))
                         else:
                             self.model_textures._set_texture_list(payload)
                         self.source_text=source_details(payload,getattr(self.selected_record,'used_by','') or '',self.viewport.native_translation)

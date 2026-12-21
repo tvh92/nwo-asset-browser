@@ -294,5 +294,26 @@ class RendererControlTests(unittest.TestCase):
             self.assertFalse(th.RendererProcess('s', 'c').send(['x']))
 
 
+
+class VariantKeyTests(unittest.TestCase):
+    def test_look_zero_keeps_the_model_id(self):
+        self.assertEqual(th.variant_key('add3211627037e5c'), 'add3211627037e5c')
+        self.assertEqual(th.variant_key('add3211627037e5c', 7), 'add3211627037e5c@7')
+        self.assertEqual(th.split_key('add3211627037e5c@7'), ('add3211627037e5c', 7))
+        self.assertEqual(th.split_key('add3211627037e5c'), ('add3211627037e5c', 0))
+
+    def test_variants_have_their_own_file_and_entry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            index = th.ThumbnailIndex.load(th.cache_dir(temp))
+            self.assertEqual(index.png_path('abc@7').name, 'abc_7.png')
+            index.write_png('abc', b'png')
+            index.record('abc', 'ok', 'h', 192)
+            self.assertFalse(index.is_current('abc@7', 192))
+
+    def test_queue_and_skip_accept_keys(self):
+        self.assertEqual(th.parse_control('{"ids": ["a@3", "a"]}'), ['a@3', 'a'])
+        args = th.parse_arguments(['--source', 's', '--cache', 'c', '--stdin', '--all', '--skip', 'a@3'])
+        self.assertEqual(th.select_ids(args, [('p/a', 'a')]), ['a'])
+
 if __name__ == '__main__':
     unittest.main()

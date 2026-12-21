@@ -65,6 +65,7 @@ class ExportOptions:
     lod: str = 'Highest'
     look: int = 0
     variant: str = ''                # with a look other than the default: its name, added to the export's name
+    setup: object = None             # games.setup.ModelSetup: the model's paint and the models attached to it (Rift Apart)
     blender: str = ''
     skip_existing: bool = False      # keep a folder whose export.json matches source and options
     cinematic: bool = False          # also offer the model's real-time cutscene shots
@@ -95,6 +96,9 @@ class ExportOptions:
             d.pop('skeleton')
         if d['effects']:
             d.pop('effects')
+        d['setup'] = json.loads(json.dumps(d['setup']))   # as export.json reads back
+        if not self.setup:
+            d.pop('setup')
         return d   # 'attachments' stays in the key: exports that predate it left the parts as separate models
 
 
@@ -982,11 +986,13 @@ class ModelExporter:
         animset_root = index_root if load_animation and not options.cinematic_only else None
         borrowed = options.borrowed and animset_root is not None
         self.loader.load(self.source_root, model_id, source_path, options.lod, options.look,
-                         animset_root, False, purpose='export', borrowed=borrowed)
+                         animset_root, False, purpose='export', borrowed=borrowed, setup=options.setup)
         decoded, library = self.loader.current, self.loader.animation if load_animation else None
-        archive = self.loader.archive
+        archive = self.loader._recent[self.loader.identity]['archive']   # painted (options.setup): its own view of the archive
         self._check()
-        notes = []
+        notes = list(decoded.get('setup_notes') or [])
+        # Converted maps are kept per material; a painted one differs from its own under the same key.
+        map_cache = self.map_cache if archive is self.loader.archive else _MapCache()
         own_clips = self.loader.game.has_animation_library()   # Rift Apart finds its clips without a scan
         if load_animation and decoded['joint_count'] and animset_root is None and not options.cinematic_only and not own_clips:
             notes.append('Animations skipped: scan the archive into this output folder first (its reference index links models to animation sets).')
@@ -1090,7 +1096,7 @@ class ModelExporter:
                 maps[slot] = plain_maps(material, slot, 'translated for Blender; no glTF maps')
             else:
                 self.log(f"  material {slot}: {material.get('name') or material.get('path') or '(none)'}")
-                maps[slot] = game.material_maps(archive, material, self.texture_cache, self.map_cache) if options.textures \
+                maps[slot] = game.material_maps(archive, material, self.texture_cache, map_cache) if options.textures \
                     else plain_maps(material, slot, 'textures not exported')
             maps[slot]['obj_name'] = obj_names[slot]
 

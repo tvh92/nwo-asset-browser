@@ -59,34 +59,54 @@ def model_looks(source, model_id, source_path):
 
 
 def variant_names(folder):
-    """{model id: [names]} of the models the game shows in named variants (look groups besides Default), for the
-    browser's search. Reads every model once (about 15 seconds) and keeps the answer in the cache folder until the
-    install's toc or dag changes."""
+    """The game's named variants: ``names`` {model id: [names]} of the models shown in look groups besides Default, for
+    the browser's search, and ``looks`` {model id: [[look index, name, [other names]]]} of the groups that are looks of
+    their own (rcra.model.with_variants), for the grid's variant tiles. Reads every model once (about 15 seconds) and
+    keeps the answer in the cache folder until the install's toc or dag changes."""
     from nwo.common import write
-    from nwo.games.rcra.model import read_look_table
+    from nwo.games.rcra.model import read_look_table, with_variants
     source = open_source(folder, GAME.cache_dir() / 'source_preview', lambda *_a, **_k: None)
     try:
-        stamp = [1, sorted([name, str(value)] for name, value in source.metadata.items())]
+        stamp = [2, sorted([name, str(value)] for name, value in source.metadata.items())]
         path = GAME.cache_dir() / 'variant_names.json'
         try:
             saved = json.loads(path.read_text(encoding='utf-8'))
             if saved['stamp'] == stamp:
-                return saved['names']
+                return dict(names=saved['names'], looks=saved['looks'])
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        names = {}
+        names, looks = {}, {}
         for key in source.ids_of_type('model'):
             try:
-                groups = read_look_table(source.asset_data(key))[1]
+                table, groups = read_look_table(source.asset_data(key))
             except (ValueError, KeyError, OSError, struct.error):
                 continue   # a model that does not read says why when it is selected
             found = [group['name'] for group in groups if group['name'] and group['name'] != 'Default' and group['looks']]
             if found:
                 names[key] = found
-        write(path, json.dumps(dict(stamp=stamp, names=names)).encode())
-        return names
+                rows = [[row['index'], row['name'], row.get('variant_names', [])]
+                        for row in with_variants(table, groups) if row.get('members')]
+                if rows:
+                    looks[key] = rows
+        write(path, json.dumps(dict(stamp=stamp, names=names, looks=looks)).encode())
+        return dict(names=names, looks=looks)
     finally:
         source.close()
+
+
+def dress(source, decoded, data, setup, as_arrays):
+    from nwo.games.rcra.dress import dress as apply
+    return apply(source, decoded, data, setup, as_arrays)
+
+
+def prop_clips(source, source_path):
+    from nwo.games.rcra.dress import prop_clips as read
+    return read(source, source_path)
+
+
+def paint_info(source, materials):
+    from nwo.games.rcra.dress import paint_info as read
+    return read(source, materials)
 
 
 def material_textures(source, materials, cache, translations=None, hd=False):
@@ -182,19 +202,23 @@ def blender_materials(source, materials, folder):
 def blender_translation_units(source, materials, folder):
     from nwo.games.rcra.blender_export import translation_units
     # An effect mesh's material (its per-draw values in 'draw') is translated in blender_materials, not by the workers.
-    return translation_units(source, [m['path'] for m in materials.values() if m.get('path') and not m.get('draw')],
-                             folder)
+    paths = [m['path'] for m in materials.values() if m.get('path') and not m.get('draw')]
+    painted = getattr(source, 'painted_keys', None)   # the workers open the archive itself: a painted material is translated here
+    if painted:
+        paths = [path for path in paths if not painted & set(source.resolve(path))]
+    return translation_units(source, paths, folder)
 
 
 # Browse, models, textures, glTF export, and skeletal animation with root motion and face performances (viewer
 # playback and export).
 GAME = Game(id='rcra', title='Rift Apart', detect=detect, open_source=open_source,
             capabilities=frozenset({'models', 'textures', 'export', 'animation', 'root_motion', 'face_performances',
-                                    'layer_partners', 'vertex_animation', 'visual_effects', 'atmospheres'}),
+                                    'layer_partners', 'vertex_animation', 'visual_effects', 'atmospheres', 'dress'}),
             hooks=dict(decode_model=decode_model, material_textures=material_textures, model_texture_list=model_texture_list,
                        material_rules=material_rules, effect_preview=effect_preview, texture_header=texture_header,
                        texture_paths=texture_paths, load_texture=load_texture, export_textures=export_textures,
                        material_maps=material_maps, list_models=list_models, animation_library=animation_library,
                        blender_materials=blender_materials, blender_translation_units=blender_translation_units,
-                       model_looks=model_looks, variant_names=variant_names),
+                       model_looks=model_looks, variant_names=variant_names, dress=dress, paint_info=paint_info,
+                       prop_clips=prop_clips),
             display_tonemap='Game (Rift Apart)')

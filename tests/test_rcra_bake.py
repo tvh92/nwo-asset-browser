@@ -118,6 +118,14 @@ class BakeTests(unittest.TestCase):
         red = np.array([25, 125, 125, 25]) / 255
         np.testing.assert_allclose(out['albedo.r'][0], red * 2, rtol=1e-5)
 
+    def test_a_point_sampled_texture_is_not_blended(self):
+        """The same read of a texture whose header asks for point filtering, such as a colour palette: u x 1.5 at the four
+        texel centres is 0.1875, 0.5625, 0.9375 and 1.3125, so texels 0, 1, 1 and (wrapped) 0."""
+        scale = [node('const', value=1.5), node('mul', 0, 2)]
+        s = sampler({'c.texture': dict(texture([[[0, 0, 0, 0], [200, 0, 0, 0]]]), sampler=dict(filter=0))})
+        out = bake.bake(tinted(u=3, extra=scale), ('albedo.r',), s, (4, 1))
+        np.testing.assert_allclose(out['albedo.r'][0], np.array([0, 200, 200, 0]) / 255 * 2, rtol=1e-5)
+
     def test_lookup_nodes_are_tables(self):
         nodes = uv_nodes() + [node('const', value=4.0), node('mul', 0, 2), node('round_ni', 3), node('const', value=-1.0),
                               node('lookup', 4, 5, low=1, table=[10.0, 20.0, 0.0], present=[True, True, False])]

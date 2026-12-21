@@ -332,6 +332,8 @@ def _build_atlas(texture, path):
         out = dict(path=path + '#atlas', width=int(atlas.shape[1]), height=int(atlas.shape[0]),
                    format=RGBA8_SRGB if srgb else RGBA8, gl_format=None, gl_pixel_format=GL_RGBA, pixels=pixels, srgb=srgb,
                    no_mipmaps=True)
+    if texture.get('sampler'):   # the filter only: colour palettes are point sampled, a blend of swatches is no game colour
+        out['sampler'] = dict(filter=texture['sampler']['filter'])
     grid = dict(depth=count, columns=columns, width=int(texture['width']), height=int(texture['height']))
     return out, grid
 

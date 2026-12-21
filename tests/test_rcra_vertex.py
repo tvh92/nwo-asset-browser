@@ -169,6 +169,9 @@ class LoaderNoteTests(unittest.TestCase):
             def material_rules(self, archive, materials, translations=None):
                 return {'m.material': dict(native_limitations=['preview'])}
 
+            def paint_info(self, source, materials):
+                return None
+
             def effect_preview(self, *a):
                 return None
         loader = SourcePreviewLoader.__new__(SourcePreviewLoader)

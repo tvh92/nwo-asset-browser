@@ -41,6 +41,7 @@ TEXTURE_MIN, TEXTURE_MAX = 256, 512
 MAX_WORKERS = 4
 INDEX_NAME = 'index.json'
 STATUSES = ('ok', 'unsupported', 'error')
+VARIANT_MARK = '@'     # '<model id>@<look index>': the thumbnail of a named variant; look 0 keeps the bare model id
 
 
 # Cache layout and index ------------------------------------------------------
@@ -53,6 +54,17 @@ def cache_dir(cache_root) -> Path:
 def safe_name(model_id) -> str:
     """File stem for a model id: ids are hex, anything else is reduced to a safe form."""
     return re.sub(r'[^A-Za-z0-9_-]+', '_', str(model_id)).strip('_') or 'model'
+
+
+def variant_key(model_id, look=0) -> str:
+    """The thumbnail key of a model's look: what the index, the file name, the queue and --skip use."""
+    return f'{model_id}{VARIANT_MARK}{look}' if look else str(model_id)
+
+
+def split_key(key):
+    """(model id, look index) of a thumbnail key."""
+    model_id, mark, look = str(key).rpartition(VARIANT_MARK)
+    return (model_id, int(look)) if mark and look.isdigit() else (str(key), 0)
 
 
 def write_atomic(path: Path, data: bytes) -> None:
@@ -69,7 +81,7 @@ def write_atomic(path: Path, data: bytes) -> None:
 
 
 class ThumbnailIndex:
-    """``index.json``: model id -> {source_hash, renderer_version, size, status, reason}."""
+    """``index.json``: thumbnail key (variant_key) -> {source_hash, renderer_version, size, status, reason}."""
 
     def __init__(self, folder):
         self.folder = Path(folder)
@@ -687,24 +699,27 @@ def run(args) -> int:
     emit(event='start', total=total, fbo=view.fbo is not None, fbo_error=view.fbo_error, transparent=view.transparent,
          version=THUMBNAIL_VERSION, size=size, workers=prefetch.workers)
 
-    def needs_render(model_id):
+    def needs_render(key):
         """Cheap: False when the index already holds a current outcome under the same archive identity."""
-        entry = archive.entries.get(model_id)
+        entry = archive.entries.get(split_key(key)[0])
         if not entry or entry['type'] != 'model':
             return False
-        return args.force or not index.is_unchanged(model_id, size, entry_identity(archive, entry))
+        return args.force or not index.is_unchanged(key, size, entry_identity(archive, entry))
 
     def upcoming():
-        found = []
-        for model_id in pending:
+        """The next models to prefetch, each once: a model's variants share its materials."""
+        found = {}
+        for key in pending:
             if len(found) >= prefetch.lookahead:
                 break
-            if needs_render(model_id):
-                found.append((model_id, archive.entries[model_id]['path']))
-        return found
+            model_id = split_key(key)[0]
+            if model_id not in prefetched and model_id not in found and needs_render(key):
+                found[model_id] = archive.entries[model_id]['path']
+        return list(found.items())
 
     done = number = 0
     idle = False
+    prefetched = set()   # models whose units are in the disk caches: their variants need no second pass
     try:
         while True:
             message = None
@@ -726,10 +741,12 @@ def run(args) -> int:
                 pending = deque(model_id for model_id in message if model_id not in skip)
                 total, number, idle = len(pending), 0, False
                 continue
-            model_id = pending.popleft()
+            key = pending.popleft()
+            model_id, look = split_key(key)
             number += 1
-            if model_id in archive.entries and needs_render(model_id):
-                prefetch.plan((model_id, archive.entries[model_id]['path']), upcoming())
+            if model_id in archive.entries and needs_render(key):
+                current = None if model_id in prefetched else (model_id, archive.entries[model_id]['path'])
+                prefetch.plan(current, upcoming())
             started = time.perf_counter()
             entry = archive.entries.get(model_id)
             status, reason, source_hash, notes, load_s, render_s, wait_s, identity = 'ok', '', None, [], 0.0, 0.0, 0.0, None
@@ -737,39 +754,41 @@ def run(args) -> int:
                 if not entry or entry['type'] != 'model':
                     raise KeyError('not a model in this archive')
                 identity = entry_identity(archive, entry)
-                if not args.force and index.is_unchanged(model_id, size, identity):
-                    emit(event='model', id=model_id, status=index.get(model_id)['status'], skipped=True, n=number, total=total)
+                if not args.force and index.is_unchanged(key, size, identity):
+                    emit(event='model', id=key, status=index.get(key)['status'], skipped=True, n=number, total=total)
                     continue
                 _data, source_hash = archive.bytes(model_id)   # only on a miss
-                if not args.force and index.is_current(model_id, size, source_hash):
+                if not args.force and index.is_current(key, size, source_hash):
                     if identity:
-                        index.get(model_id)['identity'] = identity   # upgrade an older entry
+                        index.get(key)['identity'] = identity   # upgrade an older entry
                         index.dirty = True
-                    emit(event='model', id=model_id, status=index.get(model_id)['status'], skipped=True, n=number, total=total)
+                    emit(event='model', id=key, status=index.get(key)['status'], skipped=True, n=number, total=total)
                     continue
-                emit(event='begin', id=model_id, n=number, total=total)
+                emit(event='begin', id=key, n=number, total=total)
                 wait_s = prefetch.wait(model_id)
+                prefetched.add(model_id)
                 # Without the visual effects: a glow can cover a small model, and the framing would follow it.
-                payload = loader.load(args.source, model_id, entry['path'], 'Highest', 0, None, True, effects=False)
+                payload = loader.load(args.source, model_id, entry['path'], 'Highest', look, None, True, effects=False)
                 load_s = time.perf_counter() - started
                 png, notes = render_model(view, payload, size, supersample)
                 render_s = time.perf_counter() - started - load_s
-                index.write_png(model_id, png)
+                index.write_png(key, png)
             except (ValueError, KeyError, NotImplementedError) as error:
                 status, reason = 'unsupported', f'{type(error).__name__}: {error}'
             except Exception as error:   # one failure never stops the batch
                 status, reason = 'error', f'{type(error).__name__}: {error}'
             if status != 'ok':
-                png_path = index.png_path(model_id)
+                png_path = index.png_path(key)
                 if png_path.exists():
                     png_path.unlink()
-            index.record(model_id, status, source_hash, size, reason or '; '.join(notes), identity=identity)
+            index.record(key, status, source_hash, size, reason or '; '.join(notes), identity=identity)
             seconds = time.perf_counter() - started
-            emit(event='model', id=model_id, status=status, reason=reason, seconds=round(seconds, 3),
+            emit(event='model', id=key, status=status, reason=reason, seconds=round(seconds, 3),
                  load_s=round(load_s, 3), render_s=round(render_s, 3), wait_s=round(wait_s, 3), n=number, total=total)
             done += 1
-            # Bound memory: only the model being drawn stays decoded, texture cache is trimmed.
-            loader.identity = None
+            # Bound memory: only the model being drawn stays decoded (kept while its variants follow), texture cache is trimmed.
+            if not pending or split_key(pending[0])[0] != model_id:
+                loader.identity = None
             if len(loader.texture_cache) > 400:
                 loader.texture_cache.clear()
             view.clear()

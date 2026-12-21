@@ -46,7 +46,7 @@ The portable export (GLB, glTF, OBJ) writes only what is decoded, through `nwo/g
    - **When:** every operation of the group's terms reaches no input but UV0 (`TEXCOORD.xy`) and the front-face flag, and samples only 1D or 2D textures or one array slice per texel (`bake.blocker`; the test is structural).
    - **Zero weights:** branches the program weights by a constant 0 are taken out first (`bake.fold`): x × 0 becomes 0 where x reaches no operation that can make NaN or infinity from finite values, and x + 0 becomes x. Many enemy writers mix a UV1 damage mask in at weight 0, and the mask then no longer blocks the bake. On 40 freed materials the folded bake equals the unfolded program at random UV1 and other inputs.
    - **How:** the terms are evaluated at the texel centres of a grid in UV0 space, with every tint, palette, mask, detail map and blend the program applies there. The grid is the largest texture they sample (at most 4096 per side); a texture read at a scaled UV is resampled at that grid.
-   - **Sampling:** bilinear with wrap at the top mip, as the Blender export samples, with sRGB decoded before filtering. A sample at an explicit mip, bias or gradient reads the top mip, with a note.
+   - **Sampling:** at the top mip with wrap, bilinear or, for a texture whose header asks for point filtering (the colour palettes), the texel itself, as the Blender export samples, with sRGB decoded before filtering. A sample at an explicit mip, bias or gradient reads the top mip, with a note.
    - **Evaluation:** the SM5 graph is run over arrays (`bake.evaluate`, the vertex programs' vectorised operations). On the install it equals the scalar evaluator at every checked texel, and where a writer reads plain `_g` channels the baked F0 and gloss equal them within the G-buffer's 8-bit rounding.
    - **Cost:** a 2048² material takes about 2 to 3 seconds.
 2. **Plain channels** (`rcra_export.decoded_maps`, for the few writers whose terms reach UV1 or the normal on a path that does not change them). The surface terms are evaluated at six random sets of inputs and texels; a form counts only when it holds at every probe, sampled at UV0 and array slice 0:
@@ -265,6 +265,26 @@ skinned mesh:
 
 `rcra.model.with_variants` appends each group that no single look already shows as a look of its own (305 in 55 models), after the look table's indices and with `members` naming its looks, so the Look box, the exports and the group .blend take it like any look. Its LODs hold every member's meshes; a member that starts at a lower LOD shows that one from the top (5 members; inferred). A group that repeats a look only lends it its name (`variant_names`), and one named like a look becomes `<name>_group`, so the two exports keep separate folders. Which variant an actor shows is not read.
 
+### Paint and attached models
+
+A model can be dressed before it is shown or exported (`nwo/games/setup.py`, `nwo/games/rcra/dress.py`).
+
+**Paint** (`ColorID`): the palette graphs (`hero_armor_palette`, `enm_faction_palette` and their variants) read their
+colours from palette textures 32 texels wide and one high, at four material constants (`0xA9C2766A`, `0x2F53BB17`,
+`0x2EBC84C5`, `0x4FE2F713`). An actor's `OverrideColorIDConstants` component holds a `ColorID` and sets all four to it
+(`RiftApart.exe` 0x140501460). The model does not hold the number: levels store it with the characters they place.
+Every Sargasso level zone that places Maynard stores 2; the Blizar Prime bot search stores 3, 4 and 5 for its bots.
+`PaintedSource` is a view of the archive with those constants replaced in the model's materials, so the translations and
+exports read a painted material like any other. Which number a character has is not looked up: it is chosen by hand. The
+palettes are point sampled, as their texture headers ask; blending two swatches gives a colour the game never shows.
+
+**Attached models** (`Prop`): the game parents a prop or rider to a locator or joint. `attach_prop` adds the prop's meshes
+at the rest transform of that point and weights them to its joint, so they follow every clip and export. A prop
+with a skeleton stands in its rest pose or in one frame of one of its own clips; its own animation does not play. The
+Sargasso centipede's pilot is `enm_neo_nefarious_shooter.model` at `igLoc_chair_swivel`, in a clip of
+`enm_sargasso_centipede_pilot.animset`. Its actor names
+the pilot's actor but not the attach point, so the user picks both.
+
 ### Locators
 
 `decode_model` returns `locators`: the named attach points of section `0x9F614FAB` (580 models, 10,126 locators, every name `igLoc_…`).
@@ -465,7 +485,9 @@ Clips are found through the dag, never by joint coverage alone:
 3. **Cutscene shots** (3D view, or export with Include cutscenes). These are clips under `cinematics/` whose name
    ends in `_shot<N>_<performer>`. The performer must be the model's file stem or one of its folder names holding an
    underscore, as written or without a `_master<N>` or copy-number suffix. The clip's `.cinematic2` is its source.
-4. **Face performances** (3D view, or export with Face performances): the voice lines of the speaker whose face pose
+4. **Linked cinematic clips** (offered with the cutscene shots): clips that a `.cinematic2`, vignettes included,
+   plays on the model, found through file references ([Linked cinematic clips](#linked-cinematic-clips)).
+5. **Face performances** (3D view, or export with Face performances): the voice lines of the speaker whose face pose
    clip the model plays ([Face performances](#face-performances)).
 
 Each clip is classified by its additive flag (built-header bit `0x40`, `RcraAnimationLibrary.clip_kind`), not by the
@@ -477,10 +499,50 @@ cut (0.05) hid flagged face and twitch layers whose ratio is 0.08 to 0.16, and l
 
 - 1,380 animset clips from five animsets, among them `hero_rivet.animset`, which an actor pairs with the model.
 - 532 cutscene shots.
-- Of those 1,912 clips, 215 are additive layers, 21 are unplayable and 20 are copies. The 21 hold no joints (mount
+- 277 linked cinematic clips.
+- Of those 2,189 clips, 215 are additive layers, 21 are unplayable and 20 are copies. The 21 hold no joints (mount
   rides, portal zips, hoverboot kicks; see [Coverage](#clip-assets)).
 
 The clip notes take about 8 s to compute, off the Tk thread.
+
+### Linked cinematic clips
+
+Many clips are in no animset, and the name rule for cutscene shots does not reach them, such as the vignettes of a
+character (`vign_blizar_pre_honeyquest_chef_idle` for `npc_blizar_miner.model`). A `.cinematic2` plays them, and
+names the actor each one plays on (`rcra.animation.cinematic_bindings`; all offsets are within the section):
+
+| Section | Contents |
+| --- | --- |
+| `0xB79CF1D7` clips | 24 bytes each: u32 clip name hash, u32, i32, u64 clip asset id, u32 |
+| `0xADCF5096` block table | 24 bytes each: u64 property, u64 track, u32 offset into the curve blocks, u32 |
+| `0x85272DB0` curve blocks | A block holds the name hash of the clip it plays, at any byte offset |
+| `0xF2A2B07B` tracks | A track's record has its u64 id and, 16 bytes on, its u64 actor asset id (0: no actor) |
+
+So a clip goes to a model by file references alone: the block that holds its name hash belongs to a track, the
+track names an actor the cinematic depends on, and the actor depends on the model. `clip_library.linked_clips` walks
+this from the model (its actors, then their cinematics), and offers a clip when:
+
+- the actors that play it name this model and no other (an actor of several models, such as a breakable prop, is
+  ambiguous and left out);
+- it is skeletal, and the joints it shares with the model are at least half of the smaller set. Cinematic rigs carry
+  joints the model lacks: the chef vignette drives 391 joints, among them all 154 of the miner's;
+- neither an animset of the model nor the cutscene name rule already offers it.
+
+Such a clip is a cutscene clip of the model: the view lists it, export takes it with Include cutscenes, and its
+label is always `<cinematic2 name>: <clip name>`, so the menu groups it under the cinematic that starts it. Other
+labels are as without linked clips. Where the model has one animset and nothing else, the menu lists the linked
+groups among the animset animations.
+
+Of the 23,317 installed clips, 9,775 are in no animset, are not a face pose clip and match no model by the
+cutscene name rule. Each is used by a `.cinematic2`. 7,442 of them link to 204 models. The others:
+
+| Clips | Why not linked |
+| --- | --- |
+| 1,851 | Not skeletal (cameras and other custom tracks) |
+| 399 | The track names no actor (holograms, pooled crowd robots), so no file names a model |
+| 42 | Does not drive the model its actor names |
+| 36 | The model has no readable skeleton |
+| 5 | Ambiguous: the actors that play it name several models |
 
 ### Face performances
 
@@ -1093,7 +1155,7 @@ Classes 1 to 5 read a fifth target, `g_GBufExtra`. It is the writer's `SV_Target
 | Class | Writers (graphs) | Apply program | `g_GBufExtra` fields (bit offset, width) |
 | --- | --- | --- | --- |
 | 0 | the rest (862 with bit 12 clear, 556 with it set) | `0x386225C` | none |
-| 1 subsurface | 15: skin and heads (`basic_normal_gloss_subsurface`, `basic_subsurface_head`), nymphs, dinosaurs | `0x383BE0C`, reads `g_SkinProfiles`; diffuse and specular to separate targets | (0, 3) scatter, (9, 6) transmission, (18, 7) and (25, 7) a second octahedral normal, (5, 4) the skin profile |
+| 1 subsurface | 15: skin and heads (`basic_normal_gloss_subsurface`, `basic_subsurface_head`), nymphs, dinosaurs | `0x383BE0C`, reads `g_SkinProfiles`; diffuse and specular to separate targets | (0, 3) scatter, (9, 6) transmission, (18, 7) and (25, 7) a second octahedral normal, (5, 4) the skin profile. The writers also pack (15, 3), the skin pass's blur scale, which the apply program does not read. The review light's recipe has no (5, 4): the profile only feeds the shadow-map transmission, which is off there |
 | 2 cloth | 11 (`basic_normal_gloss_cloth`, `cloth_distressed`, hex platforms) | `0x37C962C` | (0, 8) and (8, 8) a second normal, (16, 5) sheen mix, (21, 6) scatter lobe, (27, 5) wrap |
 | 3 hair | the engine fur writer ([Fur materials](#fur-materials)) | `0x381EE4C` | (0, 9), (9, 9) and (18, 1) the strand tangent, (19, 7) transmittance, (26, 6) lobe shift |
 | 4 anisotropic | 7 (`basic_normal_gloss_aniso*`, `hero_armor_palette_aniso`) | `0x37E5A7C` | (0, 9), (9, 9) and (18, 1) the tangent, (19, 6) its rotation, (25, 7) a second gloss |

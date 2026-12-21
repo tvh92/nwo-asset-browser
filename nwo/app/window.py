@@ -246,6 +246,7 @@ class AssetBrowserApp:
         self.events: queue.Queue[tuple[str, dict[str, object]]] = queue.Queue()
         self.records: list[ModelCandidate | PipelineModelCandidate] = []
         self.variant_names: dict[str, list[str]] = {}   # model id -> the variants the game names inside it (Game.variant_names)
+        self.variant_looks: dict[str, list] = {}   # model id -> [[look index, name, other names]], the grid's variant tiles
         self.filtered_records: list[ModelCandidate | PipelineModelCandidate] = []
         self.runner: BatchRunner | PipelineBatchRunner | None = None
         self.worker: threading.Thread | None = None
@@ -1114,7 +1115,7 @@ class AssetBrowserApp:
     def _variant_names_worker(self, game, source: str) -> None:
         """Read the variant names the search matches; the list is already usable without them."""
         try:
-            self.events.put(("variant_names", {"source": source, "names": game.variant_names(Path(source))}))
+            self.events.put(("variant_names", {"source": source, **game.variant_names(Path(source))}))
         except Exception as error:
             self.events.put(("log", {"level": "error", "message": f"Variant names not read, so the search leaves them out: {error}"}))
 
@@ -1608,6 +1609,12 @@ class AssetBrowserApp:
                 self._append_log("Export cancelled", "muted")
                 return
             clip_choices = picked
+        # A model painted or given attached models in the 3D view exports that way.
+        setups = {r.model_id: self.browser.setups[r.model_id] for r in models if r.model_id in self.browser.setups} \
+            if export_mode and self._game_has("dress") else {}
+        for record in models:
+            if record.model_id in setups:
+                self._append_log(f"{record.display_name} exports as the 3D view shows it: {setups[record.model_id].suffix()}")
         jobs = len(export_jobs(selected, looks))
         self._append_log(f"Batch started: {jobs} model(s)" + (f" ({jobs - len(selected)} more look(s))"
                                                                 if jobs > len(selected) else ""), "success")
@@ -1622,7 +1629,7 @@ class AssetBrowserApp:
             self.runner = ExportBatchRunner(
                 models, Path(self.source_var.get()), output, options,
                 event=lambda kind, **values: self.events.put((kind, values)), clip_choices=clip_choices,
-                group_blend=group_name, looks=looks)
+                group_blend=group_name, looks=looks, setups=setups)
         elif pipeline_mode:
             if group_name == "":   # the research pipeline takes the name as it is
                 from nwo.export.blend_group import group_title
@@ -2025,7 +2032,7 @@ class AssetBrowserApp:
                 self.progress_var.set(f"{phase}… {fraction:.0%}")
         elif kind == "scan_done":
             self.records = values["records"]  # type: ignore[assignment]
-            self.variant_names = {}
+            self.variant_names, self.variant_looks = {}, {}
             # A selection kept from before the scan holds only models the new list still has, as its new records.
             current = {self._record_key(record): record for record in self.records}
             self.selected_map = {key: current[key] for key in self.selected_map if key in current}
@@ -2045,13 +2052,14 @@ class AssetBrowserApp:
                 self._append_log(f"Scan complete: {len(self.records)} model(s), {paired} exact animset pair(s)", "success")
         elif kind == "variant_names":
             if values["names"] and values["source"] == self.source_var.get().strip():
-                self.variant_names = values["names"]
+                self.variant_names, self.variant_looks = values["names"], values["looks"]
                 if self.filter_var.get().strip():
                     self._coalesce_refresh()   # the search may match more models now
                 else:   # the same rows: fill their column in place, so the list keeps its scroll position
                     for item, record in self.item_by_record.items():
                         if getattr(record, "model_id", None) in self.variant_names:
                             self.table.set(item, "model", self._used_by_text(record))
+                    self._gallery_changed()   # the grid gets its variant tiles
         elif kind == "game_detected":
             self._set_busy()
             if values["source"] != self.source_var.get().strip():

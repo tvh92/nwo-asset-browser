@@ -15,14 +15,15 @@ from typing import Callable, Mapping
 # What a game may offer. The UI disables a tab or control whose capability the current game lacks.
 CAPABILITIES = frozenset({'models', 'textures', 'export', 'animation', 'root_motion', 'face_performances',
                           'layer_partners', 'vertex_animation', 'levels', 'flash', 'pipeline', 'decoded_shading',
-                          'visual_effects', 'atmospheres'})   # atmospheres: a level's own lighting for models (Rift Apart, games.rcra.atmosphere)
+                          'visual_effects', 'atmospheres', 'dress'})   # atmospheres: a level's own lighting for models (Rift Apart, games.rcra.atmosphere)
 CACHE_ROOT = Path(__file__).resolve().parents[2] / '.cache'
 APP_TITLE = 'NWO Asset Browser'
 # Hooks a game may supply; each one missing raises NotImplementedError when called.
 HOOKS = frozenset({'list_models', 'decode_model', 'material_textures', 'model_texture_list', 'texture_header',
                    'material_rules', 'effect_preview', 'texture_paths', 'load_texture', 'export_textures',
                    'material_maps', 'shadow_only', 'animation_library', 'blender_materials',
-                   'blender_translation_units', 'model_looks', 'variant_names'})
+                   'blender_translation_units', 'model_looks', 'variant_names', 'dress',
+                   'paint_info', 'prop_clips'})
 
 
 class GameUnavailable(RuntimeError):
@@ -153,6 +154,20 @@ class Game:
         {} for a game that names none."""
         hook = self.hooks.get('variant_names')
         return hook(folder) if hook is not None else {}
+
+    def dress(self, source, decoded, data, setup, as_arrays):
+        """Apply a ``games.setup.ModelSetup`` to a decoded model (attached models join ``decoded``, their failures go to
+        ``decoded['setup_notes']``) and return the archive its materials are read from (another view of it when painted)."""
+        return self._hook('dress')(source, decoded, data, setup, as_arrays)
+
+    def prop_clips(self, source, source_path):
+        """Labels of the clips an attached model can be posed with."""
+        return self._hook('prop_clips')(source, source_path)
+
+    def paint_info(self, source, materials):
+        """{'own', 'count', 'materials'} of a model whose palette materials take a paint number, else None."""
+        hook = self.hooks.get('paint_info')
+        return hook(source, materials) if hook is not None else None
 
     def material_textures(self, source, materials, cache, translations, hd=True):
         return self._hook('material_textures')(source, materials, cache, translations, hd=hd)

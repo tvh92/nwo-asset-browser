@@ -317,7 +317,7 @@ class LoaderTests(unittest.TestCase):
             self.assertEqual(calls, [])                       # geometry only
             materials = loader.load_materials(Path.cwd(), 'id', 'a/b.model')
             self.assertEqual(set(materials), {'model_id', 'source_path', 'textures', 'texture_list', 'effect_preview',
-                                              'materials'})
+                                              'materials', 'paint'})
             self.assertFalse(loader.current['materials_pending'])
             again = loader.load(Path.cwd(), 'id', 'a/b.model', 'All', 0, None, True, defer_materials=True)
             self.assertFalse(again['materials_pending'])      # kept with the decoded model

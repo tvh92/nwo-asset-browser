@@ -93,7 +93,7 @@ class GameRecordTests(unittest.TestCase):
 
     def test_rift_apart_capabilities(self):
         self.assertEqual(RCRA.capabilities, {'models', 'textures', 'export', 'animation', 'root_motion', 'face_performances',
-                                             'layer_partners', 'vertex_animation', 'visual_effects', 'atmospheres'})
+                                             'layer_partners', 'vertex_animation', 'visual_effects', 'atmospheres', 'dress'})
         self.assertTrue(RCRA.has_animation_library())
         self.assertFalse(RC2016.has_animation_library())   # 2016 finds its animsets through the scan's index
         for capability in ('levels', 'flash', 'pipeline', 'decoded_shading'):

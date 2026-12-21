@@ -201,7 +201,7 @@ def _effect_preview(archive, data, source_path=''):
 def effect_meshes(decoded, meshes):
     """The visual-effect meshes among ``meshes``: a decoder adds them after the model's own mesh records and lists the
     effects in ``decoded['effects']`` (Rift Apart, rcra.effects.attach)."""
-    return [m for m in meshes if m['index']>=decoded['mesh_record_count']] if decoded.get('effects') else []
+    return [m for m in meshes if m['index']>=decoded['mesh_record_count'] and not m.get('prop')] if decoded.get('effects') else []
 
 
 def without_effects(decoded, meshes):
@@ -405,6 +405,12 @@ class SourcePreviewLoader:
             if base is None:return self.animation.pose(clip_index,root_motion)
             return self.animation.pose(clip_index,root_motion,base)
 
+    def prop_clips(self, source_root, source_path):
+        """The clip labels a model attached to another one can be posed with (games.setup.Prop.clip)."""
+        with self.lock:
+            archive=self._ensure_archive(source_root);game=self.game
+        return game.prop_clips(archive,source_path)
+
     def layer_partners(self, clip_index):
         """Clips the additive clip plays over in the game, best first (``AnimationLibrary.layer_partners``)."""
         with self.lock:
@@ -548,12 +554,14 @@ class SourcePreviewLoader:
     PURPOSES = ('view', 'export')
 
     def load(self, source_root, model_id, source_path, lod='Highest', look=0, output_root=None, defer_animation=False, purpose='view',
-             borrowed=False, defer_materials=False, effects=True):
+             borrowed=False, defer_materials=False, effects=True, setup=None):
         """Payload for the viewport. With ``defer_animation`` a skinned model returns at once
         with ``animation_pending=True`` and no clips; call ``load_animation`` (another worker)
         to build its clip library. With ``defer_materials`` a model whose materials are not loaded yet returns its geometry
         with ``materials_pending=True`` and no textures (the viewport draws its neutral preview); call ``load_materials``
         (another worker) for them.
+
+        ``setup`` (games.setup.ModelSetup) paints the model and attaches others to it; each setup is loaded on its own.
 
         ``effects=False`` leaves out the visual-effect meshes; ``effect_meshes`` counts those the look has either way.
 
@@ -564,16 +572,21 @@ class SourcePreviewLoader:
         """
         if purpose not in self.PURPOSES:raise ValueError('Unknown load purpose: '+str(purpose))
         return self._load(source_root, model_id, source_path, lod, look, output_root, defer_animation, purpose, borrowed,
-                          defer_materials, effects)
+                          defer_materials, effects, setup or None)
 
-    def load_animation(self, source_root, model_id, source_path, output_root=None, borrowed=False):
+    @staticmethod
+    def _identity(model_id, source_path, output_root, purpose='view', setup=None):
+        return ((model_id,source_path,str(output_root) if output_root else None)+(('export',) if purpose=='export' else ())
+                +((setup,) if setup else ()))
+
+    def load_animation(self, source_root, model_id, source_path, output_root=None, borrowed=False, setup=None):
         """Build (or reuse) the selected model's clip library: {model_id, source_path, clips, clip_notes, animsets,
         clip_seconds, animation_note}; ``clip_notes`` is ``AnimationLibrary.clip_notes`` (copies, additive layers, unplayable clips).
 
         ``borrowed`` also offers the animsets the game pairs with another model of the same rest rig (opt-in)."""
         with self.lock:
             self._ensure_archive(source_root)
-            identity=(model_id,source_path,str(output_root) if output_root else None)
+            identity=self._identity(model_id,source_path,output_root,setup=setup)
             cached=self._recent.get(identity)
             if cached is None:
                 raise ValueError('The model is no longer loaded; select it again')
@@ -668,7 +681,8 @@ class SourcePreviewLoader:
             return []
         from nwo.app.thumbnails import prefetch_units
         from nwo.games.rcra.viewer_materials import is_cached
-        return [key for kind,key in prefetch_units(archive,model_id,source_path) if kind=='material' and not is_cached(archive,key)]
+        return [key for kind,key in prefetch_units(archive,model_id,source_path) if kind=='material' and not is_cached(archive,key)
+                and key not in getattr(archive,'painted_keys',())]   # the workers open the archive itself, unpainted
 
     def cold_units(self, archive, model_id, source_path):
         """The pool units a model's materials wait for: [('lighting', (direct or ambient, class))] for the engine lighting
@@ -753,15 +767,17 @@ class SourcePreviewLoader:
         if pool is not None:
             pool.run(cold)
 
-    def _decode(self, archive, model_id, source_path, purpose, texture_cache, game=None, defer_materials=False):
+    def _decode(self, archive, model_id, source_path, purpose, texture_cache, game=None, defer_materials=False, setup=None):
         """Decode one model into a _recent entry. Runs without self.lock. ``game`` (nwo.games) is the
         archive's game; the decode and texture reads dispatch through it once per model. With ``defer_materials`` a view
         decode leaves textures, material rules and the effect preview to _decode_materials (``materials_pending``)."""
         game=game or self.game
         decoded,data=game.decode_model(archive,model_id,source_path,purpose=='view')
+        decoded['paint']=None
+        archive=game.dress(archive,decoded,data,setup,purpose=='view') if setup else archive   # painted: its own view of the archive
         decoded.update(textures={},texture_list=[],material_rules={},effect_preview=None,materials_pending=False)
         decoded['_archive_path']=source_path;decoded['animation_note']='';decoded['animsets']=[]
-        cached=dict(decoded=decoded,data=data,purpose=purpose,animation=None,animation_built=None,build_lock=threading.Lock(),
+        cached=dict(decoded=decoded,data=data,archive=archive,purpose=purpose,animation=None,animation_built=None,build_lock=threading.Lock(),
                     materials_lock=threading.Lock(),vertices=sum(len(m['positions']) for m in decoded['meshes']))
         if purpose=='view':
             decoded['materials_pending']=True
@@ -773,6 +789,7 @@ class SourcePreviewLoader:
         """Textures, texture list, material rules and effect preview of a view entry (once; later calls return at once)."""
         with cached['materials_lock']:
             decoded,data=cached['decoded'],cached['data']
+            archive=cached.get('archive',archive)
             if not decoded['materials_pending']:
                 return
             source_path=decoded['_archive_path']
@@ -793,6 +810,7 @@ class SourcePreviewLoader:
                 rule=decoded['material_rules'].get(path)
                 if rule is not None:rule['native_limitations']=list(rule.get('native_limitations') or [])+list(notes)
             decoded['effect_preview']=game.effect_preview(archive,data,source_path)
+            decoded['paint']=game.paint_info(archive,decoded['materials'])
             decoded['materials_pending']=False
 
     @staticmethod
@@ -800,13 +818,13 @@ class SourcePreviewLoader:
         return [dict(index=m.get('index',i),name=m.get('name'),path=m.get('path'),**current['material_rules'].get(m.get('path'),{}))
                 for i,m in enumerate(current['materials'])]
 
-    def load_materials(self, source_root, model_id, source_path, output_root=None):
+    def load_materials(self, source_root, model_id, source_path, output_root=None, setup=None):
         """After ``load(..., defer_materials=True)``: the model's materials, {model_id, source_path, textures, texture_list,
         effect_preview, materials} (the payload keys a deferred load left empty). Kept with the decoded model, so
         switching back to it, or changing look or LOD, does not load them again."""
         with self.lock:
             archive=self._ensure_archive(source_root)
-            cached=self._recent.get((model_id,source_path,str(output_root) if output_root else None))
+            cached=self._recent.get(self._identity(model_id,source_path,output_root,setup=setup))
             texture_cache,game=self.texture_cache,self.game
         if cached is None:
             raise ValueError('The model is no longer loaded; select it again')
@@ -814,10 +832,10 @@ class SourcePreviewLoader:
         self.request_prewarm()   # the queued pre-warm waited behind this model's translations
         current=cached['decoded']
         return dict(model_id=model_id,source_path=source_path,textures=current['textures'],texture_list=current['texture_list'],
-                    effect_preview=current.get('effect_preview'),materials=self._material_rows(current))
+                    effect_preview=current.get('effect_preview'),materials=self._material_rows(current),paint=current['paint'])
 
     def _load(self, source_root, model_id, source_path, lod, look, output_root, defer_animation=False, purpose='view',
-              borrowed=False, defer_materials=False, effects=True):
+              borrowed=False, defer_materials=False, effects=True, setup=None):
         # self.lock covers loader state only; the decode, texture reads and viewport arrays run
         # outside it so clip, pose and texture-list calls are not queued behind a model decode.
         with self.lock:
@@ -828,13 +846,13 @@ class SourcePreviewLoader:
             if self.identity!=self._recent_identity:
                 self._recent.clear()   # identity was reset from outside: decode afresh
             # Animation sets are found through the output root, so it is part of the identity.
-            identity=(model_id,source_path,str(output_root) if output_root else None)+(('export',) if purpose=='export' else ())
+            identity=self._identity(model_id,source_path,output_root,purpose,setup)
             cached=self._recent.get(identity)
             if cached is not None:
                 self._remember(identity,cached)
             texture_cache,game=self.texture_cache,self.game
         if cached is None:
-            cached=self._decode(archive,model_id,source_path,purpose,texture_cache,game,defer_materials)
+            cached=self._decode(archive,model_id,source_path,purpose,texture_cache,game,defer_materials,setup)
             with self.lock:
                 if self.archive is not archive:
                     raise ValueError('The source archive changed while the model loaded; select it again')
@@ -854,6 +872,7 @@ class SourcePreviewLoader:
         info=dict(model_id=model_id,source_path=source_path,archive_root=str(archive.root),
             source_packed_sha256=current['packed_sha256'],codec=current['codec'],
             kind='skinned' if current['joint_count'] else 'static',joint_count=current['joint_count'],
+            setup=setup,joint_names=[joint['name'] for joint in current.get('joints') or []],setup_notes=current.get('setup_notes') or [],
             looks=current['looks'],lod=lod,look=look,mesh_record_count=current['mesh_record_count'],
             locators=[dict(m,joint_name=current['joints'][m['joint']]['name'] if m.get('joint') is not None else None)
                       for m in current.get('locators') or []],unread_sections=current.get('unread_sections') or {},
@@ -871,7 +890,7 @@ class SourcePreviewLoader:
         result['effect_meshes']=len(effect_meshes(current,[m for m in current['meshes'] if m['index'] in shown]))
         result.update(info,textures=current['textures'],texture_list=current['texture_list'],
             effect_preview=current.get('effect_preview'),materials=self._material_rows(current),
-            materials_pending=current['materials_pending'],
+            materials_pending=current['materials_pending'],paint=current['paint'],
             limitation='Native bind/rest geometry only. Neutral viewer shading; no runtime material, animation, attachment or game-equivalence claim.')
         from nwo.viewer.viewport import prepare_viewport
         result["_prepared_viewport"]=prepare_viewport(result)

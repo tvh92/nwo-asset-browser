@@ -11,8 +11,8 @@ forward alpha, with every tint, mask, palette and blend the program applies ther
   weighted by a constant 0 are taken out first (``fold``), so only inputs that change the value count.
 - The grid is the size of the largest texture the baked terms sample (each side at most ``MAX_SIZE``); a texture
   sampled at a scaled UV (a tiled detail map) is resampled at that grid, so detail finer than a grid texel is lost.
-- Sampling is bilinear with wrap at the top mip, as the Blender export samples: the game's sampler states are not in the
-  program, and a sample at an explicit mip level or with a bias or gradients reads the top mip (``notes`` say so).
+- Sampling is at the top mip with wrap: bilinear, or the texel itself where the texture's header asks for point filtering
+  (the colour palettes), as the Blender export samples. A sample at an explicit mip level or with a bias or gradients reads the top mip (``notes`` say so).
   sRGB textures are decoded before filtering, as the GPU does. A load (``ld``) reads its texel, 0 outside the texture.
 - NaN and infinity are what the program computes; ``bake`` returns them, and callers clamp as the G-buffer target does.
 """
@@ -246,6 +246,10 @@ class Sampler:
         _path, texture = self.texture(binding)
         return int(texture['width']), int(texture['height'])
 
+    def point(self, binding):
+        """Whether the texture's own sampler (texture.sampler_state) reads single texels."""
+        return (self.texture(binding)[1].get('sampler') or {}).get('filter') == 0
+
     def texels(self, binding, index):
         """Float32 (4, h * w) channel planes of one slice as the sampler returns it, and (h, w): sRGB colour decoded,
         missing channels 0, alpha 1."""
@@ -325,8 +329,11 @@ class Sampler:
             u, v = (np.broadcast_to(np.asarray(a, np.float32), (count,)) for a in args[:2])
             if pick is not None:
                 u, v = u[pick], v[pick]
-            x0, tx = _texel_coordinates(u, w, offsets[0])
-            y0, ty = _texel_coordinates(v, h, offsets[1])
+            point = self.point(node['binding'])   # half a texel on, the first texel is the one that holds the address
+            x0, tx = _texel_coordinates(u, w, offsets[0] + 0.5 * point)
+            y0, ty = _texel_coordinates(v, h, offsets[1] + 0.5 * point)
+            if point:
+                tx, ty = np.zeros_like(tx), np.zeros_like(ty)
             if np.all(np.minimum(tx, 1 - tx) < NEAREST) and np.all(np.minimum(ty, 1 - ty) < NEAREST):
                 # Every read lands on a texel centre (a texture of the grid's size at UV0): that texel.
                 x0[tx >= 0.5] += 1

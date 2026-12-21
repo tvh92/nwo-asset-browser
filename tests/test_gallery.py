@@ -163,5 +163,47 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual(g.stalled(('m', 0.0), 5.0, limit=5), 'm')
 
 
+
+class VariantTileTests(unittest.TestCase):
+    VARIANTS = {'1': [[4, 'Maynard', []], [5, 'Monk_Gen_1', ['Monk_Alias']]]}
+
+    def keys(self, records, variants, **kwargs):
+        return [tile.key for tile in g.build_tiles(records, variants, **kwargs)]
+
+    def test_variants_follow_their_model(self):
+        records = [Rec('1'), Rec('2')]
+        tiles = g.build_tiles(records, self.VARIANTS)
+        self.assertEqual([t.key for t in tiles], ['1', '1@4', '1@5', '2'])
+        self.assertEqual([t.variant for t in tiles], ['', 'Maynard', 'Monk_Gen_1', ''])
+        self.assertEqual([t.model_id for t in tiles], ['1', '1', '1', '2'])
+
+    def test_search_picks_the_matching_variants_by_name_or_alias(self):
+        records = [Rec('1', 'npc/npc_helper_bot.model')]
+        for terms in (['maynard'], ['helper', 'maynard']):
+            self.assertEqual(self.keys(records, self.VARIANTS, terms=terms), ['1', '1@4'])
+        self.assertEqual(self.keys(records, self.VARIANTS, terms=['monk_alias']), ['1', '1@5'])
+        self.assertEqual(self.keys(records, self.VARIANTS, terms=['helper']), ['1', '1@4', '1@5'])   # the model matches
+        self.assertEqual(self.keys(records, self.VARIANTS, terms=['maynard', 'monk']), ['1'])
+
+    def test_hidden_variants_show_when_searched(self):
+        records = [Rec('1')]
+        self.assertEqual(self.keys(records, self.VARIANTS, show=False), ['1'])
+        self.assertEqual(self.keys(records, self.VARIANTS, show=False, terms=['maynard']), ['1', '1@4'])
+
+    def test_many_variants_fold_into_one_tile(self):
+        variants = {'1': [[n, f'Civilian_{n}', []] for n in range(1, 121)]}
+        tiles = g.build_tiles([Rec('1')], variants)
+        self.assertEqual(len(tiles), 2 + g.VARIANT_CAP)
+        self.assertEqual((tiles[-1].more, tiles[-1].key), (120 - g.VARIANT_CAP, None))
+        opened = g.build_tiles([Rec('1')], variants, expanded={'1'})
+        self.assertEqual((len(opened), opened[-1].more), (122, -1))
+        self.assertEqual(len(g.build_tiles([Rec('1')], variants, terms=['civilian'])), 121)   # a search shows its matches
+        few = {'1': variants['1'][:g.VARIANT_CAP + 1]}
+        self.assertFalse(any(t.more for t in g.build_tiles([Rec('1')], few)))                 # never "+1 variants"
+
+    def test_render_queue_uses_thumbnail_keys_and_skips_fold_tiles(self):
+        tiles = [g.Tile(Rec('1')), g.Tile(Rec('1'), 4, 'Maynard'), g.Tile(Rec('1'), more=3)]
+        self.assertEqual(g.render_queue(tiles, lambda key: False, 0, 3), ['1', '1@4'])
+
 if __name__ == '__main__':
     unittest.main()

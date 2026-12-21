@@ -9,6 +9,7 @@ The layout, queue and selection rules are plain functions so they run without Tk
 from __future__ import annotations
 
 from collections import OrderedDict
+from dataclasses import dataclass
 import math
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -16,8 +17,9 @@ import queue
 import re
 
 from nwo.app.theme import TOOLTIP_COLORS, color, listen, track
-from nwo.app.thumbnails import (DEFAULT_SIZE, RendererProcess, ThumbnailIndex, cache_dir)
+from nwo.app.thumbnails import (DEFAULT_SIZE, RendererProcess, ThumbnailIndex, cache_dir, variant_key)
 from nwo.app.workers import LatestWork
+from nwo.common import remember_var
 
 IMAGE_CACHE_SIZE = 300      # PhotoImages kept; the tiles on screen are a small subset
 FILTER_CAP = 2000           # largest search-result list shown when nothing is selected
@@ -27,6 +29,7 @@ RESTART_DELAY_MS = 450      # debounce for scroll and selection changes
 RESTART_MIN_SECONDS = 1.5   # never respawn faster than this
 STALL_SECONDS = 600         # one model this long without a result: the renderer is stopped and the model skipped this session
 IDLE_STOP_SECONDS = 60      # a renderer idle this long is stopped (it holds a GL context and its worker processes)
+VARIANT_CAP = 12            # variant tiles of one model before the rest fold into a "+N variants" tile
 SHIFT_MASK = 0x0001         # Tk event.state bits for a click or key
 CONTROL_MASK = 0x0004
 
@@ -174,15 +177,77 @@ def choose_records(selected, filtered, shown_ids, cap=FILTER_CAP):
     return filtered[:cap], 'filter', len(filtered)
 
 
+@dataclass(frozen=True)
+class Tile:
+    """One grid tile: a model (look 0), one of its named variants, or its fold tile (``more`` variants are folded away;
+    -1: they are all shown and the tile folds them again)."""
+    record: object
+    look: int = 0
+    variant: str = ''
+    more: int = 0
+
+    @property
+    def model_id(self):
+        return self.record.model_id
+
+    @property
+    def key(self):
+        """The thumbnail key; None for the fold tile, which has no thumbnail."""
+        return None if self.more else variant_key(self.record.model_id, self.look)
+
+
+def tile_key(item):
+    """The thumbnail key of a tile, or a model record's id."""
+    return item.key if isinstance(item, Tile) else item.model_id
+
+
+def matching_variants(variants, record, terms):
+    """(variants the search picks, whether it picked). The words the model's own path, id and actors lack pick the
+    variants whose names supply them; when it has every word, or there is no search, all variants stay. None stay
+    when no single variant supplies the missing words (the model tile alone)."""
+    own = ' '.join(str(getattr(record, name, '') or '') for name in
+                   ('archive_path', 'relative_model', 'model_id', 'search_text', 'used_by')).casefold()
+    missing = [term for term in terms if term not in own]
+    if not missing:
+        return variants, False
+    found = [row for row in variants
+             if all(term in ' '.join((row[1], *row[2])).casefold() for term in missing)]
+    return found, True
+
+
+def build_tiles(records, variants, terms=(), show=True, expanded=(), cap=VARIANT_CAP):
+    """The grid's tiles: each model, then its named variants ({model id: [[look, name, other names]]}).
+
+    Variants the search picks are always shown, also with ``show`` off. Otherwise ``show`` off leaves them out, and
+    more than ``cap`` of them (with at least two to fold) show ``cap`` and a fold tile until the model is in
+    ``expanded``."""
+    tiles = []
+    for record in records:
+        tiles.append(Tile(record))
+        rows = variants.get(record.model_id)
+        if not rows:
+            continue
+        rows, picked = matching_variants(rows, record, terms)
+        if not show and not picked:
+            continue
+        fold = 0
+        if not picked and len(rows) > cap + 1:
+            fold = -1 if record.model_id in expanded else len(rows) - cap
+        tiles += [Tile(record, look, name) for look, name, _others in (rows[:cap] if fold > 0 else rows)]
+        if fold:
+            tiles.append(Tile(record, more=fold))
+    return tiles
+
+
 def render_queue(records, is_ready, first_visible, last_visible, limit=QUEUE_LIMIT):
-    """Ids to render: missing visible tiles, then the missing ones after them, then those before."""
+    """Thumbnail keys to render: missing visible tiles, then the missing ones after them, then those before."""
     order = (list(range(first_visible, last_visible)) + list(range(last_visible, len(records)))
              + list(range(0, first_visible)))
     queued = []
     for position in order:
-        model_id = records[position].model_id
-        if not is_ready(model_id):
-            queued.append(model_id)
+        key = tile_key(records[position])
+        if key is not None and not is_ready(key):
+            queued.append(key)
             if len(queued) >= limit:
                 break
     return queued
@@ -235,6 +300,11 @@ class Gallery:
         tk, ttk = self.tk, self.ttk
         self.font = tkfont.nametofont('TkDefaultFont', root=self.app.root)
         self.records, self.kind, self.total = [], 'filter', 0
+        self.tiles = []                    # what the grid draws: the records and their variants (build_tiles)
+        self.keys, self.variant_models = set(), set()   # thumbnail keys, and models with variant or fold tiles
+        self.expanded = set()              # models whose folded variants are shown
+        self.fold_clicked = False          # the last press was on a fold tile: its double click does nothing more
+        self.show_variants_var = remember_var(self.tk.BooleanVar(master=browser.app.root, value=True), 'browser.grid_variants')
         self.base_records = []             # the current list before the Grid-only chunk/bangle filter
         self.base_kind, self.base_total = 'filter', 0
         self.ids = set()
@@ -282,6 +352,9 @@ class Gallery:
         ttk.Label(bar, textvariable=self.info_var, wraplength=520).grid(row=0, column=0, sticky='ew')
         self.hide_chunks_button = ttk.Button(bar, text='Hide chunks/bangles', command=self.toggle_chunks_bangles)
         self.hide_chunks_button.grid(row=0, column=2, padx=(2, 2))
+        self.variants_toggle = ttk.Button(bar, command=self.toggle_variants)
+        self.variants_toggle.grid(row=0, column=1, padx=(2, 2))
+        self.variants_toggle.grid_remove()   # only for a game that names variants
         self.cancel_button = ttk.Button(bar, text='Cancel', command=self.cancel_render, state='disabled')
         self.cancel_button.grid(row=0, column=3)
         self.canvas = tk.Canvas(self.frame, highlightthickness=0, takefocus=True)
@@ -309,7 +382,7 @@ class Gallery:
         self.canvas.bind('<Prior>', lambda _e: self._move(-self.columns * self._page_rows()))
         self.canvas.bind('<Next>', lambda _e: self._move(self.columns * self._page_rows()))
         self.canvas.bind('<Home>', lambda _e: self._move_to(0))
-        self.canvas.bind('<End>', lambda _e: self._move_to(len(self.records) - 1))
+        self.canvas.bind('<End>', lambda _e: self._move_to(len(self.tiles) - 1))
         self.canvas.bind('<Return>', lambda _e: self._open_current())
         self.canvas.bind('<Control-a>', lambda _e: self._select_all())
         self.canvas.bind('<Escape>', lambda _e: self._clear())
@@ -355,6 +428,8 @@ class Gallery:
         if game is None:
             self._show_message(True)
             self.records, self.ids = [], set()
+            self.tiles, self.keys, self.variant_models = [], set(), set()
+            self.expanded.clear()
             self.info_var.set('')
             self.stop_renderer()
             return
@@ -365,6 +440,7 @@ class Gallery:
             self._clear_images()
             self.live.clear()
             self.stalls.clear()
+            self.expanded.clear()
             self.index = ThumbnailIndex(cache_dir(root))
             self.stop_renderer()
             self.blocked = ''
@@ -379,7 +455,9 @@ class Gallery:
             base_ids = {getattr(r, 'model_id', None) for r in self.base_records}
             records, kind, total = choose_records(selected, app.filtered_records, base_ids)
         if len(selected) == 1:
-            self.current_id = getattr(selected[0], 'model_id', None)
+            model_id = getattr(selected[0], 'model_id', None)
+            if str(self.current_id).partition('@')[0] != model_id:
+                self.current_id = variant_key(model_id, self._shown_look(model_id))
         previous_ids = self.ids
         if kind != 'keep':
             if kind == 'filter':
@@ -393,6 +471,7 @@ class Gallery:
         hidden_total = sum(1 for r in self.base_records if self.hide_chunks_bangles and is_chunk_or_bangle(r))
         self.total = self.base_total - hidden_total
         self.ids = {r.model_id for r in self.records}
+        self._build_tiles()
         if self.ids != previous_ids:
             self.canvas.yview_moveto(0)
         if kind != 'keep' or not self.index.models:
@@ -400,6 +479,49 @@ class Gallery:
         self._describe()
         self._relayout()
         self.schedule_render()
+
+    def _build_tiles(self):
+        variants = getattr(self.app, 'variant_looks', None) or {}
+        show = self.show_variants_var.get()
+        search = getattr(self.app, 'filter_var', None)
+        terms = search.get().casefold().split() if search is not None else []
+        self.tiles = build_tiles(self.records, variants, terms, show, self.expanded)
+        self.keys = {tile.key for tile in self.tiles} - {None}
+        self.variant_models = {tile.model_id for tile in self.tiles if tile.look or tile.more}
+        if variants:
+            self.variants_toggle.configure(text='Hide variant tiles' if show else 'Show variant tiles')
+            self.variants_toggle.grid()
+        else:
+            self.variants_toggle.grid_remove()
+
+    def toggle_variants(self):
+        self.show_variants_var.set(not self.show_variants_var.get())
+        self.expanded.clear()
+        if self.proc is not None and self.mode != 'all':
+            self.stop_renderer()
+        self.invalidate()
+
+    def _toggle_fold(self, model_id):
+        self.expanded.symmetric_difference_update({model_id})
+        self._build_tiles()
+        self._describe()
+        self._relayout()
+        self.schedule_render()
+
+    def _shown_look(self, model_id):
+        """The look the 3D view shows, or is about to show, of a model (0 for one it does not show)."""
+        pending = getattr(self.browser, 'pending_look', None)
+        if pending and pending[0] == model_id:
+            return pending[1]
+        selection = getattr(self.browser, 'source_selection', None)
+        if selection and selection[1] == model_id:
+            return self.browser._look_index()
+        return 0
+
+    def _show_tile_look(self, tile):
+        """Ask the 3D view for the tile's look; a model without variant tiles keeps whatever look is chosen there."""
+        if tile.model_id in self.variant_models:
+            self.browser.show_look(tile.record, tile.look)
 
     def _load_index(self, folder):
         """Parse index.json on a worker; the previous index keeps serving until the new one arrives."""
@@ -453,7 +575,8 @@ class Gallery:
             note = 'Selected models'
         if self.blocked:
             note += f' · {self.blocked}'
-        self.info_var.set(f'{note}: {len(self.records):,} models')
+        variants = sum(1 for tile in self.tiles if tile.look)
+        self.info_var.set(f'{note}: {len(self.records):,} models' + (f', {variants:,} variants' if variants else ''))
 
     def _show_message(self, show):
         if show:
@@ -470,10 +593,11 @@ class Gallery:
         linespace = self.font.metrics('linespace')
         self.pad = max(6, linespace // 2)
         self.cell_w = self.THUMB + 2 * self.pad
-        self.cell_h = self.THUMB + linespace + 3 * self.pad
+        lines = 2 if any(tile.variant for tile in self.tiles) else 1
+        self.cell_h = self.THUMB + lines * linespace + 3 * self.pad
         width = max(self.canvas.winfo_width(), 1)
         self.columns = column_count(width, self.cell_w)
-        rows = row_count(len(self.records), self.columns)
+        rows = row_count(len(self.tiles), self.columns)
         # Centre the grid: the leftover width is split into the left margin.
         self.margin = max(0, (width - self.columns * self.cell_w) // 2)
         self.canvas.configure(scrollregion=(0, 0, width, max(rows * self.cell_h, 1)), yscrollincrement=max(1, self.cell_h // 3))
@@ -571,7 +695,7 @@ class Gallery:
         self.redraw_job = None
         canvas = self.canvas
         canvas.delete('all')
-        total = len(self.records)
+        total = len(self.tiles)
         if not total:
             return
         height = max(canvas.winfo_height(), 1)
@@ -582,25 +706,38 @@ class Gallery:
         width = self.cell_w - 2 * self.pad
         picked = set(self.app.table.selection())
         for number in range(first, last):
-            record = self.records[number]
+            tile = self.tiles[number]
+            record = tile.record
             x = self.margin + (number % self.columns) * self.cell_w
             y = (number // self.columns) * self.cell_h
-            selected = self.item_by_id.get(record.model_id) in picked
+            selected = not tile.more and self.item_by_id.get(record.model_id) in picked
+            if selected:   # one tile of a selected model: the look shown, else the model
+                look = self._shown_look(record.model_id)
+                selected = tile.look == (look if variant_key(record.model_id, look) in self.keys else 0)
             if selected:
                 canvas.create_rectangle(x + 2, y + 2, x + self.cell_w - 2, y + self.cell_h - 2, fill=accent, outline='')
-            status, _reason = self.status_of(record.model_id)
-            photo = self._photo(record.model_id) if status == 'ok' else None
             left, top = x + self.pad, y + self.pad
+            if tile.more:
+                canvas.create_rectangle(left, top, left + self.THUMB, top + self.THUMB, fill=placeholder, outline='')
+                text = f'+{tile.more:,} variants' if tile.more > 0 else 'Show fewer'
+                canvas.create_text(left + self.THUMB // 2, top + self.THUMB // 2, text=text, fill=text_colour, font=self.font)
+                canvas.create_text(left + self.THUMB // 2, top + self.THUMB + self.pad, anchor='n',
+                                   text=elide(display_name(record), self.font.measure, width), fill=muted, font=self.font)
+                continue
+            status, _reason = self.status_of(tile.key)
+            photo = self._photo(tile.key) if status == 'ok' else None
             if photo is not None:
                 canvas.create_image(left, top, anchor='nw', image=photo)
             else:
                 canvas.create_rectangle(left, top, left + self.THUMB, top + self.THUMB, fill=placeholder, outline='')
                 label = {'queued': 'queued…', 'loading': 'loading…', 'unsupported': 'unsupported', 'error': 'error'}.get(status, status)
                 if status == 'ok':
-                    label = 'unreadable' if record.model_id in self.unreadable else 'loading…'
+                    label = 'unreadable' if tile.key in self.unreadable else 'loading…'
                 canvas.create_text(left + self.THUMB // 2, top + self.THUMB // 2, text=label, fill=muted, font=self.font)
-            name = elide(display_name(record), self.font.measure, width)
-            canvas.create_text(left + self.THUMB // 2, top + self.THUMB + self.pad, anchor='n', text=name,
+            # The second line of a variant tile is its variant name, under the model name.
+            lines = [display_name(record)] + ([tile.variant] if tile.variant else [])
+            canvas.create_text(left + self.THUMB // 2, top + self.THUMB + self.pad, anchor='n', justify='center',
+                               text='\n'.join(elide(line, self.font.measure, width) for line in lines),
                                fill=color('select_fg') if selected else text_colour, font=self.font)
 
     def _schedule_redraw(self):
@@ -609,22 +746,26 @@ class Gallery:
 
     # Interaction -----------------------------------------------------------
     def _event_index(self, event):
-        if not self.records:
+        if not self.tiles:
             return None
-        return tile_at(event.x - self.margin, event.y, self._offset(), self.cell_w, self.cell_h, self.columns, len(self.records))
+        return tile_at(event.x - self.margin, event.y, self._offset(), self.cell_w, self.cell_h, self.columns, len(self.tiles))
 
     def _click(self, event):
         self.canvas.focus_set()
         self._hide_tip()
         index = self._event_index(event)
+        self.fold_clicked = index is not None and bool(self.tiles[index].more)
         if index is None:
             return
-        if event.state & SHIFT_MASK and self.anchor is not None and self.anchor < len(self.records):
+        if self.fold_clicked:
+            self._toggle_fold(self.tiles[index].model_id)
+            return
+        if event.state & SHIFT_MASK and self.anchor is not None and self.anchor < len(self.tiles):
             low, high = sorted((self.anchor, index))
             self._pick(range(low, high + 1), index, keep=bool(event.state & CONTROL_MASK))
         elif event.state & CONTROL_MASK:
             # Ctrl-click toggles one tile and leaves the rest of the selection alone.
-            item = self.item_by_id.get(self.records[index].model_id)
+            item = self.item_by_id.get(self.tiles[index].model_id)
             if item is None or not self.app.table.exists(item):
                 return
             items = set(self.app.table.selection())
@@ -632,17 +773,18 @@ class Gallery:
             self._set_items(sorted(items), index)
             self.anchor = index
         else:
+            self._show_tile_look(self.tiles[index])
             self._pick([index], index)
             self.anchor = index
 
     def _right_click(self, event):
         index = self._event_index(event)
         if index is not None:
-            self.app._model_context_menu(event, self.records[index])
+            self.app._model_context_menu(event, self.tiles[index].record)
 
     def _double_click(self, event):
         index = self._event_index(event)
-        if index is not None:
+        if index is not None and not self.fold_clicked:
             self.select(index)
             self.anchor = index
             self._open_current()
@@ -651,8 +793,8 @@ class Gallery:
         table = self.app.table
         items = []
         for number in indices:
-            item = self.item_by_id.get(self.records[number].model_id)
-            if item is not None and table.exists(item):
+            item = self.item_by_id.get(self.tiles[number].model_id)
+            if item is not None and item not in items and table.exists(item):
                 items.append(item)
         return items
 
@@ -667,10 +809,10 @@ class Gallery:
         """Make ``items`` (tree item ids) the model selection, mirror it in the tree and redraw the grid."""
         table = self.app.table
         table.selection_set(items)
-        record = self.records[focus] if 0 <= focus < len(self.records) else None
-        if record is not None:
-            self.current_id = record.model_id
-            item = self.item_by_id.get(record.model_id)
+        tile = self.tiles[focus] if 0 <= focus < len(self.tiles) else None
+        if tile is not None:
+            self.current_id = tile.key
+            item = self.item_by_id.get(tile.model_id)
             if item is not None and table.exists(item):
                 table.focus(item)
                 table.see(item)
@@ -680,7 +822,7 @@ class Gallery:
         self.redraw()
 
     def _select_all(self):
-        self._set_items(self._tile_items(range(len(self.records))), self._current_index() or 0)
+        self._set_items(self._tile_items(range(len(self.tiles))), self._current_index() or 0)
         return 'break'
 
     def _clear(self):
@@ -689,37 +831,40 @@ class Gallery:
         return 'break'
 
     def select(self, index, show=False):
-        """Select tile ``index`` in the model tree (which loads it in the 3D view)."""
-        if not 0 <= index < len(self.records):
+        """Select tile ``index`` in the model tree (which loads it in the 3D view, with the tile's look)."""
+        if not 0 <= index < len(self.tiles):
             return
-        record = self.records[index]
-        self.current_id = record.model_id
-        item = self.item_by_id.get(record.model_id)
+        tile = self.tiles[index]
+        self.current_id = tile.key or f'{tile.model_id}@fold'
+        item = self.item_by_id.get(tile.model_id)
         table = self.app.table
-        if item is not None and table.exists(item):
+        if not tile.more and item is not None and table.exists(item):
+            self._show_tile_look(tile)
             table.selection_set(item)
             table.focus(item)
             table.see(item)
         if show:
-            offset = scroll_to_show(index, self._offset(), self.canvas.winfo_height(), self.cell_h, self.columns)
-            rows = max(1, row_count(len(self.records), self.columns) * self.cell_h)
-            self.canvas.yview_moveto(offset / rows)
+            self._show(index)
         self.redraw()
 
     def _current_index(self):
-        for number, record in enumerate(self.records):
-            if record.model_id == self.current_id:
+        model_id = str(self.current_id).partition('@')[0]
+        fallback = None
+        for number, tile in enumerate(self.tiles):
+            if (tile.key or f'{tile.model_id}@fold') == self.current_id:
                 return number
-        return None
+            if fallback is None and tile.model_id == model_id:
+                fallback = number
+        return fallback
 
     def _move(self, step, extend=False):
-        if not self.records:
+        if not self.tiles:
             return 'break'
         current = self._current_index()
-        target = 0 if current is None else max(0, min(len(self.records) - 1, current + step))
+        target = 0 if current is None else max(0, min(len(self.tiles) - 1, current + step))
         if extend:
             # Shift+arrow selects from the anchor to the new tile; the anchor stays where it was.
-            anchor = self.anchor if self.anchor is not None and self.anchor < len(self.records) else (current or 0)
+            anchor = self.anchor if self.anchor is not None and self.anchor < len(self.tiles) else (current or 0)
             self.anchor = anchor
             low, high = sorted((anchor, target))
             self._pick(range(low, high + 1), target)
@@ -732,18 +877,21 @@ class Gallery:
 
     def _show(self, index):
         offset = scroll_to_show(index, self._offset(), self.canvas.winfo_height(), self.cell_h, self.columns)
-        rows = max(1, row_count(len(self.records), self.columns) * self.cell_h)
+        rows = max(1, row_count(len(self.tiles), self.columns) * self.cell_h)
         self.canvas.yview_moveto(offset / rows)
 
     def _move_to(self, target):
-        if self.records:
-            self.select(max(0, min(len(self.records) - 1, target)), show=True)
+        if self.tiles:
+            self.select(max(0, min(len(self.tiles) - 1, target)), show=True)
             self.schedule_render()
         return 'break'
 
     def _open_current(self):
         index = self._current_index()
         if index is None:
+            return 'break'
+        if self.tiles[index].more:
+            self._toggle_fold(self.tiles[index].model_id)
             return 'break'
         self.select(index)
         notebook = self.browser.notebook
@@ -762,11 +910,16 @@ class Gallery:
 
     def _show_tip(self, index, x, y):
         self.tip_job = None
-        if index >= len(self.records):
+        if index >= len(self.tiles):
             return
-        record = self.records[index]
-        status, reason = self.status_of(record.model_id)
+        tile = self.tiles[index]
+        record = tile.record
+        status, reason = ('', '') if tile.more else self.status_of(tile.key)
         lines = [display_name(record), record.archive_path, f'ID {record.model_id}']
+        if tile.variant:
+            lines.insert(1, f'Variant: {tile.variant} (look {tile.look})')
+        elif tile.more:
+            lines.append('Click to show the other variants' if tile.more > 0 else 'Click to fold the variants again')
         if used_by(record):
             lines.append('Used by: ' + ', '.join(used_by(record)))
         if status in ('unsupported', 'error'):
@@ -793,6 +946,7 @@ class Gallery:
         return self.app.source_var.get().strip()
 
     def _is_ready(self, model_id):
+        """``model_id``: a thumbnail key."""
         return model_id in self.stalls or self.status_of(model_id)[0] != 'queued'
 
     def schedule_render(self):
@@ -803,21 +957,21 @@ class Gallery:
         """Start the renderer for missing thumbnails, or re-prioritise it when the view moved."""
         import time
         self.queue_job = None
-        if self.closed or not self.records or not self.visible() or self.cache_root is None or not self._source():
+        if self.closed or not self.tiles or not self.visible() or self.cache_root is None or not self._source():
             return
         if self.index_loading:
             return   # the loaded index decides what is missing; it schedules rendering itself
         if self.blocked and self.mode != 'all':
             return
         first, last = self._visible
-        wanted = render_queue(self.records, self._is_ready, first, last)
+        wanted = render_queue(self.tiles, self._is_ready, first, last)
         if not wanted:
             return
         running = self.proc is not None and self.proc.running()
         if running:
             if self.mode == 'all':
                 return
-            visible_missing = [r.model_id for r in self.records[first:last] if not self._is_ready(r.model_id)]
+            visible_missing = [t.key for t in self.tiles[first:last] if t.key and not self._is_ready(t.key)]
             if self.idle_since is None and not needs_restart(visible_missing, self.proc_pending):
                 return   # busy, and the visible tiles are near the head of its queue
             if self.proc.send(wanted):   # the running renderer takes the new order: no new process
@@ -930,7 +1084,7 @@ class Gallery:
                 if done - self.total_done_logged >= 250:
                     self.total_done_logged = done
                     self.app._append_log(f'Thumbnails: {done:,} of {total:,}', 'muted')
-            return model_id in self.ids
+            return model_id in self.keys
         if kind == 'start':
             if not event.get('transparent') and event.get('fbo') is False:
                 self.app._append_log('Thumbnails: offscreen framebuffer unavailable, using the window back buffer '
