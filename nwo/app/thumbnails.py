@@ -749,7 +749,8 @@ def run(args) -> int:
                     continue
                 emit(event='begin', id=model_id, n=number, total=total)
                 wait_s = prefetch.wait(model_id)
-                payload = loader.load(args.source, model_id, entry['path'], 'Highest', 0, None, True)
+                # Without the visual effects: a glow can cover a small model, and the framing would follow it.
+                payload = loader.load(args.source, model_id, entry['path'], 'Highest', 0, None, True, effects=False)
                 load_s = time.perf_counter() - started
                 png, notes = render_model(view, payload, size, supersample)
                 render_s = time.perf_counter() - started - load_s
