@@ -7,6 +7,7 @@ Real-install tests read RCRA_GAME (the Rift Apart install folder) and skip witho
 import math
 import os
 import random
+import re
 import sys
 import tempfile
 import unittest
@@ -713,12 +714,47 @@ class RealLightingTests(unittest.TestCase):
             recipe = lighting.direct(GAME, cls)
             names = {n['name'] for n in recipe['nodes'] if n['op'] == 'input'}
             self.assertTrue({'L.x', 'LIGHT.r', 'normal.x', 'gloss'} <= names, cls)
-            fields = {'extra.%d' % k for k in range(len(lighting.EXTRA_FIELDS.get(cls, ())))}
-            self.assertTrue(fields <= names | {'extra.%d' % k for k in range(5)}, cls)
+            # Exactly the fields that reach the light: classes 2 to 5 read all of theirs. Class 1 also has the skin profile
+            # (extra.4), which only addresses the profile texel for transmission through the shadow-map depth (off in this
+            # light, so folded away), and the skin pass's blur scale (extra.5), which its apply program does not read.
+            count = {0: 0, 1: 4, 2: 5, 3: 5, 4: 5, 5: 5}[cls]
+            self.assertEqual({n for n in names if n.startswith('extra.')}, {'extra.%d' % k for k in range(count)}, cls)
+            self.assertFalse(names & set(lighting.PROFILE_INPUTS), cls)
             v = _inputs(random.Random(cls), cls)
             self.assertTrue(all(math.isfinite(x) for x in lighting.evaluate(recipe, v)), cls)
             dark = dict(v, **{'LIGHT.r': 0.0, 'LIGHT.g': 0.0, 'LIGHT.b': 0.0})
             self.assertEqual(lighting.evaluate(recipe, dark), [0.0, 0.0, 0.0], cls)
+
+    def test_class_1_apply_program_reads_no_blur_scale(self):
+        """Every use of the extra word in the class-1 apply program, from its load to the next write of the register."""
+        from nwo.shaders import dxbc
+        shader = dxbc.shader(lighting.programs(GAME)[1][1])
+        slot = next(b.point for b in shader.reflection.bindings if b.name == 'g_GBufExtra')
+        text = [str(i) for i in shader.program.instructions]
+        loads = [k for k, line in enumerate(text) if re.search(r'\bt%d\.' % slot, line)]
+        self.assertEqual(len(loads), 1)
+        register = re.match(r'ld (r\d+)\.([xyzw]),', text[loads[0]])
+        name, component = register.groups()
+        read = []
+        for line in text[loads[0] + 1:]:
+            opcode, operands = line.split(' ', 1)
+            target, sources = operands.split(', ', 1)
+            if re.search(r'\b%s\.[xyzw]*%s' % (name, component), sources):
+                literals = [[int(x, 16) for x in m.split(', ')] for m in re.findall(r'l\(([^)]*)\)', sources)]
+                if opcode == 'and':
+                    read.append((0, bin(literals[0][0]).count('1')))
+                elif opcode == 'ubfe':
+                    widths, offsets = literals
+                    read += [(o, w) for w, o in zip(widths, offsets) if w]
+                elif opcode == 'ushr':
+                    read.append((literals[0][0], 32 - literals[0][0]))
+                else:
+                    self.fail('unexpected use of the extra word: ' + line)
+            if re.match(r'%s\.[xyzw]*%s' % (name, component), target):
+                break
+        fields = lighting.EXTRA_FIELDS[1]
+        self.assertEqual(sorted(read), sorted(fields[:5]))
+        self.assertEqual(fields[5], (15, 3))
 
     def test_writers_store_their_class_and_extra_fields(self):
         from nwo.games.rcra import material as rmat, surface
