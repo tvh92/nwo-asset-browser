@@ -1501,6 +1501,11 @@ def validate_material(material):
 
 
 SHELL_LAYER_PROPERTY = 'rc_rcra_fur_layer'
+# Where the control map's height is 0 (a sheep's legs, ears and eyelids) every shell lies on the skin. A Cycles ray that
+# crosses a shell's transparent part there misses the skin at the same distance and passes through the body, so the
+# skin vanished. Each shell is lifted by this fraction of its own height (Displace mid level), at most 2 % of the fur
+# length: a presentation offset, not game data.
+SHELL_LIFT = 0.02
 
 
 def _fur_mesh(obj, material):
@@ -1564,7 +1569,7 @@ def build_fur_shells(entries):
                     slot.material = material
                 displace = copy.modifiers.new('Fur shell %d' % layer['layer'], 'DISPLACE')
                 displace.texture, displace.texture_coords, displace.uv_layer = height, 'UV', uv_maps[0]
-                displace.direction, displace.space, displace.mid_level = 'NORMAL', 'LOCAL', 0.0
+                displace.direction, displace.space, displace.mid_level = 'NORMAL', 'LOCAL', -SHELL_LIFT
                 displace.strength = float(layer['displace']) / scale
                 copy.modifiers.move(len(copy.modifiers) - 1, 0)   # before the armature: displaced at rest, then skinned
                 copy[SHELL_LAYER_PROPERTY] = int(layer['layer'])
