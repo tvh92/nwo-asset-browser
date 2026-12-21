@@ -93,7 +93,7 @@ class GameRecordTests(unittest.TestCase):
 
     def test_rift_apart_capabilities(self):
         self.assertEqual(RCRA.capabilities, {'models', 'textures', 'export', 'animation', 'root_motion', 'face_performances',
-                                             'layer_partners', 'vertex_animation', 'atmospheres'})
+                                             'layer_partners', 'vertex_animation', 'visual_effects', 'atmospheres'})
         self.assertTrue(RCRA.has_animation_library())
         self.assertFalse(RC2016.has_animation_library())   # 2016 finds its animsets through the scan's index
         for capability in ('levels', 'flash', 'pipeline', 'decoded_shading'):
@@ -149,13 +149,14 @@ class LoaderDispatchTests(unittest.TestCase):
         self.assertEqual(entry['decoded']['_archive_path'], 'a.model')
 
     def test_rift_apart_decode_goes_to_its_model_decoder(self):
-        with patch('nwo.games.rcra.model.decode_for_viewer', return_value=('decoded', b'data')) as decode, \
+        decoded = dict(looks=[], look_groups=[])
+        with patch('nwo.games.rcra.model.decode_for_viewer', return_value=(decoded, b'data')) as decode, \
                 patch('nwo.games.rcra.effects.attach') as attach:
-            self.assertEqual(RCRA.decode_model('source', 'id', 'a.model', True), ('decoded', b'data'))
-            attach.assert_called_once_with('source', 'decoded', b'data', 'a.model', as_arrays=True, facing_view=True)
+            self.assertEqual(RCRA.decode_model('source', 'id', 'a.model', True), (decoded, b'data'))
+            attach.assert_called_once_with('source', decoded, b'data', 'a.model', as_arrays=True, facing_view=True)
             attach.reset_mock()
             RCRA.decode_model('source', 'id', 'a.model', False)   # the export decode: lists, no view-facing nodes
-            attach.assert_called_once_with('source', 'decoded', b'data', 'a.model', as_arrays=False, facing_view=False)
+            attach.assert_called_once_with('source', decoded, b'data', 'a.model', as_arrays=False, facing_view=False)
         self.assertEqual(decode.call_count, 2)
         decode.assert_called_with('source', 'id', 'a.model', False)
 

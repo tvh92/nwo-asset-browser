@@ -77,6 +77,7 @@ class ExportOptions:
     performances: bool = False       # also the face performances (voice-line lip sync; Rift Apart)
     layer_bases: bool = False        # additive layers over their first partner clip (layer_partners; Rift Apart)
     vertex_animation: bool = False   # bake vertex-program motion over shader time as morph-target frames (Rift Apart)
+    effects: bool = True             # the meshes of the model's visual effects: glows, thrusters (Rift Apart)
     scene: bool = False              # the .blend as a render-ready scene: review lighting, HDRI, camera, Render Region
     atmosphere: str = ''             # with scene: a Rift Apart atmosphere asset lights it instead (games.rcra.atmosphere)
     key_elevation: float = 0.0       # with atmosphere: the key light's elevation in degrees (0: the atmosphere's own)
@@ -92,6 +93,8 @@ class ExportOptions:
                 d.pop(name)
         if d['skeleton']:   # the default is left out, so keys of exports that predate the option still match
             d.pop('skeleton')
+        if d['effects']:
+            d.pop('effects')
         return d   # 'attachments' stays in the key: exports that predate it left the parts as separate models
 
 
@@ -447,10 +450,14 @@ def root_shift(part_rows, body_indices, body_worlds, tolerance=1e-3):
     return shifts[0]
 
 
-def selected_meshes(decoded, lod, look):
+def selected_meshes(decoded, lod, look, effects=True):
     from nwo.formats.native_model import _selected_meshes
     chosen = set(_selected_meshes(decoded['looks'], decoded['mesh_record_count'], lod, look))
-    return [m for m in decoded['meshes'] if m['index'] in chosen]
+    meshes = [m for m in decoded['meshes'] if m['index'] in chosen]
+    if effects:
+        return meshes
+    from nwo.viewer.loader import without_effects
+    return without_effects(decoded, meshes)
 
 
 CHUNK_LOOK = re.compile(r'(?:^|_)chunks?(?:_|\d|$)', re.IGNORECASE)   # a broken piece (geo_armor1_chunk), not a variant
@@ -459,12 +466,13 @@ CHUNK_LOOK = re.compile(r'(?:^|_)chunks?(?:_|\d|$)', re.IGNORECASE)   # a broken
 def variant_looks(looks, lod='Highest'):
     """[(index, name)] of the looks an export can offer as versions of one model (the puffer fish's Default and blizar):
     those with geometry at ``lod`` ('Highest' or 'Lowest'), each with a mesh set no earlier look has (a look that repeats
-    the default's meshes exports the same model), leaving out broken pieces (names with 'chunk'). [] for 'All', which
-    exports every mesh whatever the look."""
+    the default's meshes exports the same model), leaving out broken pieces (names with 'chunk'). The game's own variants
+    (``members``) come right after the default, before the single looks they are made of. [] for 'All', which exports
+    every mesh whatever the look."""
     if lod not in ('Highest', 'Lowest'):
         return []
     found, seen = [], set()
-    for look in looks:
+    for look in sorted(looks, key=lambda look: (look['index'] != 0, not look.get('members'))):
         active = [level for level in look['lods'] if level['count']]
         if not active:
             continue
@@ -999,7 +1007,7 @@ class ModelExporter:
             self._check()
         if options.performances and load_animation and library is not None and library.rows:
             library = library.with_performances()
-        meshes = selected_meshes(decoded, options.lod, options.look)
+        meshes = selected_meshes(decoded, options.lod, options.look, options.effects)
         # Blend shapes (Rift Apart, rcra.model.attach_shapes): morph targets named in the model's shape order.
         shapes = [shape['name'] or f"shape_{shape['hash']:08X}" for shape in decoded.get('shapes') or ()]
         if shapes and any(mesh.get('morphs') for mesh in meshes):
@@ -1251,7 +1259,7 @@ class ModelExporter:
                     notes.append(f"Attach part {name} skipped: its skeleton is not the body's with a moved root.")
                     continue
                 cached = self.loader._decode(archive, ids[0], path, 'export', self.texture_cache)['decoded']
-                meshes = selected_meshes(cached, options.lod, options.look)
+                meshes = selected_meshes(cached, options.lod, options.look, options.effects)
                 remap = np.array([body_joint[h] for h in joints], np.uint16)
                 part_materials = {m.get('index', i): m for i, m in enumerate(cached['materials'])}
                 made = []

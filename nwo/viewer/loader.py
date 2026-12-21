@@ -198,10 +198,24 @@ def _effect_preview(archive, data, source_path=''):
         return None
 
 
-def mesh_payload(decoded, lod='Highest', look=0):
+def effect_meshes(decoded, meshes):
+    """The visual-effect meshes among ``meshes``: a decoder adds them after the model's own mesh records and lists the
+    effects in ``decoded['effects']`` (Rift Apart, rcra.effects.attach)."""
+    return [m for m in meshes if m['index']>=decoded['mesh_record_count']] if decoded.get('effects') else []
+
+
+def without_effects(decoded, meshes):
+    """``meshes`` without the visual-effect meshes; unchanged when nothing else would be left to draw."""
+    left_out={m['index'] for m in effect_meshes(decoded,meshes)}
+    return [m for m in meshes if m['index'] not in left_out] or meshes
+
+
+def mesh_payload(decoded, lod='Highest', look=0, effects=True):
     from nwo.formats.native_model import _selected_meshes
     selected=set(_selected_meshes(decoded['looks'],decoded['mesh_record_count'],lod,look))
     chosen=[m for m in decoded['meshes'] if m['index'] in selected]
+    if not effects:
+        chosen=without_effects(decoded,chosen);selected={m['index'] for m in chosen}
     if chosen and all(isinstance(m['positions'],np.ndarray) for m in chosen):
         return _mesh_payload_arrays(decoded,chosen,selected)
     vertices,normals,raw_vectors,triangles,uvs,batches=[],[],[],[],[],[]
@@ -534,12 +548,14 @@ class SourcePreviewLoader:
     PURPOSES = ('view', 'export')
 
     def load(self, source_root, model_id, source_path, lod='Highest', look=0, output_root=None, defer_animation=False, purpose='view',
-             borrowed=False, defer_materials=False):
+             borrowed=False, defer_materials=False, effects=True):
         """Payload for the viewport. With ``defer_animation`` a skinned model returns at once
         with ``animation_pending=True`` and no clips; call ``load_animation`` (another worker)
         to build its clip library. With ``defer_materials`` a model whose materials are not loaded yet returns its geometry
         with ``materials_pending=True`` and no textures (the viewport draws its neutral preview); call ``load_materials``
         (another worker) for them.
+
+        ``effects=False`` leaves out the visual-effect meshes; ``effect_meshes`` counts those the look has either way.
 
         ``purpose='export'`` decodes geometry, skeleton and material paths only (list-valued
         meshes, as export.models.mesh_arrays reads them): no viewer textures, texture list,
@@ -548,7 +564,7 @@ class SourcePreviewLoader:
         """
         if purpose not in self.PURPOSES:raise ValueError('Unknown load purpose: '+str(purpose))
         return self._load(source_root, model_id, source_path, lod, look, output_root, defer_animation, purpose, borrowed,
-                          defer_materials)
+                          defer_materials, effects)
 
     def load_animation(self, source_root, model_id, source_path, output_root=None, borrowed=False):
         """Build (or reuse) the selected model's clip library: {model_id, source_path, clips, clip_notes, animsets,
@@ -801,7 +817,7 @@ class SourcePreviewLoader:
                     effect_preview=current.get('effect_preview'),materials=self._material_rows(current))
 
     def _load(self, source_root, model_id, source_path, lod, look, output_root, defer_animation=False, purpose='view',
-              borrowed=False, defer_materials=False):
+              borrowed=False, defer_materials=False, effects=True):
         # self.lock covers loader state only; the decode, texture reads and viewport arrays run
         # outside it so clip, pose and texture-list calls are not queued behind a model decode.
         with self.lock:
@@ -849,7 +865,10 @@ class SourcePreviewLoader:
             info.update(purpose='export',materials=[dict(index=m.get('index',i),name=m.get('name'),path=m.get('path'))
                                                     for i,m in enumerate(current['materials'])])
             return info
-        result=mesh_payload(current,lod,look)
+        result=mesh_payload(current,lod,look,effects)
+        from nwo.formats.native_model import _selected_meshes
+        shown=set(_selected_meshes(current['looks'],current['mesh_record_count'],lod,look))
+        result['effect_meshes']=len(effect_meshes(current,[m for m in current['meshes'] if m['index'] in shown]))
         result.update(info,textures=current['textures'],texture_list=current['texture_list'],
             effect_preview=current.get('effect_preview'),materials=self._material_rows(current),
             materials_pending=current['materials_pending'],

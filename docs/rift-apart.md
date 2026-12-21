@@ -261,6 +261,10 @@ skinned mesh:
 
 **Look names** (`looks[i]['name']`): every model names its looks. All 11,387 have `Default` as look 0. The others name alternative mesh sets: `base`, `topiary`, `pristine` and `damaged` pairs, `coll` (collision geometry), `skeleton`, and the `_chunk` pieces of breakable models. The model view's Look box shows `index: name`.
 
+**Variants** (section `0x4CCEA4AD`, `look_groups`): the game's named versions of a model, each a list of looks shown together. The section is a u8 count, one 24-byte record per group (u64 byte offset of its look indices, u64 index count, u32 name hash, u32 name pointer), then the u16 look indices; offsets count from byte 1. It reads on all 11,387 models. The first group is always `Default`, and it shows the same meshes as look 0. 79 models name further groups: enemy ranks and loadouts (`Melee_V3`, `Thug_Jetpack`, `Pirate_Shield`), weapon upgrades (`V5_Group`), and the characters of a shared model (`Maynard`, `Monk_Gen_1`, the civilians).
+
+`rcra.model.with_variants` appends each group that no single look already shows as a look of its own (305 in 55 models), after the look table's indices and with `members` naming its looks, so the Look box, the exports and the group .blend take it like any look. Its LODs hold every member's meshes; a member that starts at a lower LOD shows that one from the top (5 members; inferred). A group that repeats a look only lends it its name (`variant_names`), and one named like a look becomes `<name>_group`, so the two exports keep separate folders. Which variant an actor shows is not read.
+
 ### Locators
 
 `decode_model` returns `locators`: the named attach points of section `0x9F614FAB` (580 models, 10,126 locators, every name `igLoc_…`).

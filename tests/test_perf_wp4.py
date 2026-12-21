@@ -96,6 +96,8 @@ class RowUpdateTests(unittest.TestCase):
         t.output_var = types.SimpleNamespace(get=lambda: "")
         t.table = types.SimpleNamespace(exists=lambda i: True, item=lambda i, **kw: t.calls.append((i, kw)))
         t._record_status = lambda r, o: ("PREVIOUS", "why")
+        t.variant_names = {"named": ["V5"]}
+        t._used_by_text = lambda r: WINDOW._used_by_text(t, r)
         t._coalesce_refresh = lambda: setattr(t, "coalesced", t.coalesced + 1)
         return t
 
@@ -108,6 +110,12 @@ class RowUpdateTests(unittest.TestCase):
         self.assertEqual(t.coalesced, 0)
         self.assertIs(t.item_by_record["model-0"], r)
         self.assertEqual(t.calls, [("model-0", {"values": ("u", "id", "PREVIOUS", "why")})])
+
+    def test_used_by_column_names_variants_when_no_actor_does(self):
+        record = lambda key, used="": appmain.PipelineModelCandidate(key, "a.model", used_by=used)   # noqa: E731
+        t = self.stub()
+        self.assertEqual([t._used_by_text(r) for r in (record("named"), record("named", "actor"), record("other"), object())],
+                         ["Variants: V5", "actor", "", ""])
 
     def test_fallbacks(self):
         for kw in ({"state_filter": "READY"}, {"present": False}):

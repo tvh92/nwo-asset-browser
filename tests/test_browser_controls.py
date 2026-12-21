@@ -15,6 +15,14 @@ class BrowserControlsTest(unittest.TestCase):
     def test_differing_lods_show_the_choice(self):
         self.assertTrue(lod_choices_differ(looks([0, 1], [2], [], []), 3))
 
+    def test_variants_are_listed_after_the_default_and_explained(self):
+        from nwo.app.browser import look_choices, variant_lines
+        rows = [dict(index=0, name='Default', variant_names=['V1_Group']), dict(index=1, name='base'),
+                dict(index=2, name='V5'), dict(index=3, name='V5_Group', members=[1, 2])]
+        self.assertEqual(look_choices(rows), ['0: Default', '3: V5_Group (variant)', '1: base', '2: V5'])
+        self.assertEqual(variant_lines(rows)[1:], ['  V5_Group (look 3): base, V5', '  V1_Group: same as Default (look 0)'])
+        self.assertEqual(variant_lines(rows[1:3]), [])
+
     def test_bad_look_index_is_not_a_choice(self):
         self.assertFalse(lod_choices_differ(looks([0]), 1, look=5))
 

@@ -24,9 +24,25 @@ FOLDER_MIN, TABLE_MIN = 160, 300   # narrowest folder tree and model list when t
 
 
 def look_label(look, index=0):
-    """'index: name' of a look row, or the index alone when the model does not name it."""
+    """'index: name' of a look row, or the index alone when the model does not name it; a variant the game makes of
+    several looks says so."""
     index = look.get('index', index)
-    return f"{index}: {look['name']}" if look.get('name') else str(index)
+    return (f"{index}: {look['name']}" if look.get('name') else str(index)) + (' (variant)' if look.get('members') else '')
+
+
+def look_choices(looks):
+    """The Look box's entries: the default look, the game's variants, then the single looks."""
+    return [look_label(look) for look in sorted(looks, key=lambda look: (look['index'] != 0, not look.get('members')))]
+
+
+def variant_lines(looks):
+    """Details lines of the variants the game names: the looks each one shows, or the look it is the same as."""
+    name = lambda look: look.get('name') or f"look {look['index']}"   # noqa: E731
+    rows = [f"  {name(look)} (look {look['index']}): " + ', '.join(name(looks[i]) for i in look['members'])
+            for look in looks if look.get('members')]
+    rows += [f"  {', '.join(look['variant_names'])}: same as {name(look)} (look {look['index']})"
+             for look in looks if look.get('variant_names')]
+    return ['Variants the game names, and the looks each one shows:', *rows] if rows else []
 
 
 def source_details(payload, used_by='', native_translation=True):
@@ -39,10 +55,12 @@ def source_details(payload, used_by='', native_translation=True):
     looks = payload.get('looks') or []
     look = payload.get('look', 0)
     shown = look_label(looks[look], look) if isinstance(look, int) and 0 <= look < len(looks) else look
-    lines.append(f"Meshes: {payload.get('mesh_record_count', '?')} in the file · {len(looks)} looks · "
+    lines.append(f"Meshes: {payload.get('mesh_record_count', '?')} in the file · "
+                 f"{sum(not r.get('members') for r in looks)} looks · "
                  f"showing look {shown}, {payload.get('lod', 'Highest')} LOD: "
                  f"{len(payload.get('selected_mesh_indices') or [])} meshes, "
                  f"{len(payload['vertices']):,} vertices, {len(payload['triangles']):,} triangles")
+    lines += variant_lines(looks)
     locators = payload.get('locators') or []
     if locators:
         named = [m['name'] + (f" (on {m.get('joint_name') or 'joint %d' % m['joint']})" if m.get('joint') is not None else '')
@@ -388,7 +406,7 @@ class AssetBrowser:
         self.source_row=lodrow=ttk.Frame(side);lodrow.grid(row=1,column=0,sticky='ew',pady=(0,4))
         self.native_look=self.tk.StringVar(value='0')
         self.native_look_label=ttk.Label(lodrow,text='Look')
-        self.native_look_box=ttk.Combobox(lodrow,textvariable=self.native_look,values=(),state='disabled',width=18)
+        self.native_look_box=ttk.Combobox(lodrow,textvariable=self.native_look,values=(),state='disabled',width=24)
         self.native_look_box.bind('<<ComboboxSelected>>',lambda _e:self._reload_source())
         self.native_lod=self.tk.StringVar(value='Highest')
         self.native_lod_label=ttk.Label(lodrow,text='LOD')
@@ -397,7 +415,8 @@ class AssetBrowser:
         self.native_lod_box.pack(side='left',padx=4)
         self.native_lod_box.bind('<<ComboboxSelected>>',lambda _e:self._reload_source())
         tip("Detail level of the meshes shown. Highest and Lowest use the model's own LOD membership; All also draws meshes no look references (a diagnostic).\nOnly shown for models whose LODs differ.",self.native_lod_box)
-        tip('Source look: a model can hold several alternative mesh sets. Only shown when it does.',self.native_look_label,self.native_look_box)
+        tip('Source look: a model can hold several alternative mesh sets. Only shown when it does.\nA (variant) is a version the game '
+            'names and builds from several looks, such as an enemy rank, a weapon upgrade or one character of a shared model.',self.native_look_label,self.native_look_box)
         lodrow.grid_remove()
         # Shading: lighting, then the tonemap that turns its output into screen colours.
         self.lighting_var=remember_var(self.tk.StringVar(value='Shared HDRI'),'model.lighting',self.viewport.LIGHTINGS)
@@ -455,6 +474,11 @@ class AssetBrowser:
         self.vertex_motion_var=remember_var(self.tk.BooleanVar(value=False),'model.vertex_animation')
         self.vertex_motion_check=ttk.Checkbutton(materials,text='Vertex animation',variable=self.vertex_motion_var,
                                                  command=self._vertex_motion_changed)
+        self.effects_var=remember_var(self.tk.BooleanVar(value=True),'model.visual_effects')
+        self.effects_check=ttk.Checkbutton(materials,text='Visual effects',variable=self.effects_var,command=self._reload_source)
+        tip('Draw the effects the model starts by itself: glows, thrusters, holograms (Rift Apart). They are still frames and can '
+            'cover a small model. Off shows, and frames, the model alone. Exports have their own choice in Options…\n'
+            'Shown only for models with such effects.',self.effects_check)
         self.motion_work=LatestWork();self.motion_job=None;self.motion_busy=False;self.motion_start=0.0
         tip('Play the vertex programs that move this model\'s vertices over time (crowds and other vertex-animation '
             'textures, flags, wind sway, rotating parts) on the shader clock, from time 0. The 3D view shows the newest '
@@ -796,6 +820,7 @@ class AssetBrowser:
         self.clip_list_work.submit(lambda:None)   # drop the previous model's pending clip list
         self.material_work.submit(lambda:None)    # and its materials
         self.source_output_root=self._output_root()
+        self.draw_effects=bool(self.effects_var.get())   # read here: the worker never touches Tk
         self.source_work.submit(self._load_geometry,source_root,model_id,source_path,'Highest',0,self.source_output_root)
 
     def _output_root(self):
@@ -811,11 +836,12 @@ class AssetBrowser:
         self.clip_list_work.submit(lambda:None)
         self.material_work.submit(lambda:None)
         self.source_output_root=self._output_root()
+        self.draw_effects=bool(self.effects_var.get())   # read here: the worker never touches Tk
         self.source_work.submit(self._load_geometry,root,ident,path,self.native_lod.get(),self._look_index(),self.source_output_root)
 
     def _load_geometry(self,root,ident,path,lod,look,output_root):
         """The source worker's load: geometry first; animations and materials follow on their own workers."""
-        return self.source_loader.load(root,ident,path,lod,look,output_root,True,defer_materials=True)
+        return self.source_loader.load(root,ident,path,lod,look,output_root,True,defer_materials=True,effects=self.draw_effects)
 
     def _model_info_text(self,pending=False):
         notes=[self.viewport.shading_error,getattr(self.viewport,'shading_warning','')]
@@ -1322,7 +1348,7 @@ class AssetBrowser:
         look=self._look_index()
         multi_look=len(looks)>1
         lod=lod_choices_differ(looks,payload.get('mesh_record_count',0),look) if looks else False
-        self.native_look_box.configure(values=[look_label(r) for r in looks],state='readonly' if multi_look else 'disabled')
+        self.native_look_box.configure(values=look_choices(looks),state='readonly' if multi_look else 'disabled')
         if multi_look and look<len(looks):self.native_look.set(look_label(looks[look]))
         self.native_lod_box.configure(state='readonly' if lod else 'disabled')
         for widget in (self.native_look_label,self.native_look_box):
@@ -1334,9 +1360,11 @@ class AssetBrowser:
         if self.native_applicable:self.native_check.grid(row=0,column=0,sticky='w')
         if self.experimental_applicable:self.experimental_check.grid(row=0,column=1,sticky='w',padx=(8,0))
         motion=payload.get('vertex_motion') is not None
-        self.vertex_motion_check.grid(row=1,column=0,columnspan=2,sticky='w') if motion else self.vertex_motion_check.grid_remove()
+        self.vertex_motion_check.grid(row=1,column=0,sticky='w') if motion else self.vertex_motion_check.grid_remove()
         self._vertex_motion_changed()
-        applicable=self.native_applicable or self.experimental_applicable or motion
+        effects=bool(payload.get('effect_meshes'))
+        self.effects_check.grid(row=1,column=1,sticky='w',padx=(8,0)) if effects else self.effects_check.grid_remove()
+        applicable=self.native_applicable or self.experimental_applicable or motion or effects
         self.materials_group.grid() if applicable else self.materials_group.grid_remove()
         # A toggle that is hidden must not keep changing the picture.
         self.viewport.set_experimental_materials(self.experimental_applicable and self.experimental_materials_var.get())

@@ -77,7 +77,8 @@ HELP = {
     "looks": ("A model can hold several looks: other versions of it (the puffer fish's blizar colours, a robot or "
               "skeleton version) or parts the game shows on their own. When a selected model has more than one, a list "
               "opens before the export to tick the looks to export: each becomes its own model named after the look "
-              "(enm_puffer_fish_ps4_blizar), and joins the group .blend. The default look starts ticked, and so does the "
+              "(enm_puffer_fish_ps4_blizar), and joins the group .blend. Versions the game itself builds from several "
+              "looks (enemy ranks, weapon upgrades, the characters of a shared model) are listed first. The default look starts ticked, and so does the "
               "look the 3D view shows.\n\nUnticked, only the default look is exported. Not for the LOD All, which "
               "exports every mesh."),
     "game_tonemap": ("Blender Scene only. Shows the render through the game's own exposure and tone curve (from a "
@@ -101,6 +102,8 @@ HELP = {
                           "speaks for, one clip per line (Ratchet has 1,535). Each moves the jaw, teeth and tongue on "
                           "the rest pose, and the lips through the model's blend shapes (morph targets).\n\nRift Apart "
                           "only. Only applies with Include animations and Skeleton on."),
+    "visual_effects": ("Also export the still frame of the effects the model starts by itself (glows, thrusters, holograms), as "
+                       "the 3D view draws them. They can be much larger than the model; untick this for the model alone."),
     "vertex_animation": ("Some materials move their vertices over time with their own vertex program: crowds and other "
                          "vertex-animation textures, flags, wind sway, rotating parts. On, 4 seconds of that motion "
                          "are baked at 15 frames a second: one morph target (shape key) per frame and an animation "
@@ -132,6 +135,8 @@ HELP = {
     "filter": (
         "Search by file name, folder, asset ID, or the actor/animset that uses the model "
         "(for example 'hydro harvester' or 'enm_'). Several words must all match.\n\n"
+        "Rift Apart models also match the variants the game names inside them (for example 'maynard' or "
+        "'thug_jetpack'); pick the variant in the 3D view's Look box.\n\n"
         "Numbered rc1 mobys (moby-1964 etc.) have no name in the game data; where a named "
         "actor uses one, it shows in the 'Used by' column and is searchable."),
     "folder_tree": (
@@ -240,6 +245,7 @@ class AssetBrowserApp:
         self._restore_window()
         self.events: queue.Queue[tuple[str, dict[str, object]]] = queue.Queue()
         self.records: list[ModelCandidate | PipelineModelCandidate] = []
+        self.variant_names: dict[str, list[str]] = {}   # model id -> the variants the game names inside it (Game.variant_names)
         self.filtered_records: list[ModelCandidate | PipelineModelCandidate] = []
         self.runner: BatchRunner | PipelineBatchRunner | None = None
         self.worker: threading.Thread | None = None
@@ -292,6 +298,7 @@ class AssetBrowserApp:
         self.export_faces_var = remember_var(tk.BooleanVar(value=False), "export.face_performances")
         self.export_layers_var = remember_var(tk.BooleanVar(value=False), "export.layer_bases")
         self.export_vertex_var = remember_var(tk.BooleanVar(value=False), "export.vertex_animation")
+        self.export_effects_var = remember_var(tk.BooleanVar(value=True), "export.visual_effects")
         self.export_skeleton_var = remember_var(tk.BooleanVar(value=True), "export.skeleton")
         self.export_attachments_var = remember_var(tk.BooleanVar(value=True), "export.attachments")
         self.export_lod_var = remember_var(tk.StringVar(value="Highest"), "export.lod", ("Highest", "Lowest", "All"))
@@ -605,6 +612,9 @@ class AssetBrowserApp:
                                             variable=self.export_vertex_var)
         self.vertex_check.grid(row=11, column=0, columnspan=3, sticky="w", pady=(6, 2))
         self._gate("vertex_animation", HELP["vertex_animation"], self.vertex_check, None)
+        self.effects_check = ttk.Checkbutton(include, text="Visual effects (glows, thrusters, holograms)", variable=self.export_effects_var)
+        self.effects_check.grid(row=13, column=0, columnspan=3, sticky="w", pady=(6, 2))
+        self._gate("visual_effects", HELP["visual_effects"], self.effects_check, None)
         picker = ttk.Frame(include)
         picker.grid(row=8, column=0, columnspan=3, sticky="w", padx=(22, 0))
         self.picker_check = ttk.Checkbutton(picker, text="Animation picker: ask which clips to export when a model has more than",
@@ -682,7 +692,7 @@ class AssetBrowserApp:
 
         for variable in (*self.export_format_vars.values(), self.export_textures_var, self.export_dds_var,
                          self.export_animations_var, self.export_cutscenes_var, self.export_root_motion_var, self.export_faces_var,
-                         self.export_layers_var, self.export_vertex_var, self.export_skeleton_var, self.export_attachments_var,
+                         self.export_layers_var, self.export_vertex_var, self.export_effects_var, self.export_skeleton_var, self.export_attachments_var,
                          self.export_lod_var, self.blend_scene_var, self.backend_var, self.group_blend_var, self.picker_var):
             variable.trace_add("write", lambda *_args: self._options_changed())
         self._options_changed()
@@ -815,6 +825,7 @@ class AssetBrowserApp:
         self.root_motion_check.configure(state="normal" if animated and self._game_has("root_motion") else "disabled")
         self.faces_check.configure(state="normal" if animated and self._game_has("face_performances") else "disabled")
         self.layers_check.configure(state="normal" if animated and self._game_has("layer_partners") else "disabled")
+        self.effects_check.configure(state="normal" if pipeline and not research_blend and self._game_has("visual_effects") else "disabled")
         self.vertex_check.configure(state="normal" if pipeline and not research_blend and self._game_has("vertex_animation") else "disabled")
         # Looks are exported by the portable export only, and the LOD All already holds every look's meshes.
         self.look_picker_check.configure(state="normal" if pipeline and not research_blend
@@ -874,6 +885,7 @@ class AssetBrowserApp:
                              root_motion=animations and self._game_has("root_motion") and self.export_root_motion_var.get(),
                              performances=animations and self._game_has("face_performances") and self.export_faces_var.get(),
                              layer_bases=animations and self._game_has("layer_partners") and self.export_layers_var.get(),
+                             effects=self.export_effects_var.get(),
                              vertex_animation=self._game_has("vertex_animation") and self.export_vertex_var.get())
 
     def _path_row(self, parent, row: int, label: str, variable, command, tooltip: str) -> None:
@@ -1099,6 +1111,13 @@ class AssetBrowserApp:
         except Exception as error:
             self.events.put(("scan_error", {"message": str(error) or type(error).__name__}))
 
+    def _variant_names_worker(self, game, source: str) -> None:
+        """Read the variant names the search matches; the list is already usable without them."""
+        try:
+            self.events.put(("variant_names", {"source": source, "names": game.variant_names(Path(source))}))
+        except Exception as error:
+            self.events.put(("log", {"level": "error", "message": f"Variant names not read, so the search leaves them out: {error}"}))
+
     def _pipeline_scan_worker(self, source: Path, output: Path, python: Path, blender: Path) -> None:
         try:
             scanner = PipelineIndexScanner(source, output, python, blender)
@@ -1134,7 +1153,8 @@ class AssetBrowserApp:
                 continue
             is_pipeline = isinstance(record, PipelineModelCandidate)
             relative_model = record.archive_path if is_pipeline else record.relative_model
-            haystack = (relative_model + (" " + record.model_id + " " + record.search_text if is_pipeline
+            haystack = (relative_model + (" ".join(("", record.model_id, record.search_text,
+                                                    *self.variant_names.get(record.model_id, ()))) if is_pipeline
                         else " " + (record.relative_animset or ""))).casefold()
             if terms and not all(term in haystack for term in terms):
                 continue
@@ -1176,7 +1196,7 @@ class AssetBrowserApp:
                 self.item_by_record[item] = record
                 self.item_by_path[self._record_path(record)] = item
                 self.table.insert("", "end", iid=item, text=Path(self._record_path(record)).stem, values=(
-                    record.used_by if isinstance(record, PipelineModelCandidate) else "",
+                    self._used_by_text(record),
                     record.model_id if isinstance(record, PipelineModelCandidate) else record.relative_animset or "—",
                     state,
                     reason,
@@ -1282,8 +1302,15 @@ class AssetBrowserApp:
         state, reason = self._record_status(record, output)
         self.item_by_record[item] = record
         is_pipeline = isinstance(record, PipelineModelCandidate)
-        self.table.item(item, values=(record.used_by if is_pipeline else "",
+        self.table.item(item, values=(self._used_by_text(record),
                                       record.model_id if is_pipeline else record.relative_animset or "—", state, reason))
+
+    def _used_by_text(self, record) -> str:
+        """The Used by column: the actors that use the model, else the variants the game names inside it."""
+        if not isinstance(record, PipelineModelCandidate):
+            return ""
+        names = self.variant_names.get(record.model_id)
+        return record.used_by or ("Variants: " + ", ".join(names) if names else "")
 
     def toggle_expand_all(self) -> None:
         # Cycles expanded -> collapsed -> expanded; the first press from auto opens everything.
@@ -1998,6 +2025,7 @@ class AssetBrowserApp:
                 self.progress_var.set(f"{phase}… {fraction:.0%}")
         elif kind == "scan_done":
             self.records = values["records"]  # type: ignore[assignment]
+            self.variant_names = {}
             # A selection kept from before the scan holds only models the new list still has, as its new records.
             current = {self._record_key(record): record for record in self.records}
             self.selected_map = {key: current[key] for key in self.selected_map if key in current}
@@ -2007,12 +2035,23 @@ class AssetBrowserApp:
             self.refresh_table()
             if not self._game_has("pipeline"):
                 self._append_log(f"{self.game.title} model list ready: {len(self.records)} model(s)", "success")
+                threading.Thread(target=self._variant_names_worker, args=(self.game, self.source_var.get().strip()),
+                                 daemon=True).start()
             elif self._pipeline_backend():
                 note = " (archive and index unchanged since the last scan; reused it)" if values.get("reused") else ""
                 self._append_log(f"Pipeline index ready: {len(self.records)} model(s){note}", "success")
             else:
                 paired = sum(isinstance(record, ModelCandidate) and record.animset is not None for record in self.records)
                 self._append_log(f"Scan complete: {len(self.records)} model(s), {paired} exact animset pair(s)", "success")
+        elif kind == "variant_names":
+            if values["names"] and values["source"] == self.source_var.get().strip():
+                self.variant_names = values["names"]
+                if self.filter_var.get().strip():
+                    self._coalesce_refresh()   # the search may match more models now
+                else:   # the same rows: fill their column in place, so the list keeps its scroll position
+                    for item, record in self.item_by_record.items():
+                        if getattr(record, "model_id", None) in self.variant_names:
+                            self.table.set(item, "model", self._used_by_text(record))
         elif kind == "game_detected":
             self._set_busy()
             if values["source"] != self.source_var.get().strip():

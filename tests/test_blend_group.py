@@ -120,6 +120,20 @@ class LookTests(unittest.TestCase):
         self.assertEqual(variant_looks(looks, 'Lowest'), [(0, 'Default'), (2, 'robot'), (5, 'blizar')])
         self.assertEqual(variant_looks(looks, 'All'), [])
 
+    def test_the_games_variants_come_before_their_parts(self):
+        looks = [self.look(0, 'Default', [0]), self.look(1, 'legs', [1]), self.look(2, 'gun', [2]),
+                 dict(self.look(3, 'Shooter', [1, 2]), members=[1, 2])]
+        self.assertEqual(variant_looks(looks), [(0, 'Default'), (3, 'Shooter'), (1, 'legs'), (2, 'gun')])
+
+    def test_effects_can_be_left_out_unless_they_are_all_there_is(self):
+        from nwo.export.models import selected_meshes
+        decoded = dict(looks=[self.look(0, 'Default', [0, 1, 2]), self.look(1, 'glow', [2])], mesh_record_count=2,
+                       meshes=[dict(index=i) for i in range(3)], effects=[dict(effect='thruster')])
+        shown = lambda look, effects: [m['index'] for m in selected_meshes(decoded, 'Highest', look, effects)]   # noqa: E731
+        self.assertEqual((shown(0, True), shown(0, False), shown(1, False)), ([0, 1, 2], [0, 1], [2]))
+        self.assertNotIn('effects', ExportOptions().key())   # keys of earlier exports still match
+        self.assertIs(ExportOptions(effects=False).key()['effects'], False)
+
     def test_the_export_folder_carries_the_look(self):
         with tempfile.TemporaryDirectory() as tmp:
             exporter = ModelExporter(tmp, tmp)

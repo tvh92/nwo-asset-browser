@@ -15,14 +15,14 @@ from typing import Callable, Mapping
 # What a game may offer. The UI disables a tab or control whose capability the current game lacks.
 CAPABILITIES = frozenset({'models', 'textures', 'export', 'animation', 'root_motion', 'face_performances',
                           'layer_partners', 'vertex_animation', 'levels', 'flash', 'pipeline', 'decoded_shading',
-                          'atmospheres'})   # atmospheres: a level's own lighting for models (Rift Apart, games.rcra.atmosphere)
+                          'visual_effects', 'atmospheres'})   # atmospheres: a level's own lighting for models (Rift Apart, games.rcra.atmosphere)
 CACHE_ROOT = Path(__file__).resolve().parents[2] / '.cache'
 APP_TITLE = 'NWO Asset Browser'
 # Hooks a game may supply; each one missing raises NotImplementedError when called.
 HOOKS = frozenset({'list_models', 'decode_model', 'material_textures', 'model_texture_list', 'texture_header',
                    'material_rules', 'effect_preview', 'texture_paths', 'load_texture', 'export_textures',
                    'material_maps', 'shadow_only', 'animation_library', 'blender_materials',
-                   'blender_translation_units', 'model_looks'})
+                   'blender_translation_units', 'model_looks', 'variant_names'})
 
 
 class GameUnavailable(RuntimeError):
@@ -140,12 +140,19 @@ class Game:
 
     def model_looks(self, source, model_id, source_path):
         """The model's look table as ``decode_model`` gives it ([{'index', 'name' where stored, 'lods': [{'index',
-        'start', 'count', 'meshes'}]}]); the ``model_looks`` hook reads it without decoding the geometry, else the full
+        'start', 'count', 'meshes'}]}]). A variant the game shows as several looks together follows them as a look of its
+        own, with ``members`` (the look indices it is made of). The ``model_looks`` hook reads it without decoding the geometry, else the full
         decode does."""
         hook = self.hooks.get('model_looks')
         if hook is not None:
             return hook(source, model_id, source_path)
         return self.decode_model(source, model_id, source_path, False)[0]['looks']
+
+    def variant_names(self, folder):
+        """{model id: [names]} of the variants the game names inside its models, which the model search matches as well;
+        {} for a game that names none."""
+        hook = self.hooks.get('variant_names')
+        return hook(folder) if hook is not None else {}
 
     def material_textures(self, source, materials, cache, translations, hd=True):
         return self._hook('material_textures')(source, materials, cache, translations, hd=hd)

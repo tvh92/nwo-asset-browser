@@ -41,6 +41,9 @@ on the installed files (docs/rift-apart.md):
                     byte size; each ends with u32 count, u32 name hash, u32 lowercase-name hash and u32 name
                     pointer at +64 (the 16 u32 before them and the data after the records are not read). The
                     look names: Default, base, pristine/damaged, topiary, coll
+  0x4CCEA4AD        look groups, the game's named variants of the model: u8 group count, then per group a 24-byte
+                    record (u64 byte offset of its look indices, u64 index count, u32 name hash, u32 name
+                    pointer), then the u16 look indices. Offsets count from byte 1
   0x9F614FAB        locators, 64 bytes: u32 name hash, u32 name pointer, i32 joint (-1: none), u32 0, then a
                     3x4 transform stored column by column (three axis columns, then the translation),
                     relative to the joint (the model when there is none). 0x731CBC2E is the sorted
@@ -66,6 +69,7 @@ SKIN_REMAP = 0x5240C82B
 LOOK_BUILT, LOCATORS, LOCATOR_LOOKUP, JOINT_LOOKUP = 0x811902D7, 0x9F614FAB, 0x731CBC2E, 0xEE31971C
 MORPH_SECTIONS = (0x380A5744, 0x5E709570, 0xA600C108)   # read by attach_shapes (rcra.morph)
 LOOK_RECORD = 80
+LOOK_GROUPS = 0x4CCEA4AD
 LOCATOR_RECORD = 64
 SKIN_SECTIONS = (SKIN_BATCHES, SKIN_DATA, WEIGHTS, SKIN_REMAP)
 SKIN_GROUP = 16            # vertices per skin-data group
@@ -74,7 +78,7 @@ LODS_PER_LOOK = 8
 MESH_STRIDE = 64
 VERTEX = np.dtype([('xyzw', '<i2', 4), ('normal', '<u4'), ('uv', '<i2', 2)])
 DECODED = {BUILT, VERTICES, INDEXES, MESHES, LOOK, MATERIALS, UV1, COLORS, JOINTS, SKIN_BATCHES, SKIN_DATA, SKIN_REMAP,
-           LOOK_BUILT, LOCATORS, *MORPH_SECTIONS,
+           LOOK_BUILT, LOOK_GROUPS, LOCATORS, *MORPH_SECTIONS,
            JOINT_TRANSFORMS}   # the rest pose and inverse binds: read by the skeleton (rcra.animation)
 # Sections that only repeat a table that is read, as an index into it or in another layout (checked over the install).
 DERIVED = {LOCATOR_LOOKUP: 'sorted (name hash, locator) lookup of 0x9F614FAB',
@@ -85,7 +89,6 @@ DERIVED = {LOCATOR_LOOKUP: 'sorted (name hash, locator) lookup of 0x9F614FAB',
 SECTION_ROLES = {
     0xEFD92E68: 'Havok physics data: the collision shapes ("Model Physics Data"; 4,907 models)',
     0x707F1B58: 'unknown: u32 16, u32 data size, counts, then float matrices (9,216)',
-    0x4CCEA4AD: 'unknown: records that hold look-name hashes and look indices (every model)',
     0xDF9FDF12: 'unknown: 16-byte (u32 x4) records ("0-70-0-2?"; 11,104)',
     0x90CDB60C: 'unknown: 80 bytes in every rigged model (1,123)',
     0xB7380E8C: 'unknown: u16 values, in rigged models (1,123)',
@@ -197,6 +200,69 @@ def _look_names(dat1, raw, bounds, looks):
         name_hash, _lower, pointer = struct.unpack_from('<III', raw, LOOK_RECORD * look['index'] + 68)
         look['name'] = _cstring(dat1, pointer, bounds)
         look['name_hash'] = f'0x{name_hash:08X}'
+
+
+def _look_groups(dat1, raw, bounds, look_count):
+    """[{'name', 'looks'}] of section 0x4CCEA4AD: the looks the game shows together for each named variant of the model
+    (the pirate's Pirate_Shield is its legs, knife and shield looks). The first is Default. [] when the section does not
+    fit its layout or names a look the model does not have."""
+    groups = []
+    try:
+        for number in range(raw[0] if raw else 0):
+            offset, count, _name_hash, pointer = struct.unpack_from('<QQII', raw, 1 + 24 * number)
+            if count > look_count:
+                return []
+            looks = list(struct.unpack_from('<%dH' % count, raw, 1 + offset))
+            if any(index >= look_count for index in looks):
+                return []
+            groups.append(dict(name=_cstring(dat1, pointer, bounds), looks=looks))
+    except (struct.error, OverflowError):
+        return []
+    return groups
+
+
+def with_variants(looks, groups):
+    """``looks`` followed by one entry per look group that no single look already shows: a look whose LODs hold every
+    mesh of the group's looks, with ``members`` (their indices). Its index continues the look table's, so whatever takes
+    a look index takes a variant. A group with the same meshes in every LOD as an earlier entry adds its name to that
+    entry's ``variant_names`` instead (most Default groups repeat look 0). A group named as a look is called
+    '<name>_group', so their exports do not share a folder."""
+    rows = [dict(look) for look in looks]
+    meshes = lambda look: tuple(tuple(level['meshes']) if level['count'] else () for level in look['lods'])   # noqa: E731
+    shown = {}
+    for look in rows:
+        shown.setdefault(meshes(look), look)
+    names = {(look.get('name') or '').casefold() for look in rows}
+    for group in groups:
+        lods = []
+        for slot in range(max((len(looks[i]['lods']) for i in group['looks']), default=0)):
+            held = set()
+            for index in group['looks']:
+                levels = looks[index]['lods']
+                first = next((k for k, level in enumerate(levels) if level['count']), None)
+                if first is None:
+                    continue
+                level = levels[max(slot, first)]   # a look that starts at a lower LOD shows it from the group's highest
+                if level['count']:
+                    held.update(level['meshes'])
+            held = sorted(held)
+            lods.append(dict(index=slot, start=held[0] if held else 0, count=len(held), meshes=held))
+        if not any(level['count'] for level in lods):
+            continue
+        entry = dict(index=len(rows), lods=lods, members=list(group['looks']))
+        same = shown.get(meshes(entry))
+        if same is not None:
+            if group['name'] and group['name'] != same.get('name'):
+                same.setdefault('variant_names', []).append(group['name'])
+            continue
+        name = group['name'] or f'variant{len(rows)}'
+        while name.casefold() in names:
+            name += '_group'
+        names.add(name.casefold())
+        entry['name'] = name
+        shown[meshes(entry)] = entry
+        rows.append(entry)
+    return rows
 
 
 def _locators(dat1, raw, bounds, joint_count):
@@ -439,6 +505,7 @@ def decode_model(path, lod='All', look=0, data=None, as_arrays=False):
     mesh_count = len(meshes_raw) // MESH_STRIDE
     looks = _looks(chunk(LOOK), mesh_count)
     _look_names(dat1, chunk(LOOK_BUILT), bounds, looks)
+    look_groups = _look_groups(dat1, chunk(LOOK_GROUPS), bounds, len(looks))
     locators = _locators(dat1, chunk(LOCATORS), bounds, len(joints))
     membership = {i: [] for i in range(mesh_count)}
     for look_row in looks:
@@ -516,14 +583,20 @@ def decode_model(path, lod='All', look=0, data=None, as_arrays=False):
         skin='0xC61B1FF5/0xDCA379A2 skin batches: 16-vertex groups of 1 to 8 (joint, weight) influences',
         vertex_count=vertex_count, index_count=len(index_words), mesh_record_count=mesh_count,
         selected_mesh_count=len(result), selected_mesh_indices=selected, import_lod=lod, import_look=look,
-        looks=looks, materials=materials, joints=joints, skeleton_joint_count=len(joints), locators=locators, meshes=result,
+        looks=looks, look_groups=look_groups, materials=materials, joints=joints, skeleton_joint_count=len(joints), locators=locators, meshes=result,
         section_sizes=section_sizes, unsupported_sections=unsupported, unread_sections=unread,
         skin_sections_present=[f'0x{t:08X}' for t in SKIN_SECTIONS if t in table])
 
 
 def read_looks(data):
     """The model's named look table (``decode_model``'s 'looks') from the look and mesh sections alone, without decoding
-    the geometry: the ``Game.model_looks`` hook."""
+    the geometry."""
+    return read_look_table(data)[0]
+
+
+def read_look_table(data):
+    """(looks, look groups): ``decode_model``'s 'looks' and 'look_groups' without decoding the geometry. ``with_variants``
+    of the two is the ``Game.model_looks`` hook."""
     data = bytes(data)
     if len(data) < HEADER + 16 or struct.unpack_from('<I', data, 0)[0] != MODEL_MAGIC or data[HEADER:HEADER + 4] != b'1TAD':
         raise UnsupportedModelError('Not a Rift Apart model (expected magic 0x%08X)' % MODEL_MAGIC)
@@ -532,8 +605,9 @@ def read_looks(data):
     first = min((o for o, _s in table.values()), default=len(dat1))
     chunk = lambda tag: dat1[table[tag][0]:table[tag][0] + table[tag][1]] if tag in table else b''   # noqa: E731
     looks = _looks(chunk(LOOK), len(chunk(MESHES)) // MESH_STRIDE)
-    _look_names(dat1, chunk(LOOK_BUILT), (16 + 12 * len(table), first), looks)
-    return looks
+    bounds = (16 + 12 * len(table), first)
+    _look_names(dat1, chunk(LOOK_BUILT), bounds, looks)
+    return looks, _look_groups(dat1, chunk(LOOK_GROUPS), bounds, len(looks))
 
 
 def attach_shapes(decoded, data):

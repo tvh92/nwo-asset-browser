@@ -91,7 +91,7 @@ def build_model(pad_uv1=True, flags=0x11):
     locator = struct.pack('<IIiI', 0x1234, locator_ptr, 0, 0) + struct.pack('<12f', 0, 1, 0, -1, 0, 0, 0, 0, 1, 1, 2, 3)
     sections = {rm.BUILT: bytes(built), rm.VERTICES: vertices, rm.INDEXES: indices,
                 rm.MESHES: mesh(0, 0, 6, 4) + mesh(4, 6, 3, 3), rm.LOOK: look, rm.MATERIALS: materials,
-                rm.UV1: uv1, rm.COLORS: colors, rm.JOINTS: joints, 0x4CCEA4AD: b'unknown', rm.LOOK_BUILT: look_built,
+                rm.UV1: uv1, rm.COLORS: colors, rm.JOINTS: joints, 0xDF9FDF12: b'unknown', rm.LOOK_BUILT: look_built,
                 rm.LOCATORS: locator}
     offset = pool + len(strings)
     table, body = b'', b''
@@ -187,7 +187,7 @@ class SyntheticModelTests(unittest.TestCase):
         self.assertEqual(quad['material']['path'], 'materials/test.material')
         self.assertEqual(quad['material']['name'], 'testMat')
         self.assertEqual(d['joints'], [dict(index=0, parent=-1, name='root', name_hash='0x0000ABCD')])
-        self.assertEqual(d['unsupported_sections'], ['0x4CCEA4AD'])
+        self.assertEqual(d['unsupported_sections'], ['0xDF9FDF12'])
 
     def test_look_names_locators_and_section_notes(self):
         d = rm.decode_model('t', data=build_model(), as_arrays=True)
@@ -196,7 +196,7 @@ class SyntheticModelTests(unittest.TestCase):
         self.assertEqual((loc['name'], loc['joint'], loc['name_hash']), ('igLoc_tip', 0, '0x00001234'))
         m = np.array(loc['matrix'])
         np.testing.assert_allclose(m @ [1, 0, 0, 1], [1, 3, 3, 1])   # the x axis turned onto +y, then moved by (1, 2, 3)
-        self.assertEqual(d['unread_sections'], {'0x4CCEA4AD': rm.SECTION_ROLES[0x4CCEA4AD]})
+        self.assertEqual(d['unread_sections'], {'0xDF9FDF12': rm.SECTION_ROLES[0xDF9FDF12]})
         self.assertEqual(rm.section_notes({rm.WEIGHTS, 0xEFD92E68, 0x12345678, rm.BUILT}),
                          {'0x12345678': 'unknown', '0xCCBAFF15': rm.DERIVED[rm.WEIGHTS], '0xEFD92E68': rm.SECTION_ROLES[0xEFD92E68]})
 
@@ -205,6 +205,32 @@ class SyntheticModelTests(unittest.TestCase):
         self.assertEqual(rm.read_looks(data), rm.decode_model('t', data=data)['looks'])
         with self.assertRaises(rm.UnsupportedModelError):
             rm.read_looks(b'\0' * 64)
+
+    def test_look_groups_read_and_fail_soft(self):
+        dat1 = b'\0' * 20 + b'Default\0Rank_2\0'
+        records = struct.pack('<QQII', 48, 1, 1, 20) + struct.pack('<QQII', 50, 2, 2, 28)
+        raw = bytes([2]) + records + struct.pack('<3H', 0, 1, 2)
+        bounds = (16, len(dat1))
+        self.assertEqual(rm._look_groups(dat1, raw, bounds, 3), [dict(name='Default', looks=[0]), dict(name='Rank_2', looks=[1, 2])])
+        self.assertEqual(rm._look_groups(dat1, raw, bounds, 2), [])        # names a look the model does not have
+        self.assertEqual(rm._look_groups(dat1, raw[:-1], bounds, 3), [])   # cut short
+        self.assertEqual(rm._look_groups(dat1, b'unknown', bounds, 3), [])
+        self.assertEqual(rm._look_groups(dat1, b'', bounds, 3), [])
+
+    def test_variants_join_looks_and_repeats_only_lend_their_name(self):
+        def look(index, name, *lods):
+            return dict(index=index, name=name, lods=[dict(index=i, start=0, count=len(m), meshes=list(m)) for i, m in enumerate(lods)])
+        looks = [look(0, 'Default', [0, 1], [5]), look(1, 'base', [0], [5]), look(2, 'armor', [2], []), look(3, 'late', [], [6]),
+                 look(4, 'coll', [], [])]
+        groups = [dict(name='Default', looks=[0]), dict(name='Boss', looks=[0, 4]), dict(name='V2', looks=[1, 2, 3]),
+                  dict(name='Armor', looks=[1, 2]), dict(name='V2_again', looks=[3, 2, 1]), dict(name='Empty', looks=[]),
+                  dict(name='Nothing', looks=[4])]
+        rows = rm.with_variants(looks, groups)
+        self.assertEqual([(r['index'], r['name'], r.get('members')) for r in rows[5:]],
+                         [(5, 'V2', [1, 2, 3]), (6, 'Armor_group', [1, 2])])
+        self.assertEqual([level['meshes'] for level in rows[5]['lods']], [[0, 2, 6], [5, 6]])   # late shows its first LOD
+        self.assertEqual((rows[0]['variant_names'], rows[5]['variant_names']), (['Boss'], ['V2_again']))
+        self.assertNotIn('variant_names', looks[0])   # the decoded table is left as it was
 
     def test_a_model_without_geometry_says_what_it_holds(self):
         data = bytearray(build_model())
@@ -291,13 +317,32 @@ class RealModelTests(unittest.TestCase):
         key = self.source.resolve(path)[0]
         return rm.decode_for_viewer(self.source, key, path, True)[0]
 
+    def test_thug_variants_show_every_look_they_are_made_of(self):
+        from nwo.formats.native_model import _selected_meshes
+        from nwo.games import rcra_game
+        path = 'characters/enemy/enm_thug_brawler/enm_thug_brawler.model'
+        key = self.source.resolve(path)[0]
+        looks = rcra_game.GAME.model_looks(self.source, key, path)
+        by_name = {look['name']: look for look in looks}
+        jetpack = by_name['Thug_Jetpack']
+        self.assertIn('jetpack', [looks[i]['name'].casefold() for i in jetpack['members']])
+        decoded, _data = rcra_game.GAME.decode_model(self.source, key, path, True)
+        self.assertEqual([look.get('name') for look in decoded['looks']], [look.get('name') for look in looks])
+        records = decoded['mesh_record_count']
+        shown = {m for m in _selected_meshes(decoded['looks'], records, 'Highest', jetpack['index']) if m < records}
+        parts = {m for i in jetpack['members'] for m in _selected_meshes(looks, records, 'Highest', i)}
+        self.assertEqual(shown, parts)
+        self.assertNotEqual(shown, set(_selected_meshes(looks, records, 'Highest', 0)))
+
     def test_puffer_fish_offers_its_blizar_look(self):
         from nwo.export.models import variant_looks
         from nwo.games import rcra_game
         path = 'characters/enemy/enm_puffer_fish_ps4/enm_puffer_fish_ps4.model'
         key = self.source.resolve(path)[0]
         looks = rcra_game.GAME.model_looks(self.source, key, path)
-        self.assertEqual(looks, rm.decode_model(path, data=self.source.asset_data(key))['looks'])
+        decoded = rm.decode_model(path, data=self.source.asset_data(key))
+        self.assertEqual(looks, rm.with_variants(decoded['looks'], decoded['look_groups']))
+        self.assertEqual(looks[5]['variant_names'], ['Blizar'])   # topiary and coll are empty: the group is the blizar look
         # squishy repeats Default's meshes, topiary and coll are empty: robot, skeleton and blizar are the versions.
         self.assertEqual(variant_looks(looks), [(0, 'Default'), (2, 'robot'), (4, 'skeleton'), (5, 'blizar')])
         self.assertEqual(variant_looks(looks, 'All'), [])
