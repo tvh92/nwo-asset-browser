@@ -1,4 +1,4 @@
-"""Summaries and a full decode check (models, rigs, clips, textures) of a High Impact Games disc image, as JSON reports.
+"""Summaries and a full decode check (models, rigs, clips, textures, levels) of a High Impact Games disc image, as JSON reports.
 
 ``python -m nwo.games.hig.inspect --game <disc image> --output-root <folder> --summary --verify``
 """
@@ -19,7 +19,7 @@ from nwo.games.hig.clips import clip_rows
 
 def summary(source):
     models = source.index['models']
-    return dict(game=source.game, serial=source.identity.serial, files=len(source.files), types=source.type_counts(),
+    return dict(game=source.game, serial=source.identity.serial, files=len(source.files), types=source.type_counts(), levels=len(source.index['levels']),
                 kinds=dict(Counter(m['kind'] for m in models)), not_drawn=[m['path'] for m in models if not m['drawn']],
                 without_a_texture=[m['path'] for m in models if None in m['textures']],
                 clip_files=len(source.index['clips']), clips=sum(len(f['clips']) for f in source.index['clips']),
@@ -30,7 +30,7 @@ def summary(source):
 def _check(job):
     """Decode every model and texture of one share of the disc's files."""
     image, output, cache, part, parts = job
-    from nwo.games.hig import anim, hooks
+    from nwo.games.hig import anim, hooks, level_check, scene
     from nwo.games.hig.source import HigSource
     source = HigSource(image, output, cache_dir=cache)
     row, failures, examples, done = Counter(), Counter(), {}, set()
@@ -85,6 +85,13 @@ def _check(job):
                 cause = f'{kind}: {type(error).__name__}: {str(error)[:100]}'
                 failures[cause] += 1
                 examples.setdefault(cause, entry['path'])
+        for path in scene.level_paths(source)[part::parts]:
+            try:
+                counts, notes = level_check.check(source, path)
+                row.update(counts)
+                examples.update({f'{path}: {note}': path for note in notes})
+            except Exception as error:   # noqa: BLE001 - as above
+                failures[f'{path}: {type(error).__name__}: {str(error)[:100]}'] += 1
     finally:
         source.close()
     return row, failures, examples

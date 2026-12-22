@@ -53,6 +53,7 @@ in vec2 vUV; in vec4 vColour; in float vDepth; flat in vec2 vFade;
 uniform sampler2D uTex; uniform int uHasTex; uniform int uOpaque; uniform int uSoft;
 uniform vec4 uFogColour;   // w: fog on
 uniform vec4 uFogRange;    // near, far, share kept near, share kept far
+uniform int uFogReciprocal;   // the share goes with 1 / depth, on past far
 void main() {
     vec4 texel = uHasTex != 0 ? texture(uTex, vUV) : vec4(1.0);
     float alpha = uOpaque != 0 ? 1.0 : clamp(texel.a * vColour.a, 0.0, 1.0);
@@ -62,7 +63,8 @@ void main() {
     vec3 colour = min(texel.rgb * vColour.rgb, vec3(1.0));
     if (uFogColour.w > 0.0) {
         float t = clamp((vDepth - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0);
-        colour = mix(uFogColour.rgb, colour, mix(uFogRange.z, uFogRange.w, t));
+        if (uFogReciprocal != 0) t = max(1.0 / uFogRange.x - 1.0 / max(vDepth, 1e-3), 0.0) / (1.0 / uFogRange.x - 1.0 / uFogRange.y);
+        colour = mix(uFogColour.rgb, colour, clamp(mix(uFogRange.z, uFogRange.w, t), 0.0, 1.0));
     }
     gl_FragColor = vec4(colour * alpha, vFade.y > 0.5 ? 0.0 : alpha);
 }
@@ -78,9 +80,10 @@ varying vec2 vUV; varying vec4 vColour;
 uniform sampler2D uTex; uniform int uHasTex;
 void main() { gl_FragColor = uHasTex != 0 ? texture2D(uTex, vUV) * vColour : vColour; }
 """
-UNIFORMS = ("uTex", "uRows", "uVertices", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange", "uLights",
+UNIFORMS = ("uTex", "uRows", "uVertices", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange",
+            "uFogReciprocal", "uLights",
             *(f"{name}[{i}]" for name in ("uLightAt", "uLightColour") for i in range(8)))
-GL_COLOR_ARRAY, GL_RGBA, GL_RGBA8, GL_NEAREST, GL_CLAMP_TO_EDGE = 0x8076, 0x1908, 0x8058, 0x2600, 0x812F
+GL_COLOR_ARRAY, GL_RGBA, GL_RGBA8, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_REPEAT = 0x8076, 0x1908, 0x8058, 0x2600, 0x812F, 0x2901
 
 
 def _program(view, key, vertex, fragment, attributes, names):
@@ -141,6 +144,7 @@ def draw_level(view):
     sh.glUniform4f(u["uFogColour"], *(fog["colour"] if fog else (0.0, 0.0, 0.0)), 1.0 if fog else 0.0)
     if fog:
         sh.glUniform4f(u["uFogRange"], fog["near"], fog["far"], fog["near_keep"], fog["far_keep"])
+        sh.glUniform1i(u["uFogReciprocal"], 1 if fog.get("reciprocal") else 0)
     lights = view.effects.lights(view) if view.effects else []
     sh.glUniform1i(u["uLights"], len(lights))
     for i, (place, radius, colour, back) in enumerate(lights):
@@ -208,6 +212,8 @@ def sky_record(view, sky):
             view._gl.glBindTexture(view.GL_TEXTURE_2D, name)
             for parameter in (view.GL_TEXTURE_MIN_FILTER, view.GL_TEXTURE_MAG_FILTER):
                 view._gl.glTexParameteri(view.GL_TEXTURE_2D, parameter, view.GL_LINEAR)
+            for parameter in (view.GL_TEXTURE_WRAP_S, view.GL_TEXTURE_WRAP_T) if sky.get("repeat") else ():
+                view._gl.glTexParameteri(view.GL_TEXTURE_2D, parameter, GL_REPEAT)
             view._gl.glBindTexture(view.GL_TEXTURE_2D, 0)
         textures.append(name)
     shells = []

@@ -231,7 +231,7 @@ class SeamTests(unittest.TestCase):
 
     def test_records(self):
         for game in (games.SM_PS2, games.SM_PSP, games.SAC_PSP):
-            self.assertEqual(game.capabilities, {'models', 'textures', 'animation', 'export'})
+            self.assertEqual(game.capabilities, {'models', 'textures', 'animation', 'export', 'levels'})
             self.assertIn('Preview', game.material_rules(None, [dict(path='m')])['m']['native_limitations'][0])
 
 
