@@ -166,3 +166,113 @@ def sea_swell(gameplay, moby):
     if not rate > 0:
         return np.diag([1.0, height, 1.0])[None] @ np.eye(3, 4), 1.0
     return level_motion.cycle(lambda t: np.diag([1.0, height * (1 + SWELL * math.sin(rate * t)), 1.0]) @ np.eye(3, 4), 2 * math.pi / rate)
+
+
+# -- objects that move -------------------------------------------------------------------------------------------
+
+TICKS = 30.0       # the games' own steps in a second
+# Size Matters' pickups, from the functions of each class: degrees a second about the way up, and the size its code sets (None:
+# as placed).
+SPINS = {signature('TitaniumBolt'): (180.0, None), signature('ArmorPickup'): (90.0, 1.5), signature('AirRacePickupBoost'): (45.0, 2.0),
+         signature('TreehouseTurretPickup'): (180.0, 1.3)}
+BIRD, FIN = signature('PathAnimal'), signature('SharkagatorFin')
+MOVERS = {*SPINS, BIRD, FIN}
+PULL, DRAG = 0.1, 0.2          # the spring that turns both towards the next point of their path, twice a step
+NEAR_BIRD, NEAR_FIN = 0.2, 0.5   # metres from a point at which the next one counts; a bird adds its speed
+ROCK = 0.121869                # how far a fin tips
+LEAD = 3                       # points walked before the round that is kept
+LONGEST, KEEP = 6000, 3        # steps of one round at most; every third is kept
+
+
+def _facing(way):
+    """The rows of a unit matrix that looks along ``way``, upright."""
+    side = np.array([way[2], 0.0, -way[0]])
+    side /= max(np.linalg.norm(side), 1e-9)
+    return np.stack([side, np.cross(way, side), way])
+
+
+def follow(points, speed, near, flat):
+    """(places (F, 3), ways (F, 3)) of one round along a closed path, a row a step: the games' own steering, from a few points
+    before the first so that both ends meet. ``flat``: it keeps its height."""
+    points = [tuple(map(float, p)) for p in points]
+    at = max(len(points) - LEAD, 0)
+    x, y, z = points[at - 1]
+    dx, dy, dz, vx, vy, vz = *(b - a for a, b in zip(points[at - 1], points[at])), 0.0, 0.0, 0.0
+    size = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+    dx, dy, dz = dx / size, 0.0 if flat else dy / size, dz / size
+    rounds, rows = 0, []
+    for _ in range(2 * LONGEST):
+        tx, ty, tz = points[at][0] - x, 0.0 if flat else points[at][1] - y, points[at][2] - z
+        away = math.sqrt(tx * tx + ty * ty + tz * tz)
+        if away > 1e-4:
+            tx, ty, tz = tx / away, ty / away, tz / away
+        for _twice in (0, 1):
+            vx, vy, vz = (tx - dx) * PULL - vx * DRAG, (ty - dy) * PULL - vy * DRAG, (tz - dz) * PULL - vz * DRAG
+            dx, dy, dz = dx + vx, dy + vy, dz + vz
+        size = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+        dx, dy, dz = dx / size, dy / size, dz / size
+        x, y, z = x + dx * speed, y + dy * speed, z + dz * speed
+        if rounds == 1:
+            rows.append((x, y, z, dx, dy, dz))
+        if away <= near:
+            at += 1
+            if at == len(points):
+                at, rounds = 0, rounds + 1
+                if rounds == 2:
+                    break
+    else:
+        raise ValueError('a path that is not closed in time')
+    rows = np.array(rows)
+    return rows[:, :3], rows[:, 3:]
+
+
+def _path(gameplay, at):
+    """The points of the path a property names."""
+    link, = struct.unpack_from('<I', gameplay.data, at)
+    if not link:
+        return None
+    first, count = struct.unpack_from('<I', gameplay.data, link + 4)[0], struct.unpack_from('<H', gameplay.data, link + 0x14)[0]
+    if count < 2:
+        return None
+    return np.frombuffer(gameplay.data, '<f4', 4 * count, first).reshape(count, 4)[:, :3]
+
+
+def track(gameplay, moby, agent):
+    """(matrices (F, 3, 4) before the object's own, frames a second) of an object whose code moves it, or None."""
+    if agent or moby.kind not in MOVERS:
+        return None       # Secret Agent Clank's modules were not read for this
+    back = np.linalg.inv(moby.matrix)
+    if moby.kind in SPINS:
+        turn, size = math.radians(SPINS[moby.kind][0]), SPINS[moby.kind][1]
+        upright = moby.matrix.copy()
+        if size:
+            upright[:3, :3] *= size / np.linalg.norm(upright[:3, :3], axis=1, keepdims=True)
+
+        def place(t):
+            c, s, m = math.cos(turn * t), math.sin(turn * t), upright.copy()
+            m[:3, :3] = m[:3, :3] @ [[c, 0, -s], [0, 1, 0], [s, 0, c]]
+            return (m @ back).T[:3]
+        return level_motion.cycle(place, 2 * math.pi / turn)
+    if moby.kind == BIRD and moby.data:
+        points, speed = _path(gameplay, moby.data), struct.unpack_from('<f', gameplay.data, moby.data + 4)[0]
+        if points is None or not speed > 1e-5:
+            return None
+        places, ways = follow(points, speed, speed + NEAR_BIRD, False)
+    elif moby.kind == FIN and moby.data:
+        points, speed = _path(gameplay, moby.data + 0x18), struct.unpack_from('<f', gameplay.data, moby.data + 0x24)[0]
+        angle, step = struct.unpack_from('<2f', gameplay.data, moby.data + 0x38)
+        if points is None or not speed > 1e-5:
+            return None
+        places, ways = follow(points, speed, NEAR_FIN, True)
+        first = int(np.linalg.norm(places - moby.matrix[3, :3], axis=1).argmin())   # it starts where it is placed
+        places, ways = np.roll(places, -first, axis=0), np.roll(ways, -first, axis=0)
+        places[:, 1] = moby.matrix[3, 1]
+        rocks = max(round(len(places) * step / (2 * math.pi)), 1) * 2 * math.pi / len(places)   # whole rocks in a round
+        ways[:, 1] = ROCK * np.sin(angle + rocks * np.arange(len(places)))
+        ways[:, ::2] *= np.sqrt(1 - ways[:, 1:2] ** 2)
+    else:
+        return None
+    worlds = np.tile(np.eye(4), (len(places[::KEEP]), 1, 1))
+    worlds[:, :3, :3] = [_facing(way) for way in ways[::KEEP]]
+    worlds[:, 3, :3] = places[::KEEP]
+    return (worlds @ back).transpose(0, 2, 1)[:, :3], len(worlds) * TICKS / len(places)

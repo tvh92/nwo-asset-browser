@@ -175,6 +175,15 @@ class _Loader:
     def moving(self, row, part, data, things):
         """(Motion or None, {instance: its part in the pose it starts in}, {instance: a note}) of a model's placed objects."""
         poses, notes, shown, moves = {}, {}, {}, None
+        for i, thing in things.items():
+            try:
+                track = motion.track(self.gameplay, thing, self.agent)
+            except _ERRORS as error:
+                self.error(row['path'], error)
+                continue
+            if track is not None:
+                moves = moves or Motion(part, len(things), row['joints'])
+                moves.track(i, *track)
         if part.get('joints') is None or not row['joints']:
             return moves, poses, notes
         skeleton, rest = gde.skeleton(data), anim.rest(data)
