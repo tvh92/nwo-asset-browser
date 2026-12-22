@@ -153,8 +153,8 @@ class SeamTests(unittest.TestCase):
 
     def test_records(self):
         for game in (games.RAC1, games.RAC2, games.RAC3, games.RAC4):
-            self.assertEqual(game.capabilities, {'models', 'textures', 'export'})
-            self.assertTrue(game.has_animation_library())   # the rest rig of an export
+            self.assertEqual(game.capabilities, {'models', 'textures', 'export', 'animation'})
+            self.assertTrue(game.has_animation_library())
             self.assertIn('PS2 preview', game.material_rules(None, [dict(path='materials/untextured')])
                           ['materials/untextured']['native_limitations'][0])
 

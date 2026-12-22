@@ -1,4 +1,4 @@
-"""Summaries and a full decode check of a PS2 disc image, as JSON reports.
+"""Summaries and a full decode check (models, clips, textures) of a PS2 disc image, as JSON reports.
 
 ``python -m nwo.games.ps2.inspect --game <disc image> --output-root <folder> --summary --verify``
 """
@@ -11,6 +11,8 @@ from pathlib import Path
 import sys
 import time
 
+import numpy as np
+
 from nwo.common import write
 
 
@@ -19,7 +21,8 @@ def summary(source):
     return dict(game=source.game, serial=source.disc.identity.serial, levels=len(source.index['levels']),
                 types=source.type_counts(), kinds=dict(Counter(m['kind'] for m in models)),
                 classes=dict(Counter(kind for kind, _n in {(m['kind'], m['number']) for m in models})),
-                not_drawn=sum(not m['drawn'] for m in models), warnings=source.index['errors'])
+                not_drawn=sum(not m['drawn'] for m in models),
+                shared_clips={joints: len(rows) for joints, rows in source.index['shared'].items()}, warnings=source.index['errors'])
 
 
 def _check(job):
@@ -28,7 +31,7 @@ def _check(job):
     from nwo.games.ps2 import hooks
     from nwo.games.ps2.source import Ps2Source
     source = Ps2Source(image, output, cache_dir=cache, game_id=game_id)
-    row, failures, examples = Counter(), Counter(), {}
+    row, failures, examples, shared = Counter(), Counter(), {}, set()
 
     def run(kind, path, call):
         try:
@@ -49,6 +52,26 @@ def _check(job):
         for note in decoded['notes']:
             if 'does not decode' in note or 'is not drawn' in note or 'hold no texture' in note:
                 row['note: ' + (note if len(note) < 60 else note[:28] + '...')] += 1
+        if decoded['joints']:
+            clips(path)
+
+    def clips(path):
+        """Pose every clip of a model; a clip several models share is posed once a worker."""
+        library = hooks.animation_library(source, b'', path)
+        row['models_with_clips'] += bool(library.clips)
+        row['scale_joints'] += len(library.skeleton['helpers'])
+        for i, clip in enumerate(library.clips):
+            if clip['animset'] == 'shared':
+                if clip['digest'] in shared:
+                    continue
+                shared.add(clip['digest'])
+
+            def pose():
+                frames = np.array(library.pose(i)['frames'])
+                if not np.isfinite(frames).all():
+                    raise ValueError('a joint matrix is not finite')
+                row['clip_frames'] += len(frames)
+            run('clip', f'{path}: {clip["name"]}', pose)
     try:
         by_level = sorted(source.ids_of_type('model'), key=lambda k: str(source.model(k)['references'][0]))
         for key in share([k for k in by_level if source.model(k)['drawn']]):

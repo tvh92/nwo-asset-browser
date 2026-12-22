@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from nwo.games.ps2 import mesh, moby, static
+from nwo.games.ps2 import anim, mesh, moby, static
 
 CODEC = 'ps2-wad'
 ALPHA_CUT = 0.5
@@ -45,9 +45,11 @@ def decode_model(source, model_id, source_path, as_arrays):
     if asset.kind == 'moby':
         parts, notes = moby.parts(asset.blob, source.game, asset.packets)
         try:
-            skeleton = moby.skeleton(asset.blob, source.game)
+            skeleton = rig(source, row, asset)[0]
         except ValueError as error:
             notes.append(f'The skeleton does not decode ({error}); the model is shown without it')
+        if skeleton and skeleton['helpers']:
+            parts = [_onto_scale_joints(part, skeleton['helpers']) for part in parts]
     else:
         parts, notes, opaque = getattr(static, asset.kind)(asset.blob, source.game)
     joints = [dict(j, flags=0) for j in skeleton['joints']] if skeleton else []
@@ -68,6 +70,13 @@ def decode_model(source, model_id, source_path, as_arrays):
     if len(levels) > 1:
         decoded['notes'].append(f'The same model is in {len(levels)} levels; read from {source.level_name(row["references"][0][1])}.')
     return decoded, data
+
+
+def _onto_scale_joints(part, helpers):
+    """The part with the vertices of a joint that has a scale joint (``anim.rig``) bound to that one."""
+    table = np.arange(256)
+    table[list(helpers)] = list(helpers.values())
+    return dict(part, joints=np.where(part['weights'] > 0, table[part['joints']], part['joints']))
 
 
 def list_models(source, progress=None):
@@ -244,10 +253,35 @@ def _library_base():
     return AnimationLibrary
 
 
-class Ps2Rig(_library_base()):
-    """``AnimationLibrary`` of a moby's rest skeleton. The games' clips are not decoded, so it lists none."""
+def rig(source, row, asset):
+    """(skeleton, own, shared) of a moby model: its ``anim.rig``, its class's sequences [(slot, offset, Sequence or the error
+    text)] and the index rows of those it shares. The scale joints depend on every sequence, so all are read. The
+    skeleton is None for a class without one."""
+    def build():
+        skeleton = moby.skeleton(asset.blob, source.game)
+        if skeleton is None:
+            return None, [], []
+        joints, own, split = skeleton['joints'], [], set()
+        for slot, at in anim.sequence_offsets(asset.blob):
+            try:
+                sequence = anim.read(asset.blob, at, len(joints), source.game, skeleton['inherits'])
+                split.update(anim.own_joints(sequence, joints))
+            except ValueError as error:
+                sequence = str(error)
+            own.append((slot, at, sequence))
+        shared = source.shared_sequences(row, len(joints))
+        split.update({j for clip in shared for j in clip['own']} & {j['parent'] for j in joints})
+        return anim.rig(skeleton, split), own, shared
+    return source.remember(('rig', row['key']), build)
 
-    def __init__(self, skeleton):
+
+class Ps2Rig(_library_base()):
+    """``AnimationLibrary`` of a moby: its skeleton, its class's sequences and those it shares (Ratchet's are stored apart
+    from his class). The games name no sequence; a clip is called by its slot. Which slot the game plays when is decided by
+    its code and is not decoded."""
+    KEPT = 4   # sampled clips kept
+
+    def __init__(self, skeleton, source=None, own=(), shared=()):
         from nwo.games.luna.hooks import _rest_rows
         joints = [dict(j, flags=0) for j in skeleton['joints']]
         self.rows = _rest_rows(dict(skeleton, joints=joints))
@@ -255,12 +289,69 @@ class Ps2Rig(_library_base()):
         self.names = {int(r['hash'], 16): r['name'] for r in self.rows}
         self.inheritance = self.rest_inheritance = 'full'
         self.clips, self.animset_data, self.retarget, self._kinds = [], {}, {}, {}
+        self.skeleton, self.source, self._sampled = skeleton, source, {}
+        for slot, at, sequence in own:
+            read = not isinstance(sequence, str)
+            self.clips.append(dict(animset='class', offset=at, size=None, name=f'seq_{slot:02d}', source='animset',
+                                   seconds=anim.seconds(sequence) if read else None, sequence=sequence,
+                                   digest=anim.digest(sequence) if read else None))
+        for clip in shared:
+            self.clips.append(dict(animset='shared', offset=0, size=None, name=clip['name'], source='animset',
+                                   seconds=clip['seconds'], sequence=None, digest=clip['digest'],
+                                   reference=clip['reference']))
+        self.animset_data = {name: b'' for name in dict.fromkeys(c['animset'] for c in self.clips)}
 
     def labels(self):
-        return []
+        return [c['name'] for c in self.clips]
 
     def clip_notes(self):
-        return []
+        seen, notes = set(), []
+        for clip in self.clips:
+            notes.append('unplayable' if clip['digest'] is None else 'duplicate' if clip['digest'] in seen else None)
+            seen.add(clip['digest'])
+        return notes
+
+    def clip_kind(self, clip, frames):
+        return 'absolute skeletal', 'a sequence holds every joint'
+
+    def _sample(self, index):
+        """(sequence, frames per second, rotations, translations, scales) of a clip, on this rig."""
+        from nwo.viewer.animation import NotPlayable
+        found = self._sampled.pop(index, None)
+        if found is None:
+            clip = self.clips[index]
+            sequence = clip['sequence']
+            try:
+                if isinstance(sequence, str):
+                    raise ValueError(sequence)
+                if sequence is None:
+                    data, at = self.source.shared_sequence(clip['reference'])
+                    joints = len(self.skeleton['joints']) - len(self.skeleton['helpers'])
+                    sequence = anim.read(data, at, joints, self.source.game, self.skeleton['inherits'])
+                found = (sequence, *anim.pose(sequence, self.skeleton))
+            except ValueError as error:
+                raise NotPlayable(f"'{clip['name']}' does not decode: {error}") from None
+        self._sampled[index] = found
+        while len(self._sampled) > self.KEPT:
+            self._sampled.pop(next(iter(self._sampled)))
+        return found
+
+    def clip_frames(self, index, root_motion=False, base=None):
+        sequence, fps, q, t, s = self._sample(index)
+        hashes = [r['hash'] for r in self.rows]
+        frames = [[dict(hash=h, rotation_xyzw=a, translation=b, scale=c) for h, a, b, c in zip(hashes, *row)]
+                  for row in zip(q.tolist(), t.tolist(), s.tolist())]
+        meta = dict(sample_rate_fps=fps, frame_count=len(frames), looping=sequence.loops)
+        return dict(name=self.clips[index]['name'], metadata=meta), 'absolute skeletal', frames
+
+    def pose(self, index, root_motion=False, base=None):
+        """``AnimationLibrary.pose``, computed for all frames at once."""
+        from nwo.viewer.animation import BASIS
+        _sequence, fps, q, t, s = self._sample(index)
+        parents = [r['parent'] for r in self.rows]
+        skin = BASIS @ (anim.worlds(q, t, s, parents) @ np.stack(self.inverse)) @ BASIS.T
+        return dict(name=self.clips[index]['name'], kind='absolute skeletal', fps=fps, frames=list(skin.astype(np.float32)),
+                    joint_count=len(self.rows), base=None, weight=None, layer=False)
 
     def with_cinematic(self, *_args, **_kwargs):
         return self
@@ -270,12 +361,12 @@ class Ps2Rig(_library_base()):
 
 
 def animation_library(source, model_bytes, model_path, clips=True):
-    """The rig of a moby; its clips are not decoded."""
+    """The rig and clips of a moby (``clips=False``: the rig only)."""
     keys = source.resolve(model_path)
     if not keys:
         raise KeyError(model_path)
     asset = source.asset(keys[0])
-    skeleton = moby.skeleton(asset.blob, source.game) if asset.kind == 'moby' else None
+    skeleton, own, shared = rig(source, source.model(keys[0]), asset) if asset.kind == 'moby' else (None, (), ())
     if skeleton is None:
         raise ValueError(f'{model_path} has no skeleton')
-    return Ps2Rig(skeleton)
+    return Ps2Rig(skeleton, source, own, shared) if clips else Ps2Rig(skeleton)

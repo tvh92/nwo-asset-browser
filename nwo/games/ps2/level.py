@@ -82,7 +82,7 @@ class Level:
         return self.core[start:self.bounds[i]]
 
     def hero_sequences(self):
-        """[(slot, core offset)] of Ratchet's own animation sequences (not in Deadlocked, whose are in his class)."""
+        """[(slot, core offset)] of Ratchet's own animation sequences (Deadlocked keeps his in a class, ``SHARED_CLASS``)."""
         at = struct.unpack_from('<i', self.index, 0x78)[0]
         if self.game == 'rac4' or at <= 0:
             return []
@@ -279,6 +279,22 @@ def gadget_banks(disc):
         blob, _size, pictures, _size2 = struct.unpack_from('<4i', bank)
         start = sector * 2048
         yield number, wad.unpack(bank[blob - start:]), gs.pif_list(wad.unpack(bank[pictures - start:]))
+
+
+# Classes whose sequences other classes with the same skeleton play: {game: {joint count: class number}}. 5916 is Up Your
+# Arsenal's multiplayer Ratchet, 9207 a class without a mesh that holds Deadlocked's Ratchet's.
+SHARED_CLASS = {'rac3': {86: 5916}, 'rac4': {107: 9207}}
+MENU_SEQUENCES = {0x1848: 0x38, 0x2AB0: 0x258}   # HUD table size: where its 28 Ratchet sequences are listed
+
+
+def menu_sequences(disc):
+    """[(number, sequence)] of the Ratchet sequences the menus play (Deadlocked's table lists none)."""
+    if disc.game == 'rac1':   # in the main table, whose sectors are absolute
+        rows = [struct.unpack_from('<2i', disc.toc, 0x18 + i * 8) for i in range(28)]
+    else:
+        table = _global_table(disc, MENU_SEQUENCES) if disc.game != 'rac4' else None
+        rows = disc.ranges(table, MENU_SEQUENCES[len(table)], 28) if table is not None else []
+    return [(i, wad.unpack(disc.image.sectors(sector, count))) for i, (sector, count) in enumerate(rows) if count > 0]
 
 
 SHIP_CLASS = 3412

@@ -70,7 +70,8 @@ def mesh_dict(index, part, slot, tris, material, as_arrays, joint_count):
     if joint_count and part.get('joints') is not None:
         joints, raw = part['joints'][used], part['weights'][used]
         weights = [[(int(j), w / 256.0) for j, w in zip(js, ws) if w] for js, ws in zip(joints.tolist(), raw.tolist())]
-        extra = dict(skin_joint_array=joints, skin_weight_array=raw)
+        slots = ((0, 0), (0, 8 - joints.shape[1]))   # the viewer takes eight joints a vertex
+        extra = dict(skin_joint_array=np.pad(joints, slots), skin_weight_array=np.pad(raw / 256.0, slots))
     uv_blender = np.stack([uvs[:, 0], 1.0 - uvs[:, 1]], axis=1)   # V up, as the other games' decoders give it
     if not as_arrays:
         positions, normals, tangents, uv_blender = ([tuple(r) for r in a.tolist()]

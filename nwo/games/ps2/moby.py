@@ -283,8 +283,10 @@ def parts(data, game, packet_file=None):
 
 def skeleton(data, game):
     """The class's joints, in Y-up model units with the class scale: dict(joints [{index, parent, name}], inverse_binds,
-    binds, rest (J, 3)), or None for a class without joints or without a skeleton. A stored matrix is the inverse bind: its
-    rows are the images of the axes, then the translation in packed units."""
+    binds, rest (J, 3), inherits (J,)), or None for a class without joints or without a skeleton. A stored matrix is the inverse
+    bind: its rows are the images of the axes, then the translation in packed units. ``inherits``: Deadlocked's bit 7 of the
+    parent word, set where a joint's animated scale carries over to its children (the earlier games flag each scale record;
+    the classes Deadlocked shares with them have the bit exactly where those records have the flag)."""
     head = header(data)
     count, at, common = head['joints'], head['skeleton'], head['common']
     if not count or at <= 0 or common <= 0:
@@ -305,12 +307,13 @@ def skeleton(data, game):
     inverse = np.tile(np.eye(4), (count, 1, 1))
     inverse[:, :3, :3] = axes.transpose(0, 2, 1)[:, order][:, :, order]
     inverse[:, :3, 3] = moved[:, order] * unit
-    parents, rest = [], np.empty((count, 3))
+    parents, rest, inherits = [], np.empty((count, 3)), np.ones(count, bool)
     for j in range(count):
         x, y, z, word = struct.unpack_from('<3fI', data, common + j * 16)
         if later:
             number = word & 0xFF7F
             parent = -1 if j == 0 or number == NO_PARENT else number
+            inherits[j] = bool(word & 0x80)
         elif word == 0:
             parent = -1
         else:
@@ -324,5 +327,5 @@ def skeleton(data, game):
         raise ValueError('singular skeleton matrix')
     names = [f'joint_{j:03d}' for j in range(count)]
     return dict(joints=[dict(index=j, parent=parents[j], name=names[j]) for j in range(count)],
-                inverse_binds=inverse, binds=np.linalg.inv(inverse), rest=rest, scale=head['scale'])
+                inverse_binds=inverse, binds=np.linalg.inv(inverse), rest=rest, scale=head['scale'], inherits=inherits)
 

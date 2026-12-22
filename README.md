@@ -1,6 +1,6 @@
 # NWO Asset Browser
 
-A Windows desktop tool for browsing, viewing, rendering and exporting game assets, made by New Wiki Order (NWO) for wiki renders. It reads **Ratchet & Clank (PS4, 2016)** straight from the game's own archive, **Ratchet & Clank: Rift Apart** (the PS5 game, from its PC release) for models, textures, animation and model export, and **Ratchet & Clank Future: Tools of Destruction**, **Quest for Booty**, **A Crack in Time**, **All 4 One**, **Full Frontal Assault** and **Into the Nexus** (PS3, from an RPCS3 install or disc copy) for models, textures, animation and model export. It also reads the four PS2 games, **Ratchet & Clank**, **Going Commando**, **Up Your Arsenal** and **Deadlocked**, from disc images, for models, textures and model export. See [Rift Apart](#rift-apart), [PS3 games](#ps3-games) and [PS2 games](#ps2-games).
+A Windows desktop tool for browsing, viewing, rendering and exporting game assets, made by New Wiki Order (NWO) for wiki renders. It reads **Ratchet & Clank (PS4, 2016)** straight from the game's own archive, **Ratchet & Clank: Rift Apart** (the PS5 game, from its PC release) for models, textures, animation and model export, and **Ratchet & Clank Future: Tools of Destruction**, **Quest for Booty**, **A Crack in Time**, **All 4 One**, **Full Frontal Assault** and **Into the Nexus** (PS3, from an RPCS3 install or disc copy) for models, textures, animation and model export. It also reads the four PS2 games, **Ratchet & Clank**, **Going Commando**, **Up Your Arsenal** and **Deadlocked**, from disc images, for models, textures, animation and model export. See [Rift Apart](#rift-apart), [PS3 games](#ps3-games) and [PS2 games](#ps2-games).
 
 The features below are for R&C 2016, which is now in maintenance only; active development is on Rift Apart.
 
@@ -29,7 +29,7 @@ Pick a PS3 title folder as **Source**. Tools of Destruction, Quest for Booty, A 
 
 ## PS2 games
 
-Click **Disc image…** and pick the `.iso`. The first open indexes the disc, which takes up to half a minute. Supported: characters, enemies, weapons, armours, level pieces and scenery in the 3D view, the Textures tab, and model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender) with skeletons and skin weights. The shading is a labelled texture preview. Animation clips and whole levels are not available yet. Details: [docs/ps2.md](docs/ps2.md).
+Click **Disc image…** and pick the `.iso`. The first open indexes the disc, which takes up to half a minute. Supported: characters, enemies, weapons, armours, level pieces and scenery in the 3D view with each character's own animation clips, the Textures tab, and model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender) with skeletons, skin weights and clips. The shading is a labelled texture preview. Whole levels are not available yet. Details: [docs/ps2.md](docs/ps2.md).
 
 ## Requirements
 
@@ -132,7 +132,7 @@ This project is licensed under the GNU General Public License v3.0; see [`LICENS
 - `third_party/ALERT/` (the `dat1lib` package only): [ALERT](https://github.com/Tkachov/ALERT) by Tkachov, GPL-3.0. See its `LICENSE.txt`. Used to read weapon config files for the research pipeline's V1/V5 weapon assemblies, and by `nwo/research/` for section-reader cross-checks and CRC hashing.
 - Rift Apart layouts follow ALERT's `dat1lib` and [RCRA-Forge](https://github.com/ROStudios25/RCRA-Forge) (GPL-3.0), as credited in [docs/rift-apart.md](docs/rift-apart.md); no RCRA-Forge code is included.
 - `nwo/games/luna/` (the PS3 reader) is a Python port of the reading code of [ReLunacy](https://github.com/VELD-Dev/ReLunacy) by NefariousTechSupport, VELD-Dev and contributors, GPL-3.0, and `nwo/games/luna/data/tod.classes` and `qfb.classes` are ReLunacy's class-name tables. The format research it rests on is credited in [docs/ps3.md](docs/ps3.md#credits).
-- `nwo/games/ps2/` (the PS2 reader) is written from [Wrench](https://github.com/chaoticgd/wrench) (GPL-3.0-or-later) and [OpenRAC](https://github.com/OpenRAC/OpenRAC)'s notes (MIT). Its name tables come from Wrench and [Replanetizer](https://github.com/RatchetModding/Replanetizer) (GPL-3.0). See [docs/ps2.md](docs/ps2.md#credits).
+- `nwo/games/ps2/` (the PS2 reader) is written from [Wrench](https://github.com/chaoticgd/wrench) (GPL-3.0-or-later) and [OpenRAC](https://github.com/OpenRAC/OpenRAC)'s notes (MIT); its packed animation frames follow [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster) (GPL-3.0). Its name tables come from Wrench and [Replanetizer](https://github.com/RatchetModding/Replanetizer) (GPL-3.0). See [docs/ps2.md](docs/ps2.md#credits).
 - `third_party/opengnm/gcn_types.h`: opengnm, MIT. See its `LICENSE`. Provides the GCN opcode tables for the shader decoder.
 - `assets/lighting/golden_gate_hills_1k.exr`: a downscaled copy of *Golden Gate Hills* from [Poly Haven](https://polyhaven.com/a/golden_gate_hills), CC0.
 

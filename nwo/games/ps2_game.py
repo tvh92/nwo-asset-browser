@@ -62,9 +62,9 @@ def _record(game):
         finally:
             source.close()
 
-    # Models, textures and export with the rest rig. Clips, levels and the games' own lighting are not decoded.
+    # Models, textures, skeletal animation and export. Levels and the games' own lighting are not decoded.
     holder['game'] = Game(id=f'ps2_{game}', title=TITLES[game], detect=lambda folder: _image(game, folder) is not None,
-                          open_source=open_source, capabilities=frozenset({'models', 'textures', 'export'}),
+                          open_source=open_source, capabilities=frozenset({'models', 'textures', 'export', 'animation'}),
                           hooks=dict(list_models=list_models, **{name: _hook(name) for name in HOOKS}),
                           display_tonemap='Khronos PBR Neutral')
     return holder['game']

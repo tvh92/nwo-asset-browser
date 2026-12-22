@@ -24,11 +24,12 @@ import threading
 import numpy as np
 
 from nwo.common import extended, read, sha, write
+from nwo.games.ps2 import anim
 from nwo.games.ps2 import disc as disc_mod
 from nwo.games.ps2 import level as level_mod
 from nwo.games.ps2 import moby
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 DATA = Path(__file__).resolve().parent / 'data'
 LEVELS_KEPT = 3
 CLANK = 10
@@ -36,7 +37,7 @@ WORKERS = 6
 SIGNATURE = 4        # a picture's look: the mean colour of a 4 x 4 grid
 SAME_LOOK = 24       # the largest difference of a grid colour (of 255) between two copies of one picture
 _ERRORS = (ValueError, IndexError, KeyError, struct.error)
-_PARSER_FILES = ('source.py', 'disc.py', 'level.py', 'moby.py', 'gs.py', 'wad.py')
+_PARSER_FILES = ('source.py', 'disc.py', 'level.py', 'moby.py', 'gs.py', 'wad.py', 'anim.py')
 try:
     _PARSER_SHA = sha(b''.join((Path(__file__).resolve().parent / name).read_bytes() for name in _PARSER_FILES))
 except OSError:   # frozen executable without .py sources
@@ -99,11 +100,40 @@ def alike(a, b):
     return bool(np.abs(left - right).max() <= SAME_LOOK)
 
 
+def shared_row(name, reference, data, at, joints, game, inherits=None):
+    """What the index keeps of a sequence several models play: dict(name, reference, digest, seconds, own), ``own`` the
+    joints it scales without their children."""
+    sequence = anim.read(data, at, joints, game, inherits)
+    return dict(name=name, reference=reference, digest=anim.digest(sequence), seconds=anim.seconds(sequence),
+                own=np.flatnonzero((np.abs(sequence.own_scales - 1) > 1e-6).any((0, 2))).tolist())
+
+
+def _shared(level):
+    """({joint count: [``shared_row``]}, errors) of the sequences a level keeps for Ratchet and for the skins."""
+    found, errors, slots = {}, [], level.hero_sequences()
+    blocks = {number: level.block(start) for number, start, _w, _s in level.classes('moby') if start > 0
+              and number in {0, *level_mod.SHARED_CLASS.get(level.game, {}).values()}}
+    jobs = [(blocks[0][8], f'ratchet_{slot:03d}', ('slot', level.number, slot), level.block(at), 0, None)
+            for slot, at in slots] if 0 in blocks else []
+    for joints, number in level_mod.SHARED_CLASS.get(level.game, {}).items():
+        blob = blocks.get(number)
+        if blob is not None and blob[8] == joints:
+            inherits = moby.skeleton(blob, level.game)['inherits']
+            jobs += [(joints, f'ratchet_{slot:03d}', ('class', level.number, number, slot), blob, at, inherits)
+                     for slot, at in anim.sequence_offsets(blob)]
+    for joints, name, reference, data, at, inherits in jobs:
+        try:
+            found.setdefault(joints, []).append(shared_row(name, reference, data, at, joints, level.game, inherits))
+        except _ERRORS as error:
+            errors.append(f'level {level.number} sequence {name}: {error}')
+    return found, errors
+
+
 def scan_level(path, number):
     """The rows of one level: classes [(kind, number, reference, digest, looks, drawn, joints, pictures [(w, h)])], its texture
     tables {group: [(number, w, h)]}, how often it places each moby class, and what could not be read."""
     disc = disc_mod.Disc(path)
-    out = dict(level=number, classes=[], textures={}, placed={}, errors=[])
+    out = dict(level=number, classes=[], textures={}, placed={}, shared={}, errors=[])
     try:
         level = level_mod.Level(disc, number)
         pictures = {}
@@ -150,6 +180,11 @@ def scan_level(path, number):
                         [(p.width, p.height) for p in own])
             except _ERRORS as error:
                 out['errors'].append(f'level {number} {what} classes: {error}')
+        try:
+            out['shared'], failed = _shared(level)
+            out['errors'] += failed
+        except _ERRORS as error:
+            out['errors'].append(f'level {number} shared sequences: {error}')
         try:
             out['placed'] = level.placed_classes()
         except _ERRORS as error:
@@ -277,8 +312,37 @@ class Ps2Source:
         for scan in scans:
             placed.update(scan['placed'])
         models = self._name_models([item for copies in merged.values() for item in copies], placed)
-        return dict(version=INDEX_VERSION, models=models, skins=skins, errors=errors,
+        shared, failed = self._merge_shared([scan['shared'] for scan in scans])
+        errors += failed
+        return dict(version=INDEX_VERSION, models=models, skins=skins, errors=errors, shared=shared,
                     levels={s['level']: dict(textures=s['textures'], metal=s.get('metal', [])) for s in scans})
+
+    def _merge_shared(self, levels):
+        """({joint count: [``shared_row``]}, errors): each shared sequence once, by slot; one that differs in some level is
+        listed again as ``<name>@<level>``. Ratchet's menu sequences follow."""
+        found, errors = {}, []
+        for level in levels:
+            for joints, rows in level.items():
+                for row in rows:
+                    known = found.setdefault(joints, {}).setdefault(row['name'], [])
+                    if all(row['digest'] != other['digest'] for other in known):
+                        known.append(row)
+        merged = {}
+        for joints, names in found.items():
+            merged[joints] = [dict(row, name=name + (f'@{self.level_name(row["reference"][1])}' if i else ''))
+                              for name, rows in sorted(names.items()) for i, row in enumerate(rows)]
+        hero = max((j for j, rows in merged.items() if rows[0]['reference'][0] == 'slot'), default=None)
+        if hero is not None:
+            try:
+                menu = level_mod.menu_sequences(self.disc)
+            except _ERRORS as error:
+                menu, errors = [], [f'menu sequences: {error}']
+            for i, data in menu:
+                try:
+                    merged[hero].append(shared_row(f'menu_{i:02d}', ('menu', i), data, 0, hero, self.game))
+                except _ERRORS as error:
+                    errors.append(f'menu sequence {i}: {error}')
+        return merged, errors
 
     def _name_models(self, items, placed):
         groups = OrderedDict()
@@ -363,7 +427,7 @@ class Ps2Source:
             self._levels.move_to_end(number)
             return level
 
-    def _remember(self, key, build):
+    def remember(self, key, build):
         with self._lock:
             if key not in self._memo:
                 self._memo[key] = build()
@@ -378,17 +442,36 @@ class Ps2Source:
         if what == 'hand':
             return self.level(reference[1]).gadgets()[reference[2]], []
         if what == 'scene':
-            rows = self._remember(reference[:2], lambda: list(self.level(reference[1]).scene_classes()))
+            rows = self.remember(reference[:2], lambda: list(self.level(reference[1]).scene_classes()))
             return next((b, p) for scene, number, b, p in rows if (scene, number) == reference[2:])
         if what == 'mission':
-            rows = self._remember(reference[:2], lambda: list(self.level(reference[1]).mission_classes(set())))
+            rows = self.remember(reference[:2], lambda: list(self.level(reference[1]).mission_classes(set())))
             return next((b, p) for mission, number, b, p in rows if (mission, number) == reference[2:])
         if what == 'ship':
-            hulls, paints = self._remember(('ship',), lambda: level_mod.ship_files(self.disc))
+            hulls, paints = self.remember(('ship',), lambda: level_mod.ship_files(self.disc))
             return hulls[reference[1]], paints
         reader = level_mod.armor_packs if what == 'armor' else level_mod.gadget_banks
-        rows = self._remember((what,), lambda: list(reader(self.disc)))
+        rows = self.remember((what,), lambda: list(reader(self.disc)))
         return next((b, p) for number, b, p in rows if number == reference[1])
+
+    def shared_sequences(self, row, joints):
+        """The index's ``shared_row``s a moby model plays besides its own: Ratchet's for his class and his armours, a
+        ``SHARED_CLASS``'s for the classes on its skeleton."""
+        donors = level_mod.SHARED_CLASS.get(self.game, {})
+        if joints in donors:
+            return [] if row['number'] == donors[joints] and row['kind'] == 'moby' else self.index['shared'].get(joints, [])
+        return self.index['shared'].get(joints, []) if row['kind'] == 'armor' or row['number'] == 0 else []
+
+    def shared_sequence(self, reference):
+        """(data, offset) of a shared sequence."""
+        if reference[0] == 'menu':
+            return self.remember(('menu',), lambda: dict(level_mod.menu_sequences(self.disc)))[reference[1]], 0
+        level = self.level(reference[1])
+        if reference[0] == 'slot':
+            return level.block(dict(level.hero_sequences())[reference[2]]), 0
+        blob = level.block(next(start for number, start, _w, _s in level.classes('moby')
+                                if number == reference[2] and start > 0))
+        return blob, dict(anim.sequence_offsets(blob))[reference[3]]
 
     def hero(self):
         """Ratchet's class (number 0), whose skeleton his armours are drawn on."""
@@ -444,7 +527,7 @@ class Ps2Source:
         elif what == 'own':
             found = self._own(rest[0])[1][rest[1]]
         else:
-            found = self._remember(('skins',), lambda: level_mod.clank_skins(self.disc))[rest[0]]
+            found = self.remember(('skins',), lambda: level_mod.clank_skins(self.disc))[rest[0]]
         if found is None:
             raise ValueError(f'{path} has no picture')
         return found
