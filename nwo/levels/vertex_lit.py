@@ -131,8 +131,28 @@ def delete_textures(view, names):
         view._gl.glDeleteTextures(len(names), (ctypes.c_uint * len(names))(*names))
 
 
+def set_fog(view, u):
+    sh, fog = view._shading, view.world.get("fog") if view.fog_enabled else None
+    sh.glUniform4f(u["uFogColour"], *(fog["colour"] if fog else (0.0, 0.0, 0.0)), 1.0 if fog else 0.0)
+    if fog:
+        sh.glUniform4f(u["uFogRange"], fog["near"], fog["far"], fog["near_keep"], fog["far_keep"])
+        sh.glUniform1i(u["uFogReciprocal"], 1 if fog.get("reciprocal") else 0)
+
+
+def outline_selected(view):
+    gl, sh, selected = view._gl, view._shading, view._models.get(view.selected)
+    if selected is not None and view._visible_groups(selected):
+        program, u = sh.instanced_program()
+        sh.glUseProgram(program)
+        view._draw_outline(u, selected)
+        gl.glPolygonMode(view.GL_FRONT_AND_BACK, view.GL_FILL)
+
+
 def draw_level(view):
     """Draw the viewport's draw list with the stored light, then outline the selected model."""
+    if view.world.get("effects") == "hig":   # materials with their own blend modes, sorted triangles and glow
+        from nwo.viewer.hig_effects import draw_level as draw
+        return draw(view)
     from nwo.viewer.shading import INSTANCE_ATTRIBUTES
     gl, sh = view._gl, view._shading
     names = {name: at for name, at in INSTANCE_ATTRIBUTES.items() if name.startswith("aInst")}
@@ -140,11 +160,7 @@ def draw_level(view):
     sh.glUseProgram(program)
     sh.glUniform1i(u["uTex"], 0)
     sh.glUniform1i(u["uRows"], 1)
-    fog = view.world.get("fog") if view.fog_enabled else None
-    sh.glUniform4f(u["uFogColour"], *(fog["colour"] if fog else (0.0, 0.0, 0.0)), 1.0 if fog else 0.0)
-    if fog:
-        sh.glUniform4f(u["uFogRange"], fog["near"], fog["far"], fog["near_keep"], fog["far_keep"])
-        sh.glUniform1i(u["uFogReciprocal"], 1 if fog.get("reciprocal") else 0)
+    set_fog(view, u)
     lights = view.effects.lights(view) if view.effects else []
     sh.glUniform1i(u["uLights"], len(lights))
     for i, (place, radius, colour, back) in enumerate(lights):
@@ -190,12 +206,7 @@ def draw_level(view):
         for unit in (1, 0):
             sh.glActiveTexture(view.GL_TEXTURE0 + unit)
             gl.glBindTexture(view.GL_TEXTURE_2D, 0)
-    selected = view._models.get(view.selected)
-    if selected is not None and view._visible_groups(selected):
-        program, u = sh.instanced_program()
-        sh.glUseProgram(program)
-        view._draw_outline(u, selected)
-        gl.glPolygonMode(view.GL_FRONT_AND_BACK, view.GL_FILL)
+    outline_selected(view)
     if culled:
         gl.glEnable(view.GL_CULL_FACE)
     view._end_attributes()

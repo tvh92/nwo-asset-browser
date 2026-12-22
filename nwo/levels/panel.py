@@ -603,6 +603,11 @@ class LevelPanel:
         haze_check.grid(row=1, column=0, sticky="w", padx=(0, 8))
         scene_tips.append((haze_check, "Distance haze: the level atmosphere's, or a PS2 level's own fog. Only used by the Level atmosphere and Game vertex light lightings."))
         self.haze_check = haze_check
+        self.glow_var = kept(remember, tk.BooleanVar(value=True), "level.glow")
+        self.glow_check = ttk.Checkbutton(scene_options, text="Glow", variable=self.glow_var,
+                                          command=lambda: self.view.set_glow(self.glow_var.get()))
+        self.glow_check.grid(row=2, column=0, sticky="w", padx=(0, 8))
+        scene_tips.append((self.glow_check, "The glow around bright materials in Size Matters and Secret Agent Clank levels, as strong as the console draws it: on PS2 it can wash out what is near. Only used by the Game vertex light lighting."))
         self.lightgrid_var = kept(remember, tk.BooleanVar(value=True), "level.light_grid")
         grid_check = ttk.Checkbutton(scene_options, text="Light grid", variable=self.lightgrid_var,
                                      command=lambda: self.view.set_lightgrid(self.lightgrid_var.get()))
@@ -764,6 +769,7 @@ class LevelPanel:
         self.view.set_scene_effects(ao=self.scene_ao_var.get(), shadows=self.scene_shadows_var.get(),
                                     authored=self.scene_authored_var.get())
         self.view.set_fog(self.fog_var.get())
+        self.view.set_glow(self.glow_var.get())
         self.view.set_lightgrid(self.lightgrid_var.get())
         self.view.set_material_overrides(self.overrides_var.get())
         self.view.set_show_hidden(self.hidden_var.get())
@@ -952,7 +958,8 @@ class LevelPanel:
         effects = shaded and lighting != LevelViewport.GAME_LIGHT
         atmosphere = effects and lighting == "Level atmosphere"
         haze = [self.haze_check] if getattr(self, "haze_check", None) is not None else []
-        for checks, usable in ((getattr(self, "effect_checks", ()), effects), (getattr(self, "atmosphere_checks", ()), atmosphere),
+        glow = [self.glow_check] if getattr(self, "glow_check", None) is not None else []
+        for checks, usable in ((glow, shaded and lighting == LevelViewport.GAME_LIGHT), (getattr(self, "effect_checks", ()), effects), (getattr(self, "atmosphere_checks", ()), atmosphere),
                                (haze, atmosphere or shaded and lighting == LevelViewport.GAME_LIGHT)):
             for check in checks:
                 check.state(["!disabled"] if usable else ["disabled"])

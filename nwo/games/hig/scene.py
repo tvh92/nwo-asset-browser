@@ -12,9 +12,9 @@ import time
 
 import numpy as np
 
-from nwo.games.hig import bog, gde
+from nwo.games.hig import bog, gde, hooks
 from nwo.games.ps2.hooks import material_textures
-from nwo.games.ps2.scene import SOLID, WRAP, _packed, geometry, groups
+from nwo.games.ps2.scene import WRAP, _packed, geometry, groups
 from nwo.games.ps2.source import safe
 
 ZONES = ('terrain', 'ties', 'shrubs', 'mobys')
@@ -128,11 +128,9 @@ class _Loader:
         for material in todo:
             entry = entries[material['index']]
             info, texture = self.source.entries[self.source.resolve(material['path'])[0]]['ps2'], entry.get('_c')
-            least = 255
+            entry['hig_effect'] = hooks.effect(info, texture, material.get('least_alpha', 1.0))
             if texture is not None:
-                least = int(np.frombuffer(texture['pixels'], np.uint8)[3::4].min())
                 entry['_c'] = dict(texture, sampler=dict(address=[WRAP, WRAP]))
-            entry['vertex_lit'] = dict(opaque=not info['opaque'] and least == 255, soft=least < SOLID * 255)
             found[material['path']] = entry
         if found:
             self.out.put(('materials', found))
@@ -143,6 +141,9 @@ class _Loader:
         instance; ``actors``: {instance: its actor record}, for those that are mobys."""
         part, head = self.read(row)
         shape = geometry([part], self.namer(row))
+        shape['keep_shape'] = True
+        for slot, material in ((s, m) for s in part['faces'] for m in shape['materials'] if m['path'] == self.source.material_path(row, s)):
+            material['least_alpha'] = gde.least_alpha(part, slot)
         shape['instance_colours'] = np.stack([light(part, head, i) for i in range(len(matrices))])
         packed, flips, _all = groups(np.stack(matrices))
         actors, numbers = actors or {}, np.arange(len(packed))
@@ -246,7 +247,7 @@ class _Loader:
             sky = self.sky()
         except _ERRORS as error:
             self.error('sky', error)
-        out.put(('world', dict(background=(0.0, 0.0, 0.0), fog=fog(self.gameplay, self.psp), sky=sky)))
+        out.put(('world', dict(background=(0.0, 0.0, 0.0), effects='hig', fog=fog(self.gameplay, self.psp), sky=sky)))
         placed = [(zone, thing) for zone, kind in (('ties', 'tie'), ('shrubs', 'shrub')) if self.wanted(zone)
                   for thing in self.gameplay.statics(kind)]
         if self.wanted('mobys'):

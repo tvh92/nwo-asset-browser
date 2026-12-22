@@ -1115,7 +1115,7 @@ class ModelViewport(_TkFrame):
         """One material's texture_preview entry with its textures uploaded: {role: (GL id, sRGB)} + parameters.
 
         ``by_path`` maps texture path -> (GL id, sRGB) or None and is shared across materials."""
-        uploaded = {key: entry[key] for key in ("k", "g_mode", "self_lit", "spec", "gloss", "pick", "tint", "spec_tint", "forward", "arch_sequence", "vehicle", "facing_glow", "bright_center", "flat_surface", "liquid_flow", "no_shadow_cast", "shadow_only", "zurkon", "vertex_lit") if key in entry}
+        uploaded = {key: entry[key] for key in ("k", "g_mode", "self_lit", "spec", "gloss", "pick", "tint", "spec_tint", "forward", "arch_sequence", "vehicle", "facing_glow", "bright_center", "flat_surface", "liquid_flow", "no_shadow_cast", "shadow_only", "zurkon", "vertex_lit", "hig_effect") if key in entry}
         if "two_color_metal" in entry:
             uploaded["two_color_metal"] = entry["two_color_metal"]
         if "puddles" in entry:
@@ -1795,6 +1795,9 @@ class ModelViewport(_TkFrame):
             sh.glUniform1i(u["uMode"], level)
             sh.glUniform3f(u["uColor"], 0.72, 0.74, 0.78)
             # Shaded: forward (glass) batches are drawn after every opaque one, see _draw_glass.
+            effects = [b for b in batches if level and ((self._gl_textures or {}).get(b[0]) or {}).get('hig_effect')]
+            if effects:   # the High Impact Games' blending, sphere mapping and glow (nwo.viewer.hig_effects)
+                batches = [b for b in batches if b not in effects]
             opaque, glass = split_forward(batches, self._gl_textures, self.native_translation) if level == 2 else (batches, [])
             base_program, base_u = program, u
             panes = [b for b in opaque if ((self._gl_textures or {}).get(b[0]) or {}).get('alpha_pane')]
@@ -1863,6 +1866,9 @@ class ModelViewport(_TkFrame):
             if shells:
                 self._draw_fur_shells(index_array, shells, skin)
             program, u = base_program, base_u
+            if effects:
+                from nwo.viewer.hig_effects import draw_model
+                draw_model(self, index_array, effects, skin, level)
             sh.glUseProgram(program)
             if glass:
                 self._bloom_before(hdr)

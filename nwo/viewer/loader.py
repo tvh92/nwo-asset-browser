@@ -62,6 +62,10 @@ def _vertex_colours(decoded, meshes):
         # A PS3 tie's baked light multiplier and alpha (nwo.games.luna.tie.vertex_light), read by nwo.viewer.luna_tod.
         light=np.concatenate([np.asarray(mesh['vertex_light'],np.float64) for mesh in meshes])
         return dict(vertex_colours=np.rint(np.clip(light,0.0,1.0)*255.0).astype(np.uint8))
+    if decoded.get('game')=='hig' and meshes and all(_present(mesh.get('vertex_colour')) for mesh in meshes):
+        # The stored vertex colours, 128 a whole, read by nwo.viewer.hig_effects only.
+        light=np.concatenate([np.asarray(mesh['vertex_colour'],np.float64) for mesh in meshes])
+        return dict(vertex_colours=np.rint(np.clip(light*128.0,0.0,255.0)).astype(np.uint8))
     if decoded.get('game')!='rcra' or not any(_present(mesh.get('colors')) for mesh in meshes):return {}
     parts=[np.rint(np.asarray(mesh['colors'],dtype=np.float64).reshape(-1,4)*255.0) if _present(mesh.get('colors'))
            else np.full((len(mesh['positions']),4),255.0) for mesh in meshes]
@@ -567,7 +571,7 @@ class SourcePreviewLoader:
 
         ``setup`` (games.setup.ModelSetup) paints the model and attaches others to it; each setup is loaded on its own.
 
-        ``effects=False`` leaves out the visual-effect meshes; ``effect_meshes`` counts those the look has either way.
+        ``effects=False`` leaves out the visual-effect meshes and a glow around the materials (``glow``); ``effect_meshes`` counts those the look has either way.
 
         ``purpose='export'`` decodes geometry, skeleton and material paths only (list-valued
         meshes, as export.models.mesh_arrays reads them): no viewer textures, texture list,
@@ -892,6 +896,7 @@ class SourcePreviewLoader:
         from nwo.formats.native_model import _selected_meshes
         shown=set(_selected_meshes(current['looks'],current['mesh_record_count'],lod,look))
         result['effect_meshes']=len(effect_meshes(current,[m for m in current['meshes'] if m['index'] in shown]))
+        if current.get('glowing'):result['glow']=bool(effects)   # nwo.viewer.hig_effects
         result.update(info,textures=current['textures'],texture_list=current['texture_list'],
             effect_preview=current.get('effect_preview'),materials=self._material_rows(current),
             materials_pending=current['materials_pending'],paint=current['paint'],

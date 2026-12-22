@@ -66,6 +66,7 @@ def mesh_dict(index, part, slot, tris, material, as_arrays, joint_count):
     normals = np.where(length > 1e-6, normals / np.maximum(length, 1e-12), [[0.0, 1.0, 0.0]])
     tangents = _tangents(positions, normals, uvs, tris)
     count = len(used)
+    colours = part.get('vertex_colour')   # a High Impact Games model's (nwo.viewer.hig_effects), 1 a whole
     signs, weights, extra = np.ones(count), None, {}
     if joint_count and part.get('joints') is not None:
         joints, raw = part['joints'][used], part['weights'][used]
@@ -83,7 +84,7 @@ def mesh_dict(index, part, slot, tris, material, as_arrays, joint_count):
                 packed_normals=None, raw_vectors=None, uv0_secondary_packed=None, static_vector_eligible=False,
                 weights=weights if weights is not None else [None] * count,
                 unweighted_vertices=0 if weights is not None else count, skinned=weights is not None, material=material,
-                index_base='local', memberships=[dict(look=0, lod=0)], part=part['name'], texture_slot=slot)
+                index_base='local', vertex_colour=None if colours is None else colours[used], memberships=[dict(look=0, lod=0)], part=part['name'], texture_slot=slot)
 
 
 def _lod(index, meshes):

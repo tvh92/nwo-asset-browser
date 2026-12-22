@@ -679,6 +679,13 @@ class LevelViewport(ModelViewport):
         self._frame_lighting = None
         self._schedule_draw()
 
+    glow_enabled = True
+
+    def set_glow(self, enabled):
+        """Switch the glow of a High Impact Games level on or off (nwo.viewer.hig_effects)."""
+        self.glow_enabled = bool(enabled)
+        self._schedule_draw()
+
     def set_world(self, world):
         """The dict(fog, background, sky) of a level lit per vertex (nwo.levels.vertex_lit), or None for any other."""
         self._release_world()
@@ -883,6 +890,9 @@ class LevelViewport(ModelViewport):
         if geometry.get("instance_colours") is not None:
             from nwo.levels.vertex_lit import rows_texture
             record["rows"] = rows_texture(self, geometry["instance_colours"])
+        if geometry.get("keep_shape"):   # see-through triangles are sorted by the view (nwo.viewer.hig_effects)
+            from nwo.viewer.hig_effects import level_shape
+            record["effect_shape"] = level_shape(geometry)
         raw_vectors = geometry.get('raw_vectors')
         record['static_vector_eligible'] = bool(
             geometry.get('static_vector_eligible') and raw_vectors is not None

@@ -134,7 +134,7 @@ class ViewControls:
                                                  command=self._vertex_motion_changed)
         self.effects_var=remember_var(self.tk.BooleanVar(value=True),'model.visual_effects')
         self.effects_check=ttk.Checkbutton(materials,text='Visual effects',variable=self.effects_var,command=self._reload_source)
-        tip('Draw the effects the model starts by itself: glows, thrusters, holograms (Rift Apart). They are still frames and can '
+        tip('Draw the effects the model starts by itself: glows, thrusters, holograms (Rift Apart), and the glow around materials (Size Matters, Secret Agent Clank). They are still frames and can '
             'cover a small model. Off shows, and frames, the model alone. Exports have their own choice in Options…\n'
             'Shown only for models with such effects.',self.effects_check)
         self.paint_row=ttk.Frame(materials)
@@ -304,7 +304,7 @@ class ViewControls:
         motion=payload.get('vertex_motion') is not None
         self.vertex_motion_check.grid(row=1,column=0,sticky='w') if motion else self.vertex_motion_check.grid_remove()
         self._vertex_motion_changed()
-        effects=bool(payload.get('effect_meshes'))
+        effects=bool(payload.get('effect_meshes')) or payload.get('glow') is not None
         self.effects_check.grid(row=1,column=1,sticky='w',padx=(8,0)) if effects else self.effects_check.grid_remove()
         applicable=self._update_dress_controls(payload) or self.native_applicable or self.experimental_applicable or motion or effects
         self.materials_group.grid() if applicable else self.materials_group.grid_remove()

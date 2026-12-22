@@ -22,9 +22,12 @@ SKELETON_TAG, NO_PARENT = 0x44444444, 0xFF
 SKIN_LODS, SKELETONS = 6, 3
 BOX = 12                 # triangles
 CENTIMETRE = 0.01        # the static kinds' unit
-# Material flags (``MATERIAL_Activate``). The byte ``test`` is the alpha test: 0 passes any alpha above 0, 1 from half on, others have
-# none; ``blend`` is 0 for alpha blending, 1 additive, 2 subtractive.
-TRANSPARENT, GLOW, UNLIT, CODE_COLOUR, REFLECTION = 1, 4, 8, 0x20, 0x40
+# Material flags (``MATERIAL_Activate``): GLOW marks the pixels the bloom picks up, CODE_SCROLL takes the texture's offset from two bytes
+# of the object, which its own code moves every frame. ``test`` is the alpha test: 0 passes every alpha on PS2 and those above 8/255 on
+# PSP, 1 from half on, others have none. ``blend`` is 0 for alpha blending, 1 additive, 2 subtractive.
+TRANSPARENT, GLOW, UNLIT, CODE_COLOUR, CODE_SCROLL = 1, 4, 8, 0x20, 0x40
+SORTED_TEST = 18      # the ``test`` of the materials whose triangles are in the sorted tables (``_transparent``), except on skins
+SPHERE_MAPPED = 0x10  # in the byte at 0xA7, which only the PSP's display lists read
 UNPACKED = {0x60: 4, 0x61: 2, 0x64: 8, 0x65: 4, 0x66: 2, 0x68: 12, 0x69: 6, 0x6A: 3, 0x6C: 16, 0x6D: 8, 0x6E: 4}
 
 
@@ -44,7 +47,9 @@ def header(data):
         flags, passes, used = struct.unpack_from('<2IH', data, base + 0x68)
         materials.append(dict(name=name or f'material_{i}', flags=flags, passes=passes,
                               slots=list(struct.unpack_from(f'<{min(used, 8)}H', data, base + 0x74)),
-                              blend=data[base + 0xA4], test=data[base + 0xA5]))
+                              blend=data[base + 0xA4], test=data[base + 0xA5], psp=version == PSP,
+                              sorted=data[base + 0xA5] == SORTED_TEST and kind in (LEVEL, TIE),
+                              sphere=data[base + 0xA6] if version == PSP and data[base + 0xA7] & SPHERE_MAPPED else 0))
     return dict(version=version, kind=kind, materials=materials, mesh=mesh, skeleton=skeleton,
                 skeletons=struct.unpack_from(f'<{SKIN_LODS}I', data, 0x20),
                 textures=[struct.unpack_from('<I', data, references + 20 * i)[0] for i in range(textures)])
@@ -404,6 +409,12 @@ def _level(data, head):
                     _ps2_static(data, mesh, material, scale, uv_scale, offset, size)
             _transparent(data, mesh, head['version'], clear, clear_table, LEVEL_GAIN)
     return [mesh.part('lod_0', 'body')]
+
+
+def least_alpha(part, slot):
+    """The lowest alpha among the vertices of one material's triangles."""
+    tris = part['faces'].get(slot)
+    return 1.0 if tris is None or not len(tris) else float(part['colours'][tris.reshape(-1), 3].min())
 
 
 def _detail_levels(found):

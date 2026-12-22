@@ -23,7 +23,7 @@ from nwo.games.hig import anim, bog, gde, gim, wad
 from nwo.games.ps2.disc import Image
 from nwo.games.ps2.source import key_of, safe
 
-INDEX_VERSION = 3
+INDEX_VERSION = 5
 WADS_KEPT = 4
 WORKERS = 6
 GLOBAL_FILES = ('GLOBAL', 'SINGLEPLAYER', 'MULTIPLAYER', 'SP', 'MP', 'TR')
@@ -247,7 +247,8 @@ class HigSource:
                 textures = [row['textures'][s] for s in material['slots'] if s < len(row['textures'])]
                 self._add(self.material_path(row, i), 'material', dict(
                     texture=next(iter(textures), None), opaque=material['test'] > 1, solid_share=0.0, variants=[t for t in textures[1:] if t],
-                    missing=bool(textures) and textures[0] is None, flags=material['flags'], blend=material['blend'], test=material['test']))
+                    missing=bool(textures) and textures[0] is None, flags=material['flags'], blend=material['blend'], test=material['test'],
+                    **{k: material.get(k, 0) for k in ('psp', 'sorted', 'sphere')}))
         for row in index['textures']:
             self._add(row['path'], 'texture', dict(locator=('file', *row['reference']), width=row['width'], height=row['height']))
 
