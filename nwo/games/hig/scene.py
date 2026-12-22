@@ -78,6 +78,8 @@ def shells(part, materials, texture):
 # -- the loader ----------------------------------------------------------------------------------------------
 
 class _Loader:
+    material_textures = staticmethod(material_textures)
+
     def __init__(self, source, path, out, cancel, zone_filter):
         self.source, self.path, self.out, self.cancel, self.zone_filter = source, path, out, cancel, zone_filter
         self.started, self.level = time.perf_counter(), find_level(source, path)
@@ -124,7 +126,7 @@ class _Loader:
     def post_materials(self, shape):
         todo = [m for m in shape['materials'] if m['path'] not in self.materials]
         self.materials.update(m['path'] for m in todo)
-        found, entries = {}, material_textures(self.source, todo, self.cache)
+        found, entries = {}, self.material_textures(self.source, todo, self.cache)
         for material in todo:
             entry = entries[material['index']]
             info, texture = self.source.entries[self.source.resolve(material['path'])[0]]['ps2'], entry.get('_c')

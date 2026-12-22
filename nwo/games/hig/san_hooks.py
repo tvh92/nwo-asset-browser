@@ -15,6 +15,7 @@ from nwo.games.ps2.hooks import Ps2Rig
 CODEC = 'san-cooked'
 LIMITATION = ('Preview: the texture only, lit by the viewer. The game\'s vertex colours, blending, reflections and '
               'scrolling are not drawn. A material the game blends has its texels under half alpha cut out.')
+HIDDEN = {'Clank': 'group_5'}   # his hat, which ``CLANK_PostUpdate`` and the skin screen hide
 BLENDS = {san.ALPHA: 'by its alpha', san.ADD: 'additively', san.SUBTRACT: 'subtractively'}
 
 load_texture, texture_header, texture_paths = hig.load_texture, hig.texture_header, hig.texture_paths
@@ -102,7 +103,11 @@ def decode_model(source, model_id, source_path, as_arrays):
     decoded = mesh.assemble(row['kind'], source_path, found, material, as_arrays=as_arrays, joints=joints, notes=notes, units='metres')
     if len(decoded['looks']) > 1:   # the game hides none of a new object's groups, so all of them come first
         body, every, *rest = decoded['looks']
-        decoded['looks'] = [dict(every, name='body and every group'), body, *rest]
+        name, hidden = 'body and every group', HIDDEN.get(model.name)
+        if hidden:   # the other looks still have it
+            meshes = [i for i in every['lods'][0]['meshes'] if decoded['meshes'][i]['part'] != hidden]
+            name, every = f'body and groups, without {hidden}', dict(every, lods=[mesh._lod(0, meshes)])
+        decoded['looks'] = [dict(every, name=name), body, *rest]
         for i, look in enumerate(decoded['looks']):
             look['index'] = i
         decoded['notes'].append('The numbered groups are parts the game shows and hides, such as an upgrade or an outfit')

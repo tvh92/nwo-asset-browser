@@ -53,6 +53,8 @@ def haze(fog):
 
 
 class _Loader(scene._Loader):
+    material_textures = staticmethod(san_hooks.material_textures)
+
     def __init__(self, source, path, out, cancel, zone_filter):
         super().__init__(source, path, out, cancel, zone_filter)
         self.cooked = source.scene(self.level['file'])
@@ -64,7 +66,8 @@ class _Loader(scene._Loader):
         reference = next((r for r in row['references'] if r[0] == self.level['file']), row['references'][0])
         cooked, model = self.source.scene_model(reference)
         parts, levels = san_hooks.parts(cooked, model)
-        rows, faces, count = [parts[i] for i in levels[0]], {}, 0
+        hidden = san_hooks.HIDDEN.get(model.name)
+        rows, faces, count = [parts[i] for i in levels[0] if parts[i]['name'] != hidden], {}, 0
         for own in rows:
             for slot, tris in own['faces'].items():
                 faces.setdefault(slot, []).append(tris + count)
@@ -177,11 +180,12 @@ class _Loader(scene._Loader):
         return found, count, reasons
 
     def entry(self, number):
-        """The model of a name's hash in the level's scene, or in one of the two that every level can load."""
+        """The model of a name's hash in the level's scene, in one of the two that every level can load, or in a hero's own."""
         from nwo.games.hig.san_source import SCENE, SHARED
         files = (self.level['file'], *(name + SCENE for name in SHARED))
         rows = self.by_hash.get(number, [])
-        return next((row for file in files for row in rows if any(r[0] == file for r in row['references'])), None)
+        found = next((row for file in files for row in rows if any(r[0] == file for r in row['references'])), None)
+        return found or next((row for row in rows if any(r[0].startswith('Actors/') for r in row['references'])), None)
 
     def run(self):
         from nwo.levels.scene import core_bounds
@@ -191,7 +195,8 @@ class _Loader(scene._Loader):
             sky = self.sky_shells(panoramas, fog)
         except _ERRORS as error:
             self.error('sky', error)
-        out.put(('world', dict(background=(0.0, 0.0, 0.0), fog=fog, sky=sky)))
+        behind = 1 - fog['planes'][1] ** fog['planes'][0] if fog else 0.0   # the planes also cover what nothing is drawn on
+        out.put(('world', dict(background=tuple(c * behind for c in fog['colour']) if fog else (0.0, 0.0, 0.0), fog=fog, sky=sky)))
         placed = [(row, 'scenery', instance.matrix, None) for row, instance in scenery]
         mobys, count, reasons = self.mobys() if self.wanted('mobys') else ([], 0, Counter())
         zones = [name for name in ZONES if self.wanted(name)]
@@ -217,7 +222,7 @@ class _Loader(scene._Loader):
 
 
 class _Blends:
-    """The event queue, marking the materials the game adds to the picture."""
+    """The event queue, with each material blended as the disc says."""
 
     def __init__(self, out, source):
         self.out, self.source = out, source
@@ -226,8 +231,8 @@ class _Blends:
         if event[0] == 'materials':
             for path, entry in event[1].items():
                 info = self.source.entries[self.source.resolve(path)[0]]['ps2']
-                if info['blend'] == san.ADD:
-                    entry['vertex_lit'] = dict(opaque=False, soft=True, add=True)
+                solid = info['blend'] <= san.BLEND
+                entry['vertex_lit'] = dict(opaque=solid, soft=not solid, add=info['blend'] == san.ADD)
         self.out.put(event)
 
 
