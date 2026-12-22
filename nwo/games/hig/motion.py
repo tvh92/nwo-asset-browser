@@ -215,11 +215,10 @@ def follow(points, speed, near, flat):
         if rounds == 1:
             rows.append((x, y, z, dx, dy, dz))
         if away <= near:
-            at += 1
-            if at == len(points):
-                at, rounds = 0, rounds + 1
-                if rounds == 2:
-                    break
+            rounds += at == 0      # a round goes from the first point to the first point, where the games start it
+            at = (at + 1) % len(points)
+            if rounds == 2:
+                break
     else:
         raise ValueError('a path that is not closed in time')
     rows = np.array(rows)

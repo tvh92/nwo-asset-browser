@@ -48,7 +48,7 @@ Secret Agent Clank has level files (`.anim.<level>`) that list every clip and ho
 
 **Joints a clip leaves out** keep the skeleton's rest pose, as in the games. Some clips move the character through the scene; that motion is in the joints.
 
-Not decoded: what starts a clip, blending between clips, and the events a clip carries for sounds and effects. These files have no model to play them: `ClankForShipAnimation`, and `HoloKnuckleAkimbo` in Secret Agent Clank. A few models have no clips; `inspect --summary` lists them.
+What starts a clip is code; the clips a level's objects start with are under [Movement](#movement). Not decoded: blending between clips and the events a clip carries for sounds and effects. These files have no model to play them: `ClankForShipAnimation`, and `HoloKnuckleAkimbo` in Secret Agent Clank. A few models have no clips; `inspect --summary` lists them.
 
 ## Formats
 
@@ -75,7 +75,7 @@ The view is a labelled preview: the first texture, lit by the viewer. The fields
 | Alpha test | 0 passes any alpha above zero, 1 from half on, others have no test |
 | Blend | 0 alpha, 1 additive, 2 subtractive |
 
-A material with an alpha test has its texels under half alpha cut out. One without is blended in the game and drawn solid here. Glow, reflections, scrolling textures and vertex colours are not drawn (the level viewer draws the vertex colours). The PS2 levels store no normals; they are derived from the triangles.
+A material with an alpha test has its texels under half alpha cut out. One without is blended in the game and drawn solid here. Glow, reflections, scrolling textures and vertex colours are not drawn (the level viewer draws the vertex colours and scrolls the textures). The PS2 levels store no normals; they are derived from the triangles.
 
 ## Levels
 
@@ -97,11 +97,35 @@ Models are named by the hash of their path, looked up in the level's file, then 
 
 **Fog** is the level's `FogMoby`, whose property list the level modules spell out. The PS2 doubles the distances and lets the fog grow with 1 / depth, to 62% at the far distance; the PSP's grows evenly to full. A level seen whole from outside can therefore be one flat colour; **Haze** turns the fog off. **Sky** models are drawn around the camera, solid materials first. The colour behind them is black, as the PS2 game sets it.
 
+### Movement
+
+`motion.py` holds the games' rules, `nwo/levels/level_motion.py` draws them: clips and tracks go to the graphics card once and the vertex shader skins every instance, so a level with movement draws about as fast as a still one. All of it follows the level clock (**Animate**; off holds the time). A clicked character names its clip and who chose it.
+
+Decoded, from the level modules:
+
+| What | Rule |
+| --- | --- |
+| Start clips, Size Matters | The engine puts every object on clip 0 at time 0; its class's code then plays another, by class and by the state in the gameplay file. The table is what each class had settled on six seconds after the PS2 modules `LEVEL_01` to `10` and `22` to `24` were run with nobody near. PSP modules hold the same classes |
+| Start clips, Secret Agent Clank | The clip a class's start code names, for the classes where that is one clip, read from the PSP modules without running them |
+| Sliding textures | A material row holds the speed along u and v at `0x9C`, in repeats per second. Sky models use it too. Not applied to a reflection |
+| The sea (`WaterWaves`) | One tile repeated every 70 m, half see-through and unlit. Its height swells by half around the amplitude in its properties, at the rate beside it; its texture drifts by `t/170 + cos(t/400)` and `t/220 + sin(t/450)` |
+| Birds (`PathAnimal`), fins (`SharkagatorFin`) | They follow the path in their properties at the speed there, steered by a small spring. Against the running module, birds stay within 0.4 m |
+| Pickups | Titanium bolts and turret pickups turn 180 degrees a second, armour 90, race boosts 45 |
+
+The reader's own choices:
+
+- **An object of any other class** plays its first clip named after idling, else clip 0 when that loops, else it keeps the bind pose. So does one its code hides at the start. Multiplayer and Giant Clank levels could not be run, and most classes of Secret Agent Clank start by circumstance, so this covers four in five of that game's characters and a quarter of Size Matters'.
+- **A clip that does not loop** is shown at its end.
+- **Classes that start at a random moment** get one from the object's number.
+- **The sea covers the level.** The game draws six by six tiles around the camera, the outer ones coarser and half a metre lower. The viewer draws every tile that a camera inside the level would bring up, so that the sea is whole from outside.
+
+Not shown: the birds' rise and fall and the fins' dives, which go by chance; passing traffic, doors, lifts and platforms; butterflies, whose wings are particles; and movement in Secret Agent Clank other than clips and textures. The stored light on a character is that of the first frame.
+
 What is inferred or missing:
 
 - The light on PSP shrubs and mobys uses the PS2 programs' rule and limit; the PSP's own setup was only read for level geometry. PSP ties stop at full brightness because their colours have that range.
 - The viewer has one fog. A level with several shows that of its largest region; the change of colour across a `FogMoby` is not drawn.
-- Nothing the level's code does runs: characters stand in their bind pose, moving objects at their start, and an object the code repeats is there once (the sea of `level01` is one tile).
+- Of what the level's code does, only what [Movement](#movement) lists is shown. Everything else stands at its start, and objects the code hides until it needs them are drawn.
 - Additive and subtractive materials are blended by alpha. Glow and reflections are not drawn.
 - A class without a model (triggers, sounds, controllers) is counted as unresolved. A few placed models are on no disc; the viewer names their hashes.
 
@@ -130,7 +154,7 @@ The layouts were read from the loaders in the level programs (`BIN/LEVELn.REL`),
 **Levels** (`san_level.py`, `san_scene.py`) have the zones `scenery` and `mobys`:
 
 - The surroundings are the placements of the level's scene that have the shown flag. The others are models for the game's code.
-- Mobys come from the same gameplay file as on PSP. A table in the level's program names the models of each class, which are looked up in the level's scene, then the common ones, then the characters. They stand in the first frame of their first clip.
+- Mobys come from the same gameplay file as on PSP. A table in the level's program names the models of each class, which are looked up in the level's scene, then the common ones, then the characters. They play clips by the rules under [Movement](#movement), with the start clips read from the PSP modules; characters the scene itself places stand in the first frame of their first clip. How fast this disc's textures slide is not decoded, so they stand still.
 - Most scenery shows its vertex colours. Models with normals take the level's ambient and directional light, each times the square of its strength. That the light comes from the Z axis of its placement, and not the other way, is inferred: it then points down in nearly every level.
 - Five levels have fog (`Scripts/LevelNN.xmb`): a number of full-screen planes between two depths, each covering a share of the picture. **Haze** turns it off.
 - Sky models are drawn around the camera, in their stored order.

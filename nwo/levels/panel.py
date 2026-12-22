@@ -674,7 +674,8 @@ class LevelPanel:
                                         command=lambda: self.view.set_animate_time(self.animate_var.get()))
         animate_check.grid(row=2, column=1, sticky="w", padx=(8, 0))
         _Tooltip(tk, animate_check, "Runs the game clock for the time-driven surfaces with a decoded rule (river and sea "
-                                    "water, light-cone noise) and a PS2 level's effects. Off holds the current time.")
+                                    "water, light-cone noise), a PS2 level's effects, and the characters, sea and moving "
+                                    "objects of Size Matters and Secret Agent Clank. Off holds the current time.")
         experimental_section, experimental = collapsible(ttk, side, "Experimental", False); experimental_section.grid(row=7, column=0, sticky="ew", pady=(3, 0))
         self.experimental_var = kept(remember, tk.BooleanVar(value=bool(spawn_preview or experimental_materials)), "level.experimental")
         enable_check = ttk.Checkbutton(experimental, text="Enable", variable=self.experimental_var,

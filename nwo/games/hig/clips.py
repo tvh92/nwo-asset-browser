@@ -75,7 +75,7 @@ def clip_rows(index, row, label=lambda reference: ''):
 
 
 class HigRig(Ps2Rig):
-    """``AnimationLibrary`` of a skinned model. The clips keep the games' names; what starts them is code and not decoded."""
+    """``AnimationLibrary`` of a skinned model. The clips keep the games' names; what starts them is code (``motion`` has what is known)."""
 
     def __init__(self, source, skeleton, model, rows=()):
         super().__init__(skeleton, source)
