@@ -1,6 +1,7 @@
 """The main window (Tk presentation layer) of the asset browser."""
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import queue
 import re
 import threading
 import traceback
+from types import SimpleNamespace
 
 from nwo.app.clip_picker import CLIP_PICKER_THRESHOLD, ClipPickerDialog, needs_picker
 from nwo.app.batch import (
@@ -126,14 +128,15 @@ HELP = {
         "Exports the selected models in the formats chosen under Options… (GLB by default), "
         "with their textures and animations.\n\n"
         "Select rows in the list first (Ctrl-click or Shift-click for several).\n\n"
-        "While an extraction runs, this button reads Add to queue: the selected models run after the current ones."),
+        "While an extraction runs, this button reads Add to queue: the selected models run after the current ones, "
+        "with the options as they are when you queue them."),
     "options": "Export formats, what to include, Python/Blender locations and display size.",
     "formats": (
         "GLB/glTF: model, skeleton, materials and animations in one standard file; opens in Blender, "
         "Unity, Unreal, Godot, three.js and most viewers.\n"
         "OBJ: the model and its textures only, in the rest pose (OBJ has no skeleton or animation).\n"
         "FBX and USD are converted from the glTF by Blender, so they need Blender."),
-    "cancel": "Stop the running extraction. Finished models are kept.",
+    "cancel": "Stop the running extraction and drop the queued ones. Finished models are kept.",
     "filter": (
         "Search by file name, folder, asset ID, or the actor/animset that uses the model "
         "(for example 'hydro harvester' or 'enm_'). Several words must all match.\n\n"
@@ -236,6 +239,7 @@ class AssetBrowserApp:
         self.root.title(APP_TITLE)   # "NWO Asset Browser — <game>" once the game folder is recognised
         self.game = None          # the source folder's game (nwo.games); None until a scan recognises it
         self._game_source = ""    # the source text that game was recognised from
+        self._listed = None       # (game, source, output) of the models listed; a folder that fails to scan goes back to it
         appearance = _load_settings().get("appearance", "")
         self.dark = appearance == "dark" if appearance in ("dark", "light") else windows_prefers_dark()
         apply_theme(self.root, ttk, self.dark)
@@ -269,6 +273,10 @@ class AssetBrowserApp:
         saved = _load_settings()
         remembered = lambda key: saved.get(key, "") if Path(saved.get(key, "") or "\0").exists() else ""
         self.source_var = tk.StringVar(value=remembered("source"))
+        # source_var is the folder in use: it changes only once a scan recognises a game in the new one (_use_game). The
+        # box edits its own text, so a half-typed or wrong folder never becomes the source of the models listed.
+        self.source_text_var = tk.StringVar(value=self.source_var.get())
+        self.source_var.trace_add("write", lambda *_: self.source_text_var.set(self.source_var.get()))
         self.output_var = tk.StringVar(value=saved.get("output", "") if remembered("source") else "")
         self.interpreter_var = tk.StringVar(value=remembered("python") or str(_default_interpreter()))
         self.blender_var = tk.StringVar(value=remembered("blender") or _default_blender())
@@ -324,9 +332,11 @@ class AssetBrowserApp:
         self.progress_var.trace_add("write", lambda *_: self._sync_status_text())
         self.selection_var.trace_add("write", lambda *_: self._sync_status_text())
         self._sync_status_text()
-        self.pending_batches: list[list] = []   # queued extractions: the models as queued, in the order they were queued
+        # Queued extractions in order: SimpleNamespace(records, settings), both as they were when queued.
+        self.pending_batches: list[SimpleNamespace] = []
         self.batch_records: list = []   # the models of the running extraction
         self.batch_extracted: set[str] = set()   # queue keys of the running extraction's models that finished extracting
+        self.batch_left: Counter = Counter()   # queue key -> exports of that model (one per look) not finished yet
 
     def _build_ui(self) -> None:
         tk, ttk = self.tk, self.ttk
@@ -340,7 +350,7 @@ class AssetBrowserApp:
         sources = ttk.LabelFrame(self.root, text="Sources and output")
         sources.grid(row=0, column=0, sticky="ew", padx=12, pady=(12, 6))
         sources.columnconfigure(1, weight=1)
-        self._path_row(sources, 0, "Game folder (source)", self.source_var, self._browse_source, HELP["source"])
+        self._path_row(sources, 0, "Game folder (source)", self.source_text_var, self._browse_source, HELP["source"])
         disc_button = ttk.Button(sources, text="Disc image…", command=self._browse_disc)
         disc_button.grid(row=0, column=3, padx=(0, 6), pady=4)
         self._tip("Pick a PS2 disc image (.iso) of Ratchet & Clank, Going Commando, Up Your Arsenal or Deadlocked.", disc_button)
@@ -944,6 +954,8 @@ class AssetBrowserApp:
         """Apply a recognised game; on a change of game, its own remembered output root (or its default) replaces the
         other game's. A picked folder of the same game keeps the output root, as before."""
         previous = self.game
+        if self.source_var.get() != source_text:
+            self.source_var.set(source_text)
         self._apply_game(game)
         self._game_source = source_text
         if not self.output_var.get().strip() or (previous is not None and previous.id != game.id):
@@ -981,17 +993,29 @@ class AssetBrowserApp:
         settings["ui_scale"] = self.ui_scale_var.get()
         _save_settings(settings)
 
+    def _scan_blocked(self) -> bool:
+        """Whether a scan has to wait, said in a message: the folder cannot change under a running extraction."""
+        if not (self.runner or (self.worker and self.worker.is_alive()) or self.browser.review):
+            return False
+        self.messagebox.showinfo("Busy", "Wait for the running scan, extraction or review to finish, or cancel it, "
+                                 "before changing or scanning the game folder.")
+        return True
+
     def _browse_source(self) -> None:
+        if self._scan_blocked():
+            return
         chosen = self.filedialog.askdirectory(title=SOURCE_PICKER_TITLE)
         if chosen:
-            self.source_var.set(chosen)   # the scan recognises the game and fills in an empty output root (_use_game)
+            self.source_text_var.set(chosen)   # the scan recognises the game and makes it the source (_use_game)
             self.scan()
 
     def _browse_disc(self) -> None:
+        if self._scan_blocked():
+            return
         chosen = self.filedialog.askopenfilename(title="Choose a PS2 disc image",
                                                  filetypes=(("PS2 disc images", "*.iso *.bin *.img"), ("All files", "*.*")))
         if chosen:
-            self.source_var.set(chosen)
+            self.source_text_var.set(chosen)
             self.scan()
 
     def _browse_output(self) -> None:
@@ -1034,9 +1058,9 @@ class AssetBrowserApp:
         self.progress_var.set("Scan the source root for this backend")
 
     def scan(self) -> None:
-        if self.runner or (self.worker and self.worker.is_alive()) or self.browser.review:
+        if self._scan_blocked():
             return
-        source_text = self.source_var.get().strip()
+        source_text = self.source_text_var.get().strip()
         if not source_text:
             self.messagebox.showinfo("Source root", "Choose a source root first.")
             return
@@ -1065,6 +1089,19 @@ class AssetBrowserApp:
             self.events.put(("game_detected", {"game": game, "source": source_text}))
         except Exception as error:
             self.events.put(("scan_error", {"message": str(error)}))
+
+    def _restore_listed(self) -> None:
+        """A scan failed: the models listed stay, so the folder, game and output they came from come back with them."""
+        if self._listed is None:
+            return
+        game, source, output = self._listed
+        if source != self.source_text_var.get():
+            self._append_log(f"Still showing the models of {source}", "muted")
+        self.source_var.set(source)   # and with it the box
+        if source != self._game_source:
+            self._game_source = source
+            self.output_var.set(output)
+            self._apply_game(game)
 
     def _scan_game(self, source: Path) -> None:
         """List the models of a folder whose game is recognised (self.game)."""
@@ -1489,7 +1526,9 @@ class AssetBrowserApp:
         return self.record_status(record, output, self.exported_names)
 
     def _scan_exported(self) -> None:
-        """Folder names in the output root that hold a portable export (export.json)."""
+        """What the output root holds: names of folders with a portable export (export.json), and the ids of models
+        exported as a .blend alone (nwo.export.blend_index)."""
+        from nwo.export import blend_index
         names = set()
         text = self.output_var.get().strip()
         try:
@@ -1498,12 +1537,12 @@ class AssetBrowserApp:
                     names.add(entry.name)
         except OSError:
             pass
-        self.exported_names = names
+        self.exported_names = names | (blend_index.exported_ids(text) if text else set())
 
     @staticmethod
     def record_status(record: ModelCandidate | PipelineModelCandidate, output: Path | None, exported: set[str] | None = None):
         if isinstance(record, PipelineModelCandidate):
-            if exported is not None and record.export_name in exported:
+            if exported is not None and (record.export_name in exported or record.model_id in exported):
                 return "EXPORTED", "Exported to the output folder"
             if record.previous_status:
                 return "PREVIOUS", "Prior run recorded; full cache hashes will be rechecked on run"
@@ -1532,7 +1571,11 @@ class AssetBrowserApp:
         if not selected:
             self.messagebox.showinfo("Selection", "Select one or more models first.")
             return
-        self.pending_batches.append(list(selected))
+        settings = self._batch_settings()
+        if not self._batch_ready(settings, selected):
+            return
+        self.pending_batches.append(SimpleNamespace(records=list(selected), settings=settings))
+        self._show_pending()
         self._append_log(f"Queued {len(selected)} model(s); they start when the current extraction ends", "muted")
         self._update_start_button()
 
@@ -1540,63 +1583,82 @@ class AssetBrowserApp:
         """True while a batch runner is active, or its worker thread has not yet finished."""
         return self.runner is not None or bool(self.worker and self.worker.is_alive())
 
-    def start_batch(self, records=None) -> None:
+    def _batch_settings(self) -> SimpleNamespace:
+        """Everything an extraction takes from the window, read once: a queued one keeps it when Options… changes."""
+        pipeline_mode = self._pipeline_backend()
+        # The research pipeline's Blender scene; a game without that pipeline makes its scene by the portable export.
+        blend_mode = pipeline_mode and self.blend_scene_var.get() and self._game_has("pipeline")
+        export_mode = pipeline_mode and not blend_mode
+        # The one-.blend group: the research pipeline's, or the portable export's for every other game.
+        grouping = self.group_blend_var.get() and (blend_mode or (export_mode and self._portable_scene()))
+        return SimpleNamespace(
+            source=self.source_var.get(), output=self.output_var.get().strip(),
+            interpreter=self.interpreter_var.get().strip(), blender=self.blender_var.get().strip(),
+            pipeline_mode=pipeline_mode, blend_mode=blend_mode, export_mode=export_mode, options=self.export_options(),
+            # Its file name: the one typed under Options…, else the models' (blend_group.group_title).
+            group_name=self.group_name_var.get().strip() if grouping else None,
+            look_picker=self.look_picker_var.get(), picker_threshold=self._picker_threshold(),
+            animations=self.export_animations_var.get(), skeleton=self.export_skeleton_var.get(),
+            cutscenes=self.export_cutscenes_var.get(), game_tonemap=self.game_tonemap_var.get(),
+            prefixes=self.prefix_var.get(),
+            # A model painted or given attached models in the 3D view exports that way.
+            setups=dict(self.browser.setups) if export_mode and self._game_has("dress") else {})
+
+    def _batch_ready(self, settings, selected) -> bool:
+        """Whether an extraction with these settings can run; what is missing is said in a message."""
+        if not settings.output or not settings.interpreter:
+            self.messagebox.showerror("Configuration", "Choose an output root and Python interpreter first.")
+            return False
+        try:
+            ensure_disjoint(Path(settings.source), Path(settings.output))
+        except ValueError as error:
+            self.messagebox.showerror("Output root", str(error))
+            return False
+        if not Path(settings.interpreter).is_file():
+            self.messagebox.showerror("Python interpreter", f"File not found:\n{settings.interpreter}")
+            return False
+        if settings.export_mode:
+            options = settings.options
+            if not options.formats:
+                self.messagebox.showinfo("Export formats", "Choose at least one export format under Options….")
+                self.show_options()
+                return False
+            needs_blender = [key for key in options.formats if key in ("fbx", "usd", "blend")]
+            if needs_blender and not Path(options.blender or "\0").is_file():
+                self.messagebox.showerror("Blender needed", "FBX, USD and the Blender scene are made by Blender. Set "
+                                          "its location under Options…, or untick those formats.")
+                self.show_options()
+                return False
+        # Checked before the clips are read, so a fix under Options… does not cost the picker's ticks.
+        if settings.blend_mode and not Path(settings.blender).is_file():
+            self.messagebox.showerror("Blender executable", f"File not found:\n{settings.blender}")
+            return False
+        if not settings.pipeline_mode and any(not isinstance(record, ModelCandidate) or record.animset is None for record in selected):
+            self.messagebox.showerror("Selection", "One or more selected models have no exact same-directory animset. Deselect them or choose paired models.")
+            return False
+        return True
+
+    def start_batch(self, records=None, settings=None) -> None:
+        """Extract ``records`` (default: the selection) with ``settings`` (default: the window's now)."""
         if self._extracting() or self.browser.review:
             return
         selected = self._selected_records() if records is None else list(records)
         if not selected:
             self.messagebox.showinfo("Selection", "Select one or more models first.")
             return
-        output_text = self.output_var.get().strip()
-        interpreter_text = self.interpreter_var.get().strip()
-        if not output_text or not interpreter_text:
-            self.messagebox.showerror("Configuration", "Choose an output root and Python interpreter first.")
+        settings = settings or self._batch_settings()
+        if not self._batch_ready(settings, selected):
             return
-        output = Path(output_text)
-        interpreter = Path(interpreter_text)
-        try:
-            ensure_disjoint(Path(self.source_var.get()), output)
-        except ValueError as error:
-            self.messagebox.showerror("Output root", str(error))
-            return
-        if not interpreter.is_file():
-            self.messagebox.showerror("Python interpreter", f"File not found:\n{interpreter}")
-            return
-        pipeline_mode = self._pipeline_backend()
-        # The research pipeline's Blender scene; a game without that pipeline makes its scene by the export below.
-        blend_mode = pipeline_mode and self.blend_scene_var.get() and self._game_has("pipeline")
-        export_mode = pipeline_mode and not blend_mode
-        if export_mode:
-            options = self.export_options()
-            if not options.formats:
-                self.messagebox.showinfo("Export formats", "Choose at least one export format under Options….")
-                self.show_options()
-                return
-            needs_blender = [key for key in options.formats if key in ("fbx", "usd", "blend")]
-            if needs_blender and not Path(options.blender or "\0").is_file():
-                self.messagebox.showerror("Blender needed", "FBX, USD and the Blender scene are made by Blender. Set "
-                                          "its location under Options…, or untick those formats.")
-                self.show_options()
-                return
-        if blend_mode:   # checked before the clips are read, so a fix under Options… does not cost the picker's ticks
-            blender = Path(self.blender_var.get().strip())
-            if not blender.is_file():
-                self.messagebox.showerror("Blender executable", f"File not found:\n{blender}")
-                return
-        # The one-.blend group: the research pipeline's, or the portable export's for every other game.
-        grouping = self.group_blend_var.get() and (blend_mode or (export_mode and self._portable_scene()))
-        # Its file name: the one typed under Options…, else the models' (blend_group.group_title).
-        group_name = self.group_name_var.get().strip() if grouping else None
-        if not pipeline_mode and any(not isinstance(record, ModelCandidate) or record.animset is None for record in selected):
-            self.messagebox.showerror("Selection", "One or more selected models have no exact same-directory animset. Deselect them or choose paired models.")
-            return
+        source, output, interpreter = Path(settings.source), Path(settings.output), Path(settings.interpreter)
+        pipeline_mode, blend_mode, export_mode = settings.pipeline_mode, settings.blend_mode, settings.export_mode
+        options, group_name = settings.options, settings.group_name
         # Include animations: each model's clips are read first, and the user picks which to export.
         clip_choices: dict[str, tuple[str, ...]] = {}
         self.batch_clips = {}
         models = [r for r in selected if isinstance(r, PipelineModelCandidate)]
         # Looks: a model with several is exported once per look ticked in the look picker.
         looks: dict[str, list[tuple[int, str]]] = {}
-        if export_mode and self.look_picker_var.get():
+        if export_mode and settings.look_picker:
             picked_looks = self._choose_looks(models, output, options)
             if picked_looks is None:
                 self._append_log("Export cancelled", "muted")
@@ -1610,28 +1672,28 @@ class AssetBrowserApp:
         reader_options = None
         if export_mode and options.animations == "all":
             reader_options = options
-        elif blend_mode and self.export_animations_var.get() and self.export_skeleton_var.get():
+        elif blend_mode and settings.animations and settings.skeleton:
             # The Blender scene reads the same clips as a glTF export, so its picker lists them the same way.
             # The Blender build reads its own clips, with the cutscene shots the Options choose; borrowed animsets are not offered here.
-            reader_options = replace(self.export_options(), formats=("glb",), animations="all", skeleton=True,
-                                     cinematic=self.export_cutscenes_var.get(), borrowed=False)
+            reader_options = replace(options, formats=("glb",), animations="all", skeleton=True,
+                                     cinematic=settings.cutscenes, borrowed=False)
         if reader_options is not None:
-            picked = self._choose_clips(models, output, reader_options)
+            picked = self._choose_clips(models, output, reader_options, settings.picker_threshold)
             if picked is None:
                 self._append_log("Export cancelled", "muted")
                 return
             clip_choices = picked
-        # A model painted or given attached models in the 3D view exports that way.
-        setups = {r.model_id: self.browser.setups[r.model_id] for r in models if r.model_id in self.browser.setups} \
-            if export_mode and self._game_has("dress") else {}
+        setups = {r.model_id: settings.setups[r.model_id] for r in models if r.model_id in settings.setups}
         for record in models:
             if record.model_id in setups:
                 self._append_log(f"{record.display_name} exports as the 3D view shows it: {setups[record.model_id].suffix()}")
-        jobs = len(export_jobs(selected, looks))
+        per_model = export_jobs(selected, looks) if looks else [(record, 0, "") for record in selected]
+        jobs = len(per_model)
         self._append_log(f"Batch started: {jobs} model(s)" + (f" ({jobs - len(selected)} more look(s))"
                                                                 if jobs > len(selected) else ""), "success")
         self.batch_records = list(selected)
         self.batch_extracted = set()
+        self.batch_left = Counter(self._queue_key(self._record_path(record)) for record, _look, _name in per_model)
         self._set_busy(running=True)
         self.progress_done = 0
         self.progress_total = jobs
@@ -1639,7 +1701,7 @@ class AssetBrowserApp:
         self.progress_var.set(f"0/{jobs} models processed")
         if export_mode:
             self.runner = ExportBatchRunner(
-                models, Path(self.source_var.get()), output, options,
+                models, source, output, options,
                 event=lambda kind, **values: self.events.put((kind, values)), clip_choices=clip_choices,
                 group_blend=group_name, looks=looks, setups=setups)
         elif pipeline_mode:
@@ -1647,16 +1709,16 @@ class AssetBrowserApp:
                 from nwo.export.blend_group import group_title
                 group_name = group_title(Path(record.archive_path).stem for record in models)
             self.runner = PipelineBatchRunner(
-                [record.archive_path for record in models], Path(self.source_var.get()), output, interpreter, blender,
+                [record.archive_path for record in models], source, output, interpreter, Path(settings.blender),
                 event=lambda kind, **values: self.events.put((kind, values)),
-                group_blend=group_name or "", blend_only=True, skeleton=self.export_skeleton_var.get(),
-                game_tonemap=self.game_tonemap_var.get(),
-                animations=self.export_animations_var.get(), cinematic=self.export_cutscenes_var.get(),
+                group_blend=group_name or "", blend_only=True, skeleton=settings.skeleton,
+                game_tonemap=settings.game_tonemap,
+                animations=settings.animations, cinematic=settings.cutscenes,
                 clip_choices={r.archive_path: clip_choices[r.model_id] for r in models if r.model_id in clip_choices})
         else:
             self.runner = BatchRunner(
                 [record for record in selected if isinstance(record, ModelCandidate)], output, interpreter,
-                parse_prefixes(self.prefix_var.get()), True,
+                parse_prefixes(settings.prefixes), True,
                 event=lambda kind, **values: self.events.put((kind, values)))
         self._fill_queue(selected, looks)
         self.worker = threading.Thread(target=self._batch_worker, args=(self.runner,), daemon=True)
@@ -1675,9 +1737,10 @@ class AssetBrowserApp:
         tk, ttk = self.tk, self.ttk
         cancel = threading.Event()
         listed, errors, done = [], [], []
+        source = Path(self.source_var.get())   # read here: the worker never touches Tk
 
         def read() -> None:
-            reader = ModelExporter(Path(self.source_var.get()), output)
+            reader = ModelExporter(source, output)
             for record in records:
                 if cancel.is_set():
                     return
@@ -1735,12 +1798,12 @@ class AssetBrowserApp:
         except ValueError:
             return CLIP_PICKER_THRESHOLD
 
-    def _choose_clips(self, records, output: Path, options) -> dict[str, tuple[str, ...]] | None:
+    def _choose_clips(self, records, output: Path, options, threshold) -> dict[str, tuple[str, ...]] | None:
         """Read each model's animation clips, then let the user untick the ones to leave out. Returns the clips
         for each model whose choice is not every clip (a model left fully ticked, or with no clips, is absent),
         or None when cancelled. When no model has clips because they are static, the export goes ahead without asking; an unusable index or
         an unreadable model asks whether to export without them.
-        The picker opens only above the threshold of Options…; switched off, the clips are not read at all. It shows
+        The picker opens only above ``threshold`` (_picker_threshold); None, switched off, the clips are not read at all. It shows
         the ticks of an export that did not finish (``retained_clips``) for the models it lists again."""
         from nwo.export.models import ModelExporter
         tk, ttk = self.tk, self.ttk
@@ -1749,7 +1812,6 @@ class AssetBrowserApp:
                     "Press Scan archive with this output folder first, then export again.")
         # Only R&C 2016 links models to animation sets through the scan's index; Rift Apart reads its own dag.
         needs_index = self.game is None or not self.game.has_animation_library()
-        threshold = self._picker_threshold()
         if threshold is None:   # every clip is exported, so nothing is read first
             if records and needs_index and reader.animation_index() is None and not self.messagebox.askokcancel(
                     "No animations found", f"{no_index}\n\nExport without animations?", icon="warning", parent=self.root):
@@ -1832,7 +1894,7 @@ class AssetBrowserApp:
 
     def _batch_finished(self, succeeded: bool) -> None:
         """Every model that extracted is deselected, even when the batch as a whole failed or was cancelled. A model that
-        did not extract stays selected, so it can be extracted again. The picker's ticks are kept for the next picker
+        did not extract, or not in every look asked for, stays selected, so it can be extracted again. The picker's ticks are kept for the next picker
         when the batch did not finish."""
         extracted = [record for record in self.batch_records if self._queue_key(self._record_path(record)) in self.batch_extracted]
         self._deselect_records(extracted)
@@ -1863,12 +1925,13 @@ class AssetBrowserApp:
             self.root.after(300, self._start_next_queued)
             return
         queued = self.pending_batches.pop(0)
+        self._show_pending()
         # The models as the list holds them now, since a scan may have replaced their records. Deselecting one does not drop it.
         current = {self._record_key(record): record for record in self.records}
-        records = [current[key] for key in (self._record_key(record) for record in queued) if key in current]
-        if records:
+        records = [current[key] for key in (self._record_key(record) for record in queued.records) if key in current]
+        if records and queued.settings.source == self.source_var.get():
             self._append_log(f"Starting the queued extraction of {len(records)} model(s)", "muted")
-            self.start_batch(records)
+            self.start_batch(records, queued.settings)
         else:
             self._append_log("A queued extraction was skipped: none of its models is listed any more", "muted")
         if self.runner is None and self.pending_batches:   # did not start: try the next one
@@ -1889,8 +1952,11 @@ class AssetBrowserApp:
 
     def cancel_batch(self) -> None:
         if self.runner:
-            self._append_log("Cancellation requested…", "muted")
-            self.runner.cancel()   # only the running extraction stops; queued ones start after it
+            dropped = len(self.pending_batches)
+            self.pending_batches.clear()
+            self._show_pending()
+            self._append_log("Cancellation requested…" + (f" {dropped} queued extraction(s) dropped." if dropped else ""), "muted")
+            self.runner.cancel()
 
     def _restore_window(self) -> None:
         """Last size and place, and whether it was maximised; the defaults on a first start or when the saved
@@ -1986,6 +2052,14 @@ class AssetBrowserApp:
             tree.insert("", "end", iid=item, text=record.display_name + (f" ({suffix})" if suffix else ""),
                         values=("queued",), tags=("queued",))
         tree.heading("#0", text=f"Extracting {len(jobs)} model{'' if len(jobs) == 1 else 's'}")
+        self._show_pending()
+
+    def _show_pending(self) -> None:
+        """The models of the extractions waiting for the running one, in rows below its own."""
+        tree = self.queue_tree
+        tree.delete(*(item for item in tree.get_children() if item.startswith("pending-")))
+        for number, record in enumerate(record for batch in self.pending_batches for record in batch.records):
+            tree.insert("", "end", iid=f"pending-{number}", text=record.display_name, values=("queued",), tags=("queued",))
 
     @staticmethod
     def _queue_key(path: str) -> str:
@@ -2007,6 +2081,8 @@ class AssetBrowserApp:
         """The batch ended: a model still queued was not run; one still running has no result (shown as ``running``)."""
         self.queue_tree.heading("#0", text="Extraction queue")
         for item in self.queue_tree.get_children():
+            if item.startswith("pending-"):
+                continue
             state = self.queue_tree.set(item, "status")
             if state in ("queued", "running"):
                 label = "cancelled" if state == "queued" else running
@@ -2048,6 +2124,7 @@ class AssetBrowserApp:
             # A selection kept from before the scan holds only models the new list still has, as its new records.
             current = {self._record_key(record): record for record in self.records}
             self.selected_map = {key: current[key] for key in self.selected_map if key in current}
+            self._listed = (self.game, self._game_source, self.output_var.get())
             self._scan_exported()
             self._set_busy()
             self._remember_settings()
@@ -2074,15 +2151,13 @@ class AssetBrowserApp:
                     self._gallery_changed()   # the grid gets its variant tiles
         elif kind == "game_detected":
             self._set_busy()
-            if values["source"] != self.source_var.get().strip():
-                self._start_detection(self.source_var.get().strip())   # the folder changed while it was read
-            else:
-                self._use_game(values["game"], str(values["source"]))
-                self._scan_game(Path(str(values["source"])))
+            self._use_game(values["game"], str(values["source"]))
+            self._scan_game(Path(str(values["source"])))
         elif kind == "scan_error":
             self._set_busy()
             self.progress_var.set("Scan failed")
             self._append_log(str(values["message"]), "error")
+            self._restore_listed()
             self.messagebox.showerror("Scan failed", str(values["message"]))
         elif kind == "batch_started":
             self.progress_done = 0
@@ -2112,7 +2187,10 @@ class AssetBrowserApp:
                 name = Path(str(values.get("model", ""))).stem
             path = self._record_path(values["candidate"]) if "candidate" in values else str(values.get("model", ""))
             if status in self.EXTRACTED_STATUSES:
-                self.batch_extracted.add(self._queue_key(path))
+                key = self._queue_key(path)
+                self.batch_left[key] -= 1
+                if self.batch_left[key] <= 0:   # every look asked for
+                    self.batch_extracted.add(key)
             tag = ("success" if status in self.EXTRACTED_STATUSES
                    else "error" if status in {"failed", "model_failed"} else "muted")
             self._append_log(f"{name}: {status} — {values['message']}", tag)

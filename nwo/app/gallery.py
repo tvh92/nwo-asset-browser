@@ -22,9 +22,10 @@ from nwo.app.workers import LatestWork
 from nwo.common import remember_var
 
 IMAGE_CACHE_SIZE = 300      # PhotoImages kept; the tiles on screen are a small subset
-FILTER_CAP = 2000           # largest search-result list shown when nothing is selected
 QUEUE_HEAD = 80             # visible tiles must be within this many pending models, else the renderer is re-prioritised
 QUEUE_LIMIT = 1500          # models handed to the renderer in one queue
+RENDER_AHEAD = 1500         # tiles after the visible ones whose thumbnails are rendered; the rest wait until scrolled near
+RENDER_BEHIND = 500         # and before them
 RESTART_DELAY_MS = 450      # debounce for scroll and selection changes
 RESTART_MIN_SECONDS = 1.5   # never respawn faster than this
 STALL_SECONDS = 600         # one model this long without a result: the renderer is stopped and the model skipped this session
@@ -162,19 +163,19 @@ def is_chunk_or_bangle(record):
     return bool(CHUNK_BANGLE_STEM.search(Path(parts[-1]).stem))
 
 
-def choose_records(selected, filtered, shown_ids, cap=FILTER_CAP):
+def choose_records(selected, filtered, shown_ids):
     """Models the gallery shows: (records, kind, total).
 
     Two or more selected models (a folder, or several rows): exactly those. One selected model that
     the gallery already shows: keep the list, so clicking a tile does not replace it. Otherwise the
-    current search results, capped at ``cap``. Only models with an archive id are shown."""
+    current search results. Only models with an archive id are shown."""
     selected = [r for r in selected if getattr(r, 'model_id', None)]
     if len(selected) >= 2:
         return selected, 'selection', len(selected)
     if len(selected) == 1 and selected[0].model_id in shown_ids:
         return None, 'keep', 0
     filtered = [r for r in filtered if getattr(r, 'model_id', None)]
-    return filtered[:cap], 'filter', len(filtered)
+    return filtered, 'filter', len(filtered)
 
 
 @dataclass(frozen=True)
@@ -240,9 +241,11 @@ def build_tiles(records, variants, terms=(), show=True, expanded=(), cap=VARIANT
 
 
 def render_queue(records, is_ready, first_visible, last_visible, limit=QUEUE_LIMIT):
-    """Thumbnail keys to render: missing visible tiles, then the missing ones after them, then those before."""
-    order = (list(range(first_visible, last_visible)) + list(range(last_visible, len(records)))
-             + list(range(0, first_visible)))
+    """Thumbnail keys to render: missing visible tiles, then the missing ones after them, then those before, within
+    RENDER_AHEAD and RENDER_BEHIND, so a list of the whole game does not render every model of it."""
+    order = (list(range(first_visible, last_visible))
+             + list(range(last_visible, min(len(records), last_visible + RENDER_AHEAD)))
+             + list(range(max(0, first_visible - RENDER_BEHIND), first_visible)))
     queued = []
     for position in order:
         key = tile_key(records[position])
@@ -386,7 +389,7 @@ class Gallery:
         self.canvas.bind('<Return>', lambda _e: self._open_current())
         self.canvas.bind('<Control-a>', lambda _e: self._select_all())
         self.canvas.bind('<Escape>', lambda _e: self._clear())
-        self.canvas.bind('<Enter>', lambda _e: self.canvas.focus_set())
+        self.canvas.bind('<Enter>', lambda _e: self._take_focus())
         # Windows delivers the wheel to the focused widget, so listen application-wide.
         self.canvas.bind_all('<MouseWheel>', self._wheel, add='+')
         self.frame.bind('<Map>', lambda _e: self.invalidate())
@@ -407,8 +410,7 @@ class Gallery:
         self.refresh_job = self.app.root.after_idle(self.refresh)
 
     def _visible_records(self, records):
-        visible = [record for record in records if not self.hide_chunks_bangles or not is_chunk_or_bangle(record)]
-        return visible[:FILTER_CAP] if self.base_kind == 'filter' else visible
+        return [record for record in records if not self.hide_chunks_bangles or not is_chunk_or_bangle(record)]
 
     def toggle_chunks_bangles(self):
         self.hide_chunks_bangles = not self.hide_chunks_bangles
@@ -568,11 +570,7 @@ class Gallery:
                 self.info_var.set('No models to show. Scan the archive, then select a folder or search.')
             return
         note = ''
-        if self.kind == 'filter':
-            note = (f'Search results (showing the first {len(self.records):,} of {self.total:,}; narrow the search or select a folder)'
-                    if self.total > len(self.records) else 'Search results')
-        else:
-            note = 'Selected models'
+        note = 'Search results' if self.kind == 'filter' else 'Selected models'
         if self.blocked:
             note += f' · {self.blocked}'
         variants = sum(1 for tile in self.tiles if tile.look)
@@ -777,6 +775,15 @@ class Gallery:
             self._pick([index], index)
             self.anchor = index
 
+    def _take_focus(self):
+        """The pointer came over the grid: its keys work without a click, unless a text box is being typed in."""
+        try:
+            focused = self.canvas.focus_get()
+        except Exception:   # a widget Tk made itself, such as an open drop-down list
+            return
+        if focused is None or focused.winfo_class() not in ('Entry', 'TEntry', 'TCombobox', 'TSpinbox', 'Text'):
+            self.canvas.focus_set()
+
     def _right_click(self, event):
         index = self._event_index(event)
         if index is not None:
@@ -791,12 +798,8 @@ class Gallery:
 
     def _tile_items(self, indices):
         table = self.app.table
-        items = []
-        for number in indices:
-            item = self.item_by_id.get(self.tiles[number].model_id)
-            if item is not None and item not in items and table.exists(item):
-                items.append(item)
-        return items
+        items = dict.fromkeys(self.item_by_id.get(self.tiles[number].model_id) for number in indices)
+        return [item for item in items if item is not None and table.exists(item)]
 
     def _pick(self, indices, focus, keep=False):
         """Select the tiles in ``indices`` (added to the current selection when ``keep``), focusing ``focus``."""

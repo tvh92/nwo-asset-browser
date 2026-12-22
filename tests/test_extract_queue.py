@@ -61,19 +61,24 @@ class DeselectAfterExtractTests(unittest.TestCase):
         self.assertEqual(len(stub.table.selected), 3)
 
 
+QUEUED = SimpleNamespace(source="game")
+
+
 class QueuedBatchTests(unittest.TestCase):
     def test_deselecting_a_queued_model_does_not_drop_it(self):
         a, b = _record("a"), _record("b")
         started = []
         stub = _Stub(
-            pending_batches=[[a, b]],
+            pending_batches=[SimpleNamespace(records=[a, b], settings=QUEUED)],
             records=[a, b],
             selected_map={"a": a},   # b was deselected after it was queued
             runner=None,
             worker=None,
             browser=SimpleNamespace(review=False),
             root=SimpleNamespace(after=lambda *args: None),
-            start_batch=lambda records=None: started.append(records),
+            start_batch=lambda records, settings: started.append(records),
+            source_var=SimpleNamespace(get=lambda: "game"),
+            _show_pending=lambda: None,
             _append_log=lambda *args, **kwargs: None,
             _extracting=lambda: False,
         )
@@ -86,14 +91,16 @@ class QueuedBatchTests(unittest.TestCase):
         a, gone = _record("a"), _record("gone")
         started = []
         stub = _Stub(
-            pending_batches=[[gone]],
+            pending_batches=[SimpleNamespace(records=[gone], settings=QUEUED)],
             records=[a],
             selected_map={},
             runner=None,
             worker=None,
             browser=SimpleNamespace(review=False),
             root=SimpleNamespace(after=lambda *args: None),
-            start_batch=lambda records=None: started.append(records),
+            start_batch=lambda records, settings: started.append(records),
+            source_var=SimpleNamespace(get=lambda: "game"),
+            _show_pending=lambda: None,
             _append_log=lambda *args, **kwargs: None,
             _extracting=lambda: False,
         )

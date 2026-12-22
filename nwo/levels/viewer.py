@@ -22,7 +22,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from nwo.app.theme import apply_theme, windows_prefers_dark  # noqa: E402
-from nwo.common import settings_dir  # noqa: E402
+from nwo.common import settings_dir, write_settings  # noqa: E402
 from nwo.levels.panel import DEFAULT_LEVEL, LevelPanel  # noqa: E402
 from nwo.levels.viewport import LevelViewport  # noqa: E402
 
@@ -53,11 +53,7 @@ def is_dark(appearance):
 
 
 def save_settings(values):
-    try:
-        SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
-        (SETTINGS_DIR / "level_viewer.json").write_text(json.dumps(values, indent=2), encoding="utf-8")
-    except OSError:
-        pass
+    write_settings(SETTINGS_DIR / "level_viewer.json", values)
 
 
 def main(argv=None):
@@ -101,7 +97,7 @@ def main(argv=None):
     from nwo.shaders.bindings import use_compile_processes
     use_compile_processes()
     root = tk.Tk()
-    root.title("R&C 2016 Level Viewer")
+    root.title("NWO Level Viewer")
     root.geometry(args.window_size)
     dark = is_dark(settings["appearance"])
     apply_theme(root, ttk, dark)

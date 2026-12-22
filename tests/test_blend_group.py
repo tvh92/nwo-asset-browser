@@ -50,7 +50,7 @@ class GroupNameTests(unittest.TestCase):
 
 
 class FakeExporter:
-    def __init__(self, root, output, log=None):
+    def __init__(self, root, output, log=None, cancelled=None):
         self.output = Path(output)
 
     def export(self, model_id, path, options):
@@ -70,7 +70,7 @@ class RunnerGroupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch('nwo.export.models.ModelExporter', FakeExporter), \
                 patch('nwo.export.blend_group.build_group_blend',
-                      lambda blends, name, root, blender, log: calls.append((list(blends), name)) or Path(root) / 'g.blend'):
+                      lambda blends, name, root, blender, log, cancelled: calls.append((list(blends), name)) or Path(root) / 'g.blend'):
             runner = ExportBatchRunner(records, Path(tmp), Path(tmp) / 'out', ExportOptions(formats=formats, blender='b.exe'),
                                        event=lambda kind, **v: events.append((kind, v)), group_blend=group, looks=looks)
             summary = runner.run()

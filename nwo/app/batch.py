@@ -635,8 +635,11 @@ class ExportBatchRunner:
         self.exporter = None
 
     def cancel(self) -> None:
-        # Only the models still queued are stopped: the one running now is left to finish and is recorded.
+        """Stop at the next step of the model running now, and stop its Blender at once. Finished models are kept."""
         self.cancel_requested.set()
+        exporter = self.exporter
+        if exporter is not None:
+            exporter.cancel()
 
     def run(self) -> dict[str, int | bool]:
         from dataclasses import replace as replace_options
@@ -645,7 +648,8 @@ class ExportBatchRunner:
         summary = {"total": total, "exported": 0, "skipped": 0, "failed": 0, "cancelled": False}
         self.event("batch_started", total=total)
         self.exporter = ModelExporter(self.extracted_root, self.output_root,
-                                      log=lambda message: self.event("log", level="output", message=message))
+                                      log=lambda message: self.event("log", level="output", message=message),
+                                      cancelled=self.cancel_requested.is_set)
         blends = []   # the .blend of every model exported (or kept) in selection order, for the group
         for index, (record, look, look_name) in enumerate(self.jobs, start=1):
             if self.cancel_requested.is_set():
@@ -693,10 +697,14 @@ class ExportBatchRunner:
         from nwo.export.blend_group import build_group_blend
         log = lambda message: self.event("log", level="output", message=message)
         try:
-            final = build_group_blend(blends, self.group_blend, self.output_root, self.options.blender, log)
+            final = build_group_blend(blends, self.group_blend, self.output_root, self.options.blender, log,
+                                      cancelled=self.cancel_requested.is_set)
             summary["group"] = final.name   # the end-of-batch line reads "group <name>.blend"
             self.event("log", level="success", message=f"Group .blend: {final}")
         except Exception as error:
+            if self.cancel_requested.is_set():
+                summary["cancelled"] = True
+                return
             summary["group"] = "failed (see the log)"
             self.event("log", level="error", message=f"Group .blend failed: {error}")
 

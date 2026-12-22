@@ -126,10 +126,10 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual((len(records), kind, total), (5, 'filter', 5))
         self.assertEqual(g.choose_records([], filtered, set())[1], 'filter')
 
-    def test_search_results_are_capped_and_loose_records_ignored(self):
-        filtered = [Rec(str(n)) for n in range(10)] + [object()]
-        records, kind, total = g.choose_records([], filtered, set(), cap=4)
-        self.assertEqual((len(records), total), (4, 10))
+    def test_every_search_result_is_shown_and_loose_records_ignored(self):
+        filtered = [Rec(str(n)) for n in range(12000)] + [object()]
+        records, kind, total = g.choose_records([], filtered, set())
+        self.assertEqual((len(records), total), (12000, 12000))
 
 
 class QueueTests(unittest.TestCase):
@@ -143,6 +143,11 @@ class QueueTests(unittest.TestCase):
 
     def test_limit(self):
         self.assertEqual(g.render_queue(self.records, lambda m: False, 5, 7, limit=3), ['5', '6', '7'])
+
+    def test_thumbnails_far_from_the_view_wait(self):
+        records = [Rec(str(n)) for n in range(12000)]
+        near = {str(n) for n in range(5000 - g.RENDER_BEHIND, 5020 + g.RENDER_AHEAD)}
+        self.assertEqual(set(g.render_queue(records, lambda m: False, 5000, 5020, limit=12000)), near)
 
     def test_nothing_missing(self):
         self.assertEqual(g.render_queue(self.records, lambda m: True, 0, 4), [])

@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
+import time
 
 
 def settings_dir():
@@ -22,12 +24,39 @@ def _settings_file():
     return settings_dir() / 'settings.json'
 
 
-def _read_settings_file():
+def read_settings(path):
+    """A JSON settings file as a dict; {} when it is missing. A damaged file is renamed to ``<name>.damaged``, so the
+    next save does not replace it with a nearly empty one."""
+    path = Path(path)
     try:
-        data = json.loads(_settings_file().read_text(encoding='utf-8'))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if isinstance(data, dict):
+            return data
+    except OSError:
         return {}
+    except ValueError:
+        pass
+    try:
+        os.replace(path, path.with_name(path.name + '.damaged'))
+    except OSError:
+        pass
+    return {}
+
+
+def write_settings(path, values):
+    """Save a JSON settings file whole or not at all (a new file replaces the old one). Best-effort: never raises
+    OSError, and a save that fails leaves the old file."""
+    for attempt in range(3):
+        try:
+            return write(path, json.dumps(values, indent=2).encode('utf-8'))
+        except PermissionError:   # another reader has the file open for a moment (Windows)
+            time.sleep(0.02)
+        except OSError:
+            return
+
+
+def _read_settings_file():
+    return read_settings(_settings_file())
 
 
 _REMEMBERED = {}   # settings key -> (variable, its value before any saved value was restored), for reset_remembered
@@ -50,12 +79,7 @@ def remember_var(variable, key, allowed=None):
         value = variable.get()
         data = _read_settings_file()
         data[key] = ('1' if value else '0') if is_flag else str(value)
-        try:
-            path = _settings_file()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data, indent=2), encoding='utf-8')
-        except OSError:
-            pass
+        write_settings(_settings_file(), data)
 
     variable.trace_add('write', save)
     return variable
@@ -67,14 +91,22 @@ def reset_remembered():
     data = _read_settings_file()
     for key in _REMEMBERED:
         data.pop(key, None)
-    try:
-        path = _settings_file()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, indent=2), encoding='utf-8')
-    except OSError:
-        pass
+    write_settings(_settings_file(), data)
     for variable, default in _REMEMBERED.values():
         variable.set(default)
+
+
+def run_captured(command, env=None, cancelled=lambda: False):
+    """(exit code, stdout and stderr) of a hidden child process; killed as soon as ``cancelled()`` is true."""
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
+                               errors='replace', env=env, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    while True:
+        try:
+            output, _ = process.communicate(timeout=0.2)
+            return process.returncode, output
+        except subprocess.TimeoutExpired:
+            if cancelled():
+                process.kill()
 
 
 def extended(path):

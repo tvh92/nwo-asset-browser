@@ -1,7 +1,6 @@
 """Settings file, project paths and Python/Blender discovery for the app."""
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import re
@@ -36,24 +35,16 @@ PIPELINE_CLI = PROJECT_ROOT / "nwo" / "pipeline" / "run.py"
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 TRANSFORM_CLI = PROJECT_ROOT / "nwo" / "formats" / "animation_transforms.py"
-from nwo.common import settings_dir  # noqa: E402  (needs PROJECT_ROOT on sys.path)
+from nwo.common import read_settings, settings_dir, write_settings  # noqa: E402  (needs PROJECT_ROOT on sys.path)
 SETTINGS_PATH = settings_dir() / "settings.json"
 
 
 def _load_settings() -> dict[str, str]:
-    try:
-        data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-        return {key: str(value) for key, value in data.items()} if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return {key: str(value) for key, value in read_settings(SETTINGS_PATH).items()}
 
 
 def _save_settings(values: dict[str, str]) -> None:
-    try:
-        SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        SETTINGS_PATH.write_text(json.dumps(values, indent=2), encoding="utf-8")
-    except OSError:
-        pass
+    write_settings(SETTINGS_PATH, values)
 
 def _find_installed_python() -> Path | None:
     """Find a regular Windows Python 3, newest first; skips the Store alias."""

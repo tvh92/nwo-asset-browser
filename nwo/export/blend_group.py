@@ -25,7 +25,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 
@@ -91,11 +90,11 @@ def blend_of(result_folder):
     return folder if folder.suffix.lower() == '.blend' else folder.parent / f'{folder.name}.blend'
 
 
-def build_group_blend(blends, name, output_root, blender, log=print):
+def build_group_blend(blends, name, output_root, blender, log=print, cancelled=lambda: False):
     """Build, check and promote ``<output_root>/groups/<name>.blend`` from the exported ``blends`` (in order); an empty
     ``name`` names it after the members (``group_title``). Returns the final path; raises with Blender's last lines when
-    a step fails (the members are left as they are)."""
-    from nwo.common import promote
+    a step fails (the members are left as they are). ``cancelled()`` turning true stops Blender and raises."""
+    from nwo.common import promote, run_captured
     blends = [Path(path) for path in blends]
     missing = [str(path) for path in blends if not path.is_file()]
     if missing:
@@ -121,13 +120,14 @@ def build_group_blend(blends, name, output_root, blender, log=print):
                  ('scene check', base + [convert, '--', '--validate', str(candidate)])]
         log(f'  Group: {len(blends)} model(s) into {final.name}')
         for step, command in steps:
-            run = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env,
-                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            lines = (run.stdout + run.stderr).splitlines()
+            code, text = run_captured(command, env, cancelled)
+            if cancelled():
+                raise RuntimeError('cancelled')
+            lines = text.splitlines()
             for line in lines:
                 if line.startswith(('GROUP', 'VALIDATED', 'PROBLEM')):
                     log('  ' + line)
-            if run.returncode:
+            if code:
                 raise RuntimeError(f'Group .blend {step} failed:\n' + '\n'.join(lines[-15:]))
         promote(candidate, final, force=True)
     return final

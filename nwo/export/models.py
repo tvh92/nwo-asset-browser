@@ -34,7 +34,6 @@ import math
 import os
 from pathlib import Path
 import re
-import shutil
 import struct
 import subprocess
 import tempfile
@@ -42,6 +41,8 @@ import weakref
 
 import numpy as np
 
+from nwo.common import run_captured
+from nwo.export import blend_index
 from nwo.viewer.animation import NotPlayable
 
 FORMATS = {   # key: (label, file suffix, needs Blender)
@@ -903,16 +904,19 @@ class ModelExporter:
 
     def model_folder(self, model_id, source_path, variant=''):
         """(stem, folder) of a model's export: ``<output>/<stem>``, the stem being the model's file name plus
-        ``_<variant>`` for a look other than the default (enm_puffer_fish_ps4_blizar)."""
+        ``_<variant>`` for a look other than the default (enm_puffer_fish_ps4_blizar). A name another model's export
+        already has (its folder or its .blend) gets this model's id added."""
         stem = safe_name(Path(source_path).stem + (f'_{variant}' if variant else ''))
         folder = self.output_root / stem
         info = folder / 'export.json'
+        owners = {blend_index.owner(self.output_root, f'{stem}.blend')} - {None}   # a .blend can be there without a folder
         if info.is_file():
             try:
-                if json.loads(info.read_text(encoding='utf-8')).get('model_id') != model_id:
-                    folder = self.output_root / f'{stem}_{model_id[:8]}'
+                owners.add(json.loads(info.read_text(encoding='utf-8')).get('model_id'))
             except (OSError, ValueError):
                 pass
+        if owners - {model_id}:
+            folder = self.output_root / f'{stem}_{model_id[:8]}'
         return stem, folder
 
     def model_looks(self, model_id, source_path, lod='Highest'):
@@ -966,8 +970,14 @@ class ModelExporter:
         (name, kind, fps, frames, source, asset, offset) and ``skipped_clips`` with reasons.
         """
         stem, folder = self.model_folder(model_id, source_path, options.variant)
+        blend_only = tuple(options.formats) == ('blend',)
+        blend_name = f'{folder.name}.blend'
+        if options.skip_existing and blend_only \
+                and blend_index.is_current(self.output_root, blend_name, model_id, options.key()):
+            return dict(status='skipped', folder=str(self.output_root / blend_name),
+                        message='already exported with these options')
         info_path = folder / 'export.json'
-        if options.skip_existing and info_path.is_file():
+        if options.skip_existing and not blend_only and info_path.is_file():
             try:
                 old = json.loads(info_path.read_text(encoding='utf-8'))
                 if old.get('model_id') == model_id and old.get('options') == options.key() and \
@@ -978,6 +988,23 @@ class ModelExporter:
         needs_blender = [f for f in options.formats if FORMATS[f][2]]
         if needs_blender and not (options.blender and Path(options.blender).is_file()):
             raise ValueError(f"{', '.join(FORMATS[f][1] for f in needs_blender)} needs Blender: set its path in Options")
+        if not blend_only:
+            return self._export_into(folder, stem, model_id, source_path, options, needs_blender, cinematic_sources)
+        # The .blend is the only deliverable, so everything beside it is made in a temporary folder: a model folder that
+        # an earlier export of other formats left in the output root is not touched.
+        with tempfile.TemporaryDirectory(prefix='nwo-blend-', ignore_cleanup_errors=True) as place:
+            result = self._export_into(Path(place) / folder.name, stem, model_id, source_path, options, needs_blender,
+                                       cinematic_sources)
+            kept = blend_index.publish(Path(place) / blend_name, self.output_root, blend_name)
+        blend_index.record(self.output_root, blend_name, model_id, source_path, options.key())
+        if kept is not None:
+            result['notes'].append(f'The {blend_name} already there was edited, or is older than the export records; '
+                                   f'it is kept as {kept.name}.')
+        return dict(result, folder=str(self.output_root / blend_name))
+
+    def _export_into(self, folder, stem, model_id, source_path, options, needs_blender, cinematic_sources):
+        """``export``'s work: writes the model folder ``folder``, and a .blend beside it."""
+        info_path = folder / 'export.json'
         self.log(f'Decoding {source_path}')
         index_root = self.animation_index()
         gltf_based = any(f in options.formats for f in ('glb', 'gltf', 'fbx', 'usd', 'blend'))   # Blender imports the GLB
@@ -1209,13 +1236,9 @@ class ModelExporter:
                     limitations='Portable approximation of the game material (metal/roughness conversion of the decoded specular/gloss); '
                                 'terms the format cannot carry are left out, as each material\'s notes say. Not game-equivalent.')
         message = f"{len(info['files'])} files, {len(clips_out)} clip(s)" + (f", {len(skipped)} clip(s) skipped" if skipped else '')
-        if tuple(options.formats) == ('blend',):
-            # The .blend is the only deliverable and packs its own images, so the model folder (its export.json,
-            # material list and any textures) goes; the .blend stays in the output root.
-            shutil.rmtree(folder)
-            folder = folder.parent / f'{folder.name}.blend'
-        else:
-            info_path.write_text(json.dumps(info, indent=1), encoding='utf-8')
+        info_path.write_text(json.dumps(info, indent=1), encoding='utf-8')
+        if 'blend' in options.formats and tuple(options.formats) != ('blend',):
+            blend_index.record(folder.parent, f'{folder.name}.blend', model_id, source_path, options.key())
         return dict(status='exported', folder=str(folder), message=message, notes=notes,
                     clips=[{k: v for k, v in c.items() if k != 'tracks'} | dict(frames=len(c['tracks'])) for c in clips_out],
                     skipped_clips=skipped)
@@ -1561,7 +1584,7 @@ class ModelExporter:
             # A .blend with translated materials is built as a candidate, reopened and validated in a second Blender,
             # then moved into place.
             candidate = materials_json is not None and 'blend' in finals
-            targets = dict(finals, blend=Path(tmp) / f'{stem}.blend') if candidate else finals
+            targets = dict(finals, blend=Path(tmp) / f'{stem}.blend') if 'blend' in finals else finals
             command = [str(blender), '--background', '--factory-startup', '--python-exit-code', '1', '--python', str(BLENDER_SCRIPT), '--',
                        '--glb', str(glb)] + [arg for f, path in targets.items() for arg in (f'--{f}', str(path))]
             if materials_json is not None:
@@ -1586,6 +1609,8 @@ class ModelExporter:
             self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                             encoding='utf-8', errors='replace', env=env,
                                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            if self.cancelled():   # cancelled while Blender was starting
+                self.cancel()
             output = []
             for line in self.process.stdout:
                 output.append(line.rstrip())
@@ -1602,17 +1627,20 @@ class ModelExporter:
             if missing:
                 raise RuntimeError('Blender did not write ' + ', '.join(missing))
             if candidate:
-                check = subprocess.run([str(blender), '--background', '--factory-startup', '--python-exit-code', '1',
-                                        '--python', str(BLENDER_SCRIPT), '--', '--validate', str(targets['blend'])],
-                                       capture_output=True, text=True, encoding='utf-8', errors='replace', env=env,
-                                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-                lines = (check.stdout + check.stderr).splitlines()
+                code, text = run_captured([str(blender), '--background', '--factory-startup', '--python-exit-code', '1',
+                                           '--python', str(BLENDER_SCRIPT), '--', '--validate', str(targets['blend'])],
+                                          env, self.cancelled)
+                self._check()
+                lines = text.splitlines()
                 for line in lines:
                     if line.startswith(('VALIDATED', 'PROBLEM')):
                         self.log('  ' + line)
-                if check.returncode:
+                if code:
                     raise RuntimeError('The .blend failed its reopen check:\n' + '\n'.join(lines[-15:]))
-                os.replace(targets['blend'], finals['blend'])
+            if 'blend' in finals:
+                kept = blend_index.publish(targets['blend'], finals['blend'].parent, finals['blend'].name)
+                if kept is not None:
+                    self.log(f"  the {finals['blend'].name} already there is kept as {kept.name}")
             # Names as export.json lists them, relative to the model folder (the .blend is '../<name>.blend').
             return [os.path.relpath(p, folder).replace(os.sep, '/') for p in finals.values()]
 

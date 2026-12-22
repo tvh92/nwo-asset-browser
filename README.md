@@ -21,7 +21,7 @@ The features below are for R&C 2016, which is now in maintenance only; active de
 
 ## Rift Apart
 
-Pick the Rift Apart install as **Source** and the browser switches to that game; the window title names the game in use. Supported: the model tree and 3D view, skeletal animation (the model's animset clips and cutscene shots, played in the 3D view), the Textures tab, and model export to GLB, glTF and OBJ (FBX and USD through Blender) with skin weights and animation clips. The shading is a labelled preview from each material's base colour and normal map, not the game's shading. Levels, Flash UI and the research pipeline are not available for Rift Apart yet. Details: [docs/rift-apart.md](docs/rift-apart.md).
+Pick the Rift Apart install as **Source** and the browser switches to that game; the window title names the game in use. Supported: the model tree and 3D view, skeletal animation (the model's animset clips and cutscene shots, played in the 3D view), the Textures tab, and model export to GLB, glTF and OBJ (FBX and USD through Blender) with skin weights and animation clips. The 3D view and the `.blend` export draw the game's own translated material programs; a material whose program does not translate shows a labelled preview from its base colour and normal map. Levels, Flash UI and the research pipeline are not available for Rift Apart yet. Details: [docs/rift-apart.md](docs/rift-apart.md).
 
 ## PS3 games
 
@@ -34,8 +34,9 @@ Click **Disc image…** and pick the `.iso`. The first open indexes the disc, wh
 ## Requirements
 
 - Windows 10/11 with an OpenGL-capable GPU.
-- Python 3.11 or later from python.org, with Tkinter (tested on 3.14). The core viewer uses only the standard library.
-- Optional Python packages: `pillow` (Textures tab and PNG export), `numpy` (faster model loading and texture un-tiling), `lz4` (faster archive decompression).
+- Python 3.11 or later from python.org, with Tkinter (tested on 3.14).
+- Python package `numpy` (required: the app does not start without it).
+- Optional Python packages: `pillow` (Textures tab and PNG export), `lz4` (faster archive decompression).
 - Optional: Blender 5.0 for FBX/USD/`.blend` export and the research pipeline.
 
 ```bash
@@ -117,7 +118,7 @@ Documentation:
 py -m unittest discover -s tests -t .
 ```
 
-Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` at the other PS3 games', or `RAC1_ISO` / `RAC2_ISO` / `RAC3_ISO` / `RAC4_ISO` at the PS2 disc images. R&C 2016 is currently in maintenance only: its game-file tests need an extracted archive that is not on the development machine, so they skip.
+Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` at the other PS3 games', or `RAC1_ISO` / `RAC2_ISO` / `RAC3_ISO` / `RAC4_ISO` at the PS2 disc images.
 
 ## Packaging
 

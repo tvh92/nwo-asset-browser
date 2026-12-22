@@ -381,7 +381,7 @@ class LoaderDispatchTests(unittest.TestCase):
     def test_export_reads_materials_through_the_loaders_game(self):
         import inspect
         from nwo.export import models
-        source = inspect.getsource(models.ModelExporter.export)
+        source = inspect.getsource(models.ModelExporter._export_into)
         for call in ('game.material_maps(', 'game.export_textures(', 'game.shadow_only('):
             self.assertIn(call, source)
         with patch('nwo.export.models.material_maps', return_value='maps') as maps:
