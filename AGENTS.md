@@ -2,32 +2,17 @@
 
 A Windows desktop tool, made for New Wiki Order (NWO) wiki renders, that reads game files directly (Ratchet & Clank games now; more games later): an asset browser with an interactive 3D model, level and Flash UI viewer, plus exporters (glTF/GLB/OBJ, FBX/USD/.blend through Blender, and a validated research Blender pipeline). The code is the Python package `nwo/`.
 
-It reads fourteen games. The folder or disc image picked as the source decides which one (`nwo/games/`, [docs](docs/rift-apart.md#how-the-browser-picks-the-game)):
+It reads fourteen games. The folder or disc image picked as the source decides which one (`nwo/games/`, [docs](docs/rift-apart.md#how-the-browser-picks-the-game)). What each reader supports is in the README and its doc:
 
-- **Ratchet & Clank: Rift Apart (active):** the PS5 game, read from its Steam PC install (`toc`, `dag`, `d/`). Models, textures, skeletal animation and model export. The viewer and Blender exports draw the game's own translated material programs ([docs](docs/rift-apart.md#in-the-viewer)), with a labelled preview where a program does not translate; everything else is greyed out ([docs](docs/rift-apart.md)).
-- **Ratchet & Clank (PS4, 2016) (maintained, no active work):** the extracted `CUSA01073` archive. It has every feature, including levels, Flash UI, animation and the research pipeline. Its game-file tests run against the local archive through `RC2016_RESEARCH` (see Testing). Do not start new 2016 decode, capture or shader work unless asked.
-- **Ratchet & Clank Future: Tools of Destruction, Quest for Booty, A Crack in Time, All 4 One, Full Frontal Assault and Into the Nexus (PS3, new):** an RPCS3 title folder (`dev_hdd0/game/NPUA80965`, `NPUA80145`, `NPUA80966`, `NPUA80695`, `NPUA80642`, `NPUA80908`) or a disc copy's `PS3_GAME`, read in place; one `Game` record per title (`rcf_tod`, `rcf_qfb`, `rcf_acit`, `rcf_a4o`, `rcf_ffa`, `rcf_itn`) on one reader, which handles both the old engine (ToD, QfB) and the new (ACiT, A4O, FFA, ItN). Models, textures, skeletal animation and model export; materials are a labelled albedo and normal preview, except the later games' materials that carry their own fragment programs, which the viewer draws translated ([docs](docs/ps3.md#materials-with-their-own-programs)), and Tools of Destruction's mobys and ties, drawn with the programs of its decrypted executable ([docs](docs/ps3.md#tools-of-destructions-shaders)). The reader (`nwo/games/luna/`) is a port of ReLunacy (GPL-3.0): every module ported from it names ReLunacy and the files it follows, and docs/ps3.md credits its researchers. Full Frontal Assault is checked on its trial (`NPUA80642`), the only copy on the development machine.
-- **Ratchet & Clank, Going Commando, Up Your Arsenal and Deadlocked (PS2, new):** a disc image, read in place; one `Game` record per title (`ps2_rac1` to `ps2_rac4`) on one reader (`nwo/games/ps2/`), written from Wrench (GPL-3.0-or-later) and OpenRAC's notes (MIT): every module names what it follows. Models, textures, skeletal animation, export and levels in the level viewer (the games' own vertex light); model materials are a labelled texture preview ([docs](docs/ps2.md)).
-- **Size Matters (PS2, PSP) and Secret Agent Clank (PSP) (new):** a disc image, read in place; one `Game` record per disc (`sm_ps2`, `sm_psp`, `sac_psp`) on one reader (`nwo/games/hig/`), written from the PS2 executable's named functions. Models, textures and export with skeletons; no clips or level viewer. Materials are a labelled texture preview ([docs](docs/hig.md)). Secret Agent Clank on PS2 has other files and is not read.
+- **Ratchet & Clank: Rift Apart** (PC install, `rcra/`): active; [docs](docs/rift-apart.md).
+- **Ratchet & Clank 2016** (PS4, extracted `CUSA01073`): maintained only. Do not start new 2016 decode, capture or shader work unless asked.
+- **PS3 games** (Tools of Destruction to Into the Nexus, `luna/`): a port of ReLunacy (GPL-3.0), so every module ported from it names ReLunacy and the files it follows; [docs](docs/ps3.md). Full Frontal Assault is checked on its trial (`NPUA80642`), the only copy on the development machine.
+- **PS2 games** (R&C 1 to Deadlocked, `ps2/`): written from Wrench (GPL-3.0-or-later) and OpenRAC's notes (MIT), so every module names what it follows; [docs](docs/ps2.md).
+- **Size Matters (PS2, PSP) and Secret Agent Clank (PSP)** (`hig/`): [docs](docs/hig.md). Secret Agent Clank on PS2 has other files and is not read.
 
- Its history and evidence live in the local-only `Research/` folder inside this checkout; it is gitignored and never committed (index and sorting rules: [Research/research.md](Research/research.md)).
+History and evidence live in the local-only `Research/` folder inside this checkout; it is gitignored and never committed (index and sorting rules: [Research/research.md](Research/research.md)).
 
-## Layout
-
-| Path | Contents |
-| --- | --- |
-| `nwo/app/` | Entry point, main window, batch runners, theme and settings, browser UI, background workers, saved-result catalog |
-| `nwo/viewer/` | OpenGL viewport, GLSL shading, textures and per-graph material rules, animation playback, model loader |
-| `nwo/levels/` | `.level`/`.zone` decoders and the level viewer |
-| `nwo/research/` | Read-only corpus structural hypotheses and [research reports](docs/research.md) |
-| `nwo/flash/` | Scaleform GFX renderer, Flash UI tab, planet-map export |
-| `nwo/export/` | Portable model export and the Blender conversion script |
-| `nwo/formats/` | Archive, index, model, skeleton, texture, material and animation decoders |
-| `nwo/games/` | The game seam: folder detection, per-game capabilities and hooks, the R&C 2016 adapter, the Rift Apart PC reader (`rcra/`, [docs](docs/rift-apart.md)) the PS3 reader (`luna/`, a ReLunacy port, [docs](docs/ps3.md)), the PS2 reader (`ps2/`, [docs](docs/ps2.md)) and the High Impact Games reader (`hig/`, [docs](docs/hig.md)) |
-| `nwo/shaders/` | Materialgraph shader analysis: GCN decoder, translation, families, Blender node emission and validation; the DXBC reader and SM5 translator for Rift Apart programs (`dxbc.py`, `sm5.py`) |
-| `nwo/pipeline/` | Research Blender pipeline (`run.py` CLI, `builder.py` in Blender), deferred BRDF (`game_shader.py`), scene defaults, lighting, profiles, weapon profile data (`weapons/`) |
-| `assets/` | Shared review lighting (JSON + CC0 HDRI) and the captured game-view tables |
-| `third_party/` | ALERT `dat1lib` (GPL-3.0, weapon config links) and opengnm `gcn_types.h` (MIT) |
+The repository layout is in the [README](README.md#repository-layout).
 
 Before changing a subsystem, read the section of its doc that covers the code you are touching: [viewer](docs/viewer.md), [levels](docs/levels.md), [pipeline](docs/pipeline.md), [animation](docs/animation.md), [shading](docs/shading.md), [Rift Apart](docs/rift-apart.md), [PS3](docs/ps3.md), [PS2](docs/ps2.md), [Size Matters](docs/hig.md). The code is the source of truth when a doc and the code disagree; fix the doc.
 
@@ -41,26 +26,11 @@ Before changing a subsystem, read the section of its doc that covers the code yo
 - Many tracked files are CRLF. Keep each file's line endings (check and write with Python, never `sed`); `git diff --stat` must show only the lines you meant to change. Count `b'\r\n'` against lone `b'\n'` in bytes (`grep -c` is unreliable here), open files for writing with `newline=''` or in binary mode, and write patch scripts with the Write tool rather than Bash heredocs (backslashes get mangled).
 - For GUI checks never screenshot the desktop (`ImageGrab`); check Tk widget geometry or use the viewer's GL `capture_png`.
 
-## Shading and textures (R&C 2016 only)
+## Materials and pipeline
 
-Equations, slot meanings and graph families are in [shading](docs/shading.md); these are the traps. They apply to the 2016 game only; Rift Apart has its own rule below.
+Never mix rules between games: 2016 material rules, graph translations, slot meanings and the 2016 BRDF never apply to Rift Apart, PS3 or PS2 materials.
 
-- Texture colourspace follows the native DXGI format, not the filename; normals are always Non-Color; alpha is linear data.
-- `_c` alpha is a self-lit mask, never transparency. `_n` is a DirectX tangent normal at strength 1.0 without a green flip.
-- Opaque surfaces use the game's deferred BRDF (`nwo/pipeline/game_shader.py`, the viewer's `nwo/viewer/shading.py`) with metallic 0. Never tune shading by eye: every term must trace to decoded data or be labelled as a preview.
-- Blend and cull come from the `.material` flags word (`nwo/pipeline/render_state.py`). Glass, energy and VFX forward materials only have the specific decoded rules in the docs.
-- Rift Apart materials come from their own translated programs ([docs](docs/rift-apart.md#material-graph-shaders)), never from per-material hand decoding; engine inputs a material does not own are bound in one labelled profile (`nwo/games/rcra/shaders.py`). Never apply 2016 material rules, graph translations, slot meanings or the 2016 BRDF to Rift Apart.
-- PS3 materials that carry their own RSX fragment programs (shader class 0x13, new engine) are drawn with them, translated (`nwo/games/luna/programs.py`, engine inputs in one labelled profile in `nwo/viewer/luna_glsl.py`). Tools of Destruction's mobys and ties are drawn with the programs of its decrypted `EBOOT.elf`, when present (`nwo/games/luna/executable.py`, inputs in `nwo/viewer/luna_tod.py`); their exports carry the same programs split into surface terms (`nwo/games/luna/recipe.py`, [docs](docs/ps3.md#in-exports)). Every other PS3 material stays the labelled albedo and normal preview until the programs in the games' executables are translated; never apply 2016 or Rift Apart rules to them. The same holds for the PS2 texture preview.
-- New viewer material rules must be mirrored in the Blender front-end (`materials.viewer_graph_rule`, `game_shader.apply_viewer_graph_rule`) and checked by `nwo/shaders/validation.py`.
-
-## Pipeline
-
-Details and CLI options are in [pipeline](docs/pipeline.md); these are the traps.
-
-- Keep native Y-up values for numerical checks; apply the presentation basis to displayed objects only.
-- Build a candidate `.blend`, reopen and validate it in a separate Blender process, then promote atomically. One failed model must not discard the other results.
-- Lighting defaults are review lighting, not game lighting; the captured Veldin look is opt-in. Missing Cycles or HDRI must fail loudly; never edit global Blender preferences.
-- Any code change invalidates cached builds (`run.py` fingerprints the package); that is intended.
+Before changing materials, shading, exports or the Blender pipeline, read [.claude/rules/materials.md](.claude/rules/materials.md) and [.claude/rules/pipeline.md](.claude/rules/pipeline.md). Claude Code loads them by itself when it opens matching files; other agents must open them.
 
 ## Testing
 
