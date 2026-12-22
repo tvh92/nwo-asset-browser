@@ -17,5 +17,6 @@ __pycache__/
 # Local-only research archive (game-derived evidence, captures, binaries); see Research/research.md
 /Research/
 
-# Claude Code local worktrees and settings
-/.claude/
+# Claude Code local worktrees and settings; the shared rules are tracked
+/.claude/*
+!/.claude/rules/
