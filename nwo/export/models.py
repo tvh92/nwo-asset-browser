@@ -554,6 +554,17 @@ def share_vertex_light(parts):
                 arrays['light'] = np.ones((len(arrays['positions']), 4), np.float32)
 
 
+def effect_colours(part, maps):
+    """COLOR_0 of a High Impact Games part whose material is blended, unlit or glowing, (n, 4) linear, or None: the stored vertex
+    colour, a factor of the texture in display space."""
+    colours = part['arrays'].get('vertex_colour')
+    if colours is None or not (maps.get(part['material']) or {}).get('vertex_colours') or np.all(np.abs(colours - 1.0) < 1e-3):
+        return None
+    colours = np.clip(np.array(colours, np.float32), 0.0, 1.0)
+    colours[:, :3] **= 2.2
+    return colours
+
+
 def light_colours(light):
     """COLOR_0 of ``vertex_light``."""
     out = np.repeat(np.clip(light[:, :1], 0.0, 1.0) ** 2.2, 4, axis=1)
@@ -610,7 +621,7 @@ def mesh_arrays(mesh, joint_count, colours=False):
     if colours and mesh.get('colors') is not None and len(mesh['colors']) == len(positions):
         vertex_colours = np.asarray(mesh['colors'], np.float32).reshape(-1, 4)
     return dict(positions=positions, normals=normals, uvs=uvs, triangles=triangles, skin=skin, stored=stored,
-                tangents=tangents, tangent_w=tangent_w, morphs=morphs, colours=vertex_colours,
+                tangents=tangents, tangent_w=tangent_w, morphs=morphs, colours=vertex_colours, vertex_colour=mesh.get('vertex_colour'),
                 light=vertex_light(mesh, len(positions)))
 
 
@@ -1380,10 +1391,18 @@ class ModelExporter:
                 entry['alphaMode'] = m['alpha_mode']
             if m['double_sided']:
                 entry['doubleSided'] = True
+            if m.get('unlit'):
+                entry.setdefault('extensions', {})['KHR_materials_unlit'] = {}
+                doc.setdefault('extensionsUsed', []).append('KHR_materials_unlit')
+            if m.get('extras'):
+                entry['extras'] = m['extras']
             doc['materials'].append(entry)
             material_ids[slot] = len(doc['materials']) - 1
         if 'extensionsUsed' in doc:
             doc['extensionsUsed'] = sorted(set(doc['extensionsUsed']))
+
+        drawn_colours = [effect_colours(part, maps) for part in parts]
+        carried = any(c is not None for c in drawn_colours)   # one mesh in Blender: a part without them would turn black
 
         def primitive(part, skinned, targets=()):
             a = part['arrays']
@@ -1399,6 +1418,9 @@ class ModelExporter:
             if a.get('light') is not None:
                 attributes[VERTEX_LIGHT_ATTRIBUTE] = g.accessor(a['light'], 'VEC4', 34962)
                 attributes['COLOR_0'] = g.accessor(light_colours(a['light']), 'VEC4', 34962)
+            if carried:
+                colours = effect_colours(part, maps)
+                attributes['COLOR_0'] = g.accessor(np.ones((len(a['positions']), 4), np.float32) if colours is None else colours, 'VEC4', 34962)
             if skinned:
                 skin = a['skin']
                 for s in range(skin['sets']):

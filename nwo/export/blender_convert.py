@@ -56,6 +56,9 @@ if args.validate:
     own = [m for m in bpy.data.materials if luna_blender.translated(m)]     # Tools of Destruction
     problems += [p for m in own for p in luna_blender.validate_material(m)]
     translated += own
+    from nwo.export import hig_blender
+    problems += hig_blender.validate()
+    translated += [m for m in bpy.data.materials if m.get(hig_blender.PROPERTY)]
     if 'shared_lighting' in bpy.context.scene:
         from nwo.pipeline.scene_defaults import check_shared_lighting
         problems += check_shared_lighting(bpy.context.scene)
@@ -137,6 +140,11 @@ if args.blend and ps3_entries is not None:
     from nwo.export.luna_blender import apply_materials
     for name in apply_materials(ps3_entries):
         additive = additive or ps3_entries[name]['blend'] == 'additive'
+        print('TRANSLATED', name, flush=True)
+if args.blend and any(m.get('nwo_blend') or m.get('nwo_unlit') for m in bpy.data.materials):
+    from nwo.export import hig_blender   # Size Matters and Secret Agent Clank: blending and unlit materials
+    for name in hig_blender.apply_materials():
+        additive = additive or bpy.data.materials[name][hig_blender.PROPERTY] == 'additive'
         print('TRANSLATED', name, flush=True)
 if args.blend:
     from nwo.pipeline import scene_defaults
