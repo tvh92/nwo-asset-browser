@@ -25,6 +25,7 @@ Before changing a subsystem, read the section of its doc that covers the code yo
 - Never present an inferred shader or lighting value as decoded game data. Keep unknown parameters, runtime tints, time-driven terms and VFX as visible limitations.
 - Many tracked files are CRLF. Keep each file's line endings (check and write with Python, never `sed`); `git diff --stat` must show only the lines you meant to change. Count `b'\r\n'` against lone `b'\n'` in bytes (`grep -c` is unreliable here), open files for writing with `newline=''` or in binary mode, and write patch scripts with the Write tool rather than Bash heredocs (backslashes get mangled).
 - For GUI checks never screenshot the desktop (`ImageGrab`); check Tk widget geometry or use the viewer's GL `capture_png`.
+- Run everything that opens a window (level and model captures, GUI smoke tests, the test modules that use Tk, the full suite) through `python -m nwo.quiet <script.py or -m module> [arguments]`. It puts the windows on an invisible desktop, so none covers the user's work or takes the focus, and `capture_png` gives the same pixels. Open a window on the user's desktop only when they ask to see it.
 
 ## Materials and pipeline
 
@@ -41,7 +42,7 @@ Run from the repository root (`python -m pip install ruff` once). Scale the chec
 - Don't rerun a check that already passed on the same code, and don't hold a commit for a failure in another session's uncommitted changes; name it in the report.
 
 ```bash
-python -m unittest discover -s tests -t .
+python -m nwo.quiet -m unittest discover -s tests -t .
 python -m ruff check nwo tests
 ```
 
