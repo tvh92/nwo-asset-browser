@@ -11,6 +11,7 @@ Every level has its own build of the engine, with each function at another addre
 function's first instructions without their immediates and jump targets. No code of the game is kept here.
 
 ``Program(level)`` loads the level as the game does; ``tick()`` runs one tick (1/60 s) and gives a ``Frame``, in the games' axes.
+``own_effects()`` takes the effects that are written out by hand (``effects``) out of it and gives what they need to know.
 """
 from __future__ import annotations
 
@@ -44,8 +45,20 @@ SIGNATURES = {
     'light': (64, 0xA5CBE889AE835AA6),            # takes a point light slot
     'particles': (64, 0x5C3B69B33507E1D9),        # draws the particles
     'path': (64, 0x6A1572A650362391),   # measures a path, in steps of a twentieth
+    # The effects written out by hand, and what their code asks.
+    'water_step': (59, 0xA50120DF985E40F7),   # moves the pools' waves on
+    'water_draw': (64, 0x66A2D400F02CE478),
+    'water_texture': (64, 0x705B34B9C6B9E237),   # gives a texture of the pools' TEX0
+    'water_drop': (64, 0x218DA3BF8995A47D),   # a drop's wave
+    'in_view': (16, 0xAFE9E9A54955631B),
+    'in_volume': (54, 0xFEB370F4A8246018),
+    'chance': (15, 0xBA4EA80597D27190),       # a whole random number below its argument
+    'rain': (64, 0xBF01A9D5D4A37BA4),         # adds a tick's drops and splashes
+    'streak': (64, 0x8CE17755BCE26B59),       # makes a drop
+    'rain_splash': (54, 0x7F8ED7BFD475D6DD),
 }
-OPTIONAL = ('path',)
+OPTIONAL = ('path', 'water_step', 'water_draw', 'water_texture', 'water_drop', 'in_view', 'in_volume', 'chance', 'rain', 'streak',
+            'rain_splash')
 # The parts of the executable that stay in memory while a level plays, at the same place in every level.
 GP = 0x166C00
 TOC, LEVEL_HEADER = 0x137B80, 0x137B80 + 0x2960
@@ -70,6 +83,14 @@ DEAD, END = -2, -1          # a moby's state: free slot, end of the table
 HIDDEN, ADDS, LISTED = 0x1, 0x200, 0x1000   # a moby's mode bits; LISTED: also in a second list of the update, which has a fixed length
 LISTED_ROOM = 500
 ALWAYS = 0xFF               # an update distance that updates a moby wherever Ratchet is
+
+TILE, HEIGHTS, HEIGHTS_SIZE = 0x1190, 0x50, 0x5C0   # a pool tile's record; its three sets of heights
+WAVES_NOW, WAVES_NEXT = 0x161218, 0x16121C          # which set holds the last heights, and which the ones before
+CONTROLLER = 0x1000         # the code that runs a level's pools lies this near its call of water_step
+SNOW_LEVEL = 12             # its weather is snow, of another particle: that stays with the recording
+HERO = 0x13F3D0             # Ratchet's position
+MAP_STRIDE, MAP_LOW, MAP_HIGH, MAP_AT = 0x15FC98, 0x15FCA0, 0x15FCA4, 0x15FCA8   # the height map for the weather
+MAP_ROWS = 512
 
 
 def _masked(words):
@@ -372,6 +393,116 @@ class Program:
         self.frame.lights = self._lights()
         self.frame.spawned = self._spawned()
         return self.frame
+
+    # -- the effects written out by hand -------------------------------------------------------------------------
+
+    def _replace(self, name, function):
+        """Run ``function(native)`` where the program calls ``name``; what it returns is where to go on. The native block is
+        given back, to be put back."""
+        at = self.at[name][0]
+        native = self.ee.compile(at)
+        self.ee.blocks[at] = lambda: function(native)
+        return native
+
+    def own_effects(self):
+        """What ``effects`` needs to know of this level's pools and rain, {'water': ..., 'rain': ...}, None for one it has not.
+        Runs a few ticks; from then on the program leaves these effects out."""
+        machine, calls = self.ee, {}
+
+        def noted(name, native):
+            calls[name] = [machine.r[k] & 0xFFFFFFFF for k in (4, 5, 31)]
+            return native()
+        names = [name for name in ('water_step', 'rain') if self.at[name]]
+        for name in names:
+            self._replace(name, lambda native, name=name: noted(name, native))
+        for _ in range(3):
+            self.run_tick()
+        water = self._water(*calls['water_step']) if 'water_step' in calls else None
+        rain = self._rain() if 'rain' in calls and self.level.number != SNOW_LEVEL else None
+        found = dict(water=water, rain=rain)
+        for name in names:
+            if found['rain' if name == 'rain' else 'water']:
+                machine.hook(self.at[name][0], lambda _e: 0)
+        if water:
+            machine.hook(self.at['water_draw'][0], lambda _e: 0)
+        return found
+
+    def _water(self, table, count, caller):
+        """The pools' tiles. The program shows a tile only while the camera sees it and lets drops fall now and then: for a tick
+        it is told that it sees them all and that every drop falls, and what it does is noted."""
+        machine, ram, words, floats = self.ee, self.ee.ram, self.ee.mw, self.ee.mf
+        table &= 0x1FFFFFF
+        if not 0 < count <= 256 or table + count * TILE > ee.RAM:
+            return None
+        banks = [words[at >> 2] for at in (WAVES_NOW, WAVES_NEXT)]
+        if max(banks) > 2:
+            return None
+        heights = [[np.array(floats[(table + i * TILE + HEIGHTS + bank * HEIGHTS_SIZE) >> 2:][:256], np.float32).reshape(16, 16)
+                    for bank in banks] for i in range(count)]
+        drops, odds = {}, [0]
+        near = lambda: abs((machine.r[31] & 0xFFFFFFFF) - caller) < CONTROLLER
+
+        def answer(value, when=near):
+            def block(native):
+                if not when():
+                    return native()
+                machine.r[2] = value
+                return machine.r[31] & 0xFFFFFFFF
+            return block
+
+        def chance(native):
+            if near():
+                odds[0] = machine.r[4]
+            return answer(0)(native)
+
+        def drop(native):
+            place = (machine.r[4] & 0x1FFFFFF) - table
+            if odds[0] > 0 and place % TILE == 0:
+                drops[place // TILE] = odds[0], float(machine.f[14]), float(machine.f[15])
+            return native()
+        natives = {name: self._replace(name, block) for name, block in (
+            ('in_view', answer(1)), ('chance', chance), ('water_drop', drop),
+            ('in_volume', answer(1, lambda: near() and machine.r[4] & 0x1FFFFFF != HERO)))}
+        masks = lambda: [words[table + i * TILE + 0x1C >> 2] >> 16 for i in range(count)]
+        self.run_tick()
+        if not any(masks()):   # objects a visit has not switched on yet hide their water
+            off = [m for m in self._mobys() if not words[m + 0x94 >> 2] and 0x100000 <= words[m + 0x24 >> 2] < ee.RAM - 0x50]
+            for moby in off:
+                words[moby + 0x94 >> 2] = words[words[moby + 0x24 >> 2] + 0x10 >> 2]
+            self.run_tick()
+            for moby in off:
+                words[moby + 0x94 >> 2] = 0
+        for name, native in natives.items():
+            machine.blocks[self.at[name][0]] = native
+        pools = self._pair(self.at['water_step'][0] + 4)
+        self.frame, tiles, names = Frame(), [], {}
+
+        def layer(number, fixed):
+            if number not in names:
+                names[number] = self._texture(machine.call(self.at['water_texture'][0], number) & _ALL64, {})
+            return names[number], 0x64 | fixed << 8
+        for i, mask in enumerate(masks()):
+            at = table + i * TILE
+            chances, radius, amount = drops.get(i, (0, 1.0, 0.0))
+            tiles.append(dict(index=i, position=[float(v) for v in floats[at >> 2:(at >> 2) + 3]], mask=mask,
+                              neighbours=[-1 if n == 0xFF else n for n in ram[at + 12:at + 20]], flat=words[at + 0x44 >> 2],
+                              scroll=[float(v) for v in floats[at + 0x20 >> 2:(at + 0x20 >> 2) + 9]],
+                              layers=[layer(words[at + 0x18 >> 2], ram[at + 0x1D]), layer(words[at + 0x14 >> 2], ram[at + 0x1C])]
+                              if mask else [],
+                              odds=chances or 1e9, radius=radius, amount=amount, heights=heights[i]))
+        values = [float(v) for v in floats[pools >> 2:(pools >> 2) + 16]]
+        return dict(tiles=tiles, scale=values[6], clock=values[8], light=values[12:15])
+
+    def _rain(self):
+        ram, words, floats = self.ee.ram, self.ee.mw, self.ee.mf
+        stride, at = words[MAP_STRIDE >> 2], words[MAP_AT >> 2]
+        if not 0 < stride <= 4096 or not 0x100000 <= at < ee.RAM - stride * MAP_ROWS:
+            return None
+        streaks = words[self._pair(self.at['streak'][0] + 0x17C) >> 2]
+        splashes = words[self._pair(self.at['rain_splash'][0] + 0x80) >> 2]
+        return dict(stride=stride, low=float(floats[MAP_LOW >> 2]), high=float(floats[MAP_HIGH >> 2]),
+                    rows=bytes(ram[at:at + stride * MAP_ROWS]), streaks=list(ram[streaks:streaks + 2]),
+                    splashes=list(ram[splashes:splashes + 10]))
 
     # -- what the callbacks draw -------------------------------------------------------------------------------
 
