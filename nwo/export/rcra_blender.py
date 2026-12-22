@@ -595,6 +595,7 @@ class _Emitter:
         self.recipe, self.images = recipe, images
         self.uv_maps, self.colour_attribute = uv_maps, colour_attribute
         self.interpolation = interpolation
+        self.written = None   # a list: collect (recipe constant index, node, socket) of the constants fed to sockets
         self.memo, self.inputs, self.samples, self.tables, self.specials = {}, {}, {}, {}, {}
         self.count = 0
         if self.split:
@@ -663,6 +664,8 @@ class _Emitter:
     def feed(self, value, socket):
         if isinstance(value, (int, float)) and math.isfinite(value):
             socket.default_value = float(value)
+            if self.written is not None and isinstance(value, _Const):
+                self.written.append((value.index, socket.node.name, socket.identifier))
         elif isinstance(value, (int, float)):   # a socket default does not keep inf or NaN; D3D arithmetic does
             self.link(self.non_finite(value), socket)
         else:
@@ -709,7 +712,7 @@ class _Emitter:
         n = self.recipe['nodes'][index]
         op = n['op']
         if op == 'const':
-            v = float(n['value']) if n['type'] != 'b' else (1.0 if n['value'] else 0.0)
+            v = _Const(float(n['value']) if n['type'] != 'b' else (1.0 if n['value'] else 0.0), index)
         elif op == 'input':
             v = self.input(n['name'])
         elif op == 'channel':
@@ -1052,7 +1055,7 @@ SURFACE_OUTPUTS = (('Albedo', 'NodeSocketColor'), ('F0', 'NodeSocketColor'), ('G
 
 
 def build_surface_group(recipe, images, uv_maps, colour_attribute=None, interpolation='Linear', fixed=None, tangent=False,
-                        extras=0):
+                        extras=0, written=None):
     """A node group computing the recipe's surface terms (Albedo, F0, Gloss, Normal, Occlusion, Emission, Alpha, and Unlit:
     a forward technique's unlit colour, nwo.games.rcra.surface.forward_albedo, black without one), and with ``extras``
     the lighting class's first ``extras`` G-buffer fields as Extra 0, Extra 1, ... (their integer values)."""
@@ -1066,6 +1069,7 @@ def build_surface_group(recipe, images, uv_maps, colour_attribute=None, interpol
         _socket(group, 'Extra %d' % k, 'OUTPUT', 'NodeSocketFloat')
     out = group.nodes.new('NodeGroupOutput')
     em = _Emitter(group, recipe, images, uv_maps, colour_attribute, interpolation, fixed, tangent)
+    em.written = written
     terms = {k: em.value(i) for k, i in recipe['terms'].items()}
 
     def combine(names, kind):
@@ -1150,9 +1154,20 @@ def load_image(path, colourspace, kind='png', width=0, height=0):
         image = bpy.data.images.load(str(path), check_existing=True)
     if kind == 'png16':   # sRGB texels decoded to linear when written (blender_export._save): filtered as data
         colourspace = 'Non-Color'
-    image.colorspace_settings.name = colourspace
-    image.alpha_mode = 'CHANNEL_PACKED'
+    if image.colorspace_settings.name != colourspace:   # setting either again, even unchanged, reloads the image
+        image.colorspace_settings.name = colourspace
+    if image.alpha_mode != 'CHANNEL_PACKED':
+        image.alpha_mode = 'CHANNEL_PACKED'
     return image
+
+
+class _Const(float):
+    """A recipe constant's value, carrying its node's index so _SurfaceTemplates knows which sockets it set."""
+
+    def __new__(cls, value, index):
+        self = super().__new__(cls, value)
+        self.index = index
+        return self
 
 
 class Volume:
@@ -1192,12 +1207,82 @@ def load_images(rows):
     return {binding: _load_row(row) for binding, row in rows.items()}
 
 
-def _surface_shader(tree, entry, images, uv_maps, colour_attribute, blended, tangent=False):
+class _SurfaceTemplates:
+    """Surface groups for recipes that differ only in constants and in which file a 2D texture is, as the shell layers of
+    one fur material do: the first of each shape is emitted node by node, the others are copies of it with those socket
+    defaults and images replaced. Emitting a node costs far more than copying it, and the result is the same tree."""
+
+    def __init__(self):
+        self.built = {}   # shape -> (group, recipe nodes, constants written, images)
+
+    @staticmethod
+    def shape(recipe, rows, *settings):
+        nodes = [{k: v for k, v in n.items() if n['op'] != 'const' or k not in ('value', 'bits')} for n in recipe['nodes']]
+        plain = {b: {k: v for k, v in row.items() if k != 'path'} if not {'cube', 'slices', 'volume'} & set(row) else row
+                 for b, row in rows.items()}
+        rest = {k: v for k, v in recipe.items() if k not in ('nodes', 'limitations')}
+        return json.dumps([nodes, plain, rest, settings], sort_keys=True)
+
+    @staticmethod
+    def changed(recipe, nodes):
+        """{index: value} of the constants of ``recipe`` that differ from ``nodes``, or None when one of them does more
+        than set a socket default: the emitter folds or branches on a constant that is a logarithm's, a lookup's or a
+        texture coordinate, a term it negates or subtracts from 1, or one that changes to or from 0, inf or NaN."""
+        def kind(x):
+            return 'nan' if x != x else 'zero' if x == 0 else 'inf' if math.isinf(x) else 'other'
+        changed = {}
+        for i, (a, b) in enumerate(zip(recipe['nodes'], nodes)):
+            if a['op'] == 'const' and repr(a['value']) != repr(b['value']):
+                if kind(float(a['value'])) != 'other' or kind(float(b['value'])) != 'other':
+                    return None
+                changed[i] = float(a['value'])
+        if any(recipe['terms'].get(t) in changed for t in ('normal.z', 'clip', 'coverage')):
+            return None
+        for n in recipe['nodes']:
+            args = n['args'] if n['op'] in ('log2', 'lookup') else n['args'][:2] if n['op'] == 'sample' else ()
+            if any(a in changed for a in args):
+                return None
+        return changed
+
+    def group(self, recipe, rows, images, uv_maps, colour_attribute, tangent, extras):
+        """build_surface_group(...) of ``recipe``, copied from an earlier one where only constants and images differ."""
+        shape = self.shape(recipe, rows, uv_maps, colour_attribute, tangent, extras)
+        found = self.built.get(shape)
+        changed = self.changed(recipe, found[1]) if found else None
+        if changed is None:
+            written = []
+            group = build_surface_group(recipe, images, uv_maps, colour_attribute, tangent=tangent, extras=extras,
+                                        written=written)
+            # A recipe split into part groups, or with lookup tables, is not copied (the parts and tables are its own).
+            if not any(n.bl_idname == 'ShaderNodeGroup' for n in group.nodes) and not any(
+                    n['op'] == 'lookup' for n in recipe['nodes']):
+                self.built.setdefault(shape, (group, recipe['nodes'], written, images))
+            return group
+        template, _nodes, written, old = found
+        digest = recipe_sha256(recipe)
+        group = template.copy()
+        group.name = SURFACE_PREFIX + digest[:16]
+        group[RECIPE_PROPERTY] = digest
+        for index, node, identifier in written:
+            if index in changed:
+                next(s for s in group.nodes[node].inputs if s.identifier == identifier).default_value = changed[index]
+        swapped = {old[b]: images[b] for b in images if isinstance(images[b], bpy.types.Image) and images[b] != old[b]}
+        if swapped:
+            for node in group.nodes:
+                if node.bl_idname == 'ShaderNodeTexImage' and node.image in swapped:
+                    node.image = swapped[node.image]
+        return group
+
+
+def _surface_shader(tree, entry, images, uv_maps, colour_attribute, blended, tangent=False, templates=None):
     """The surface group feeding the BRDF group; returns the shader socket (alpha clip applied when opaque)."""
     recipe = entry['recipe']
     fields = class_fields(recipe)
     extras = 1 + max(k for _name, k in fields) if fields else 0
-    surface = build_surface_group(recipe, images, uv_maps, colour_attribute, tangent=tangent, extras=extras)
+    if templates is None:
+        surface = build_surface_group(recipe, images, uv_maps, colour_attribute, tangent=tangent, extras=extras)
+    else:
+        surface = templates.group(recipe, entry['images'], images, uv_maps, colour_attribute, tangent, extras)
     s = tree.nodes.new('ShaderNodeGroup')
     s.node_tree, s.name, s.location = surface, 'Translated surface', (0, 0)
     b = tree.nodes.new('ShaderNodeGroup')
@@ -1325,7 +1410,7 @@ def camera_rays_only(tree, shader):
     return seen.outputs[0]
 
 
-def apply_recipe(material, entry, uv_maps, colour_attribute=None, tangent=False):
+def apply_recipe(material, entry, uv_maps, colour_attribute=None, tangent=False, templates=None):
     """Replace ``material``'s nodes with the translated material.
 
     ``entry``: dict(blend, recipe (G-buffer surface), forward (blended materials), images {binding: row}, limitations,
@@ -1346,7 +1431,8 @@ def apply_recipe(material, entry, uv_maps, colour_attribute=None, tangent=False)
     output.location = (1100, 0)
     shader, surface, forward = None, None, None
     if entry.get('recipe'):
-        shader, surface = _surface_shader(tree, entry, images, uv_maps, colour_attribute, mode != 'opaque', tangent)
+        shader, surface = _surface_shader(tree, entry, images, uv_maps, colour_attribute, mode != 'opaque', tangent,
+                                          templates)
     if mode != 'opaque':
         lit = (mode == 'blended' and not entry.get('unlit')) or (mode == 'additive' and entry.get('forward_lit'))
         shader, forward = _forward_shader(tree, entry, images, uv_maps, colour_attribute, shader if lit else None,
@@ -1548,11 +1634,12 @@ def build_fur_shells(entries):
         height.image = _load_row(entry['shell_height'])
         height.use_interpolation, height.extension = False, 'REPEAT'   # point-sampled; a modifier reads the top mip
         materials = []
+        templates = _SurfaceTemplates()
         for layer in shells:
             material = bpy.data.materials.new('%s fur %02d' % (name, layer['layer']))
             apply_recipe(material, dict(blend='opaque', recipe=layer['recipe'], images=layer['images'],
                                         limitations=layer['limitations']), uv_maps, colour,
-                         tangent=TANGENT_FRAME in mesh.attributes)
+                         tangent=TANGENT_FRAME in mesh.attributes, templates=templates)
             material[SHELL_LAYER_PROPERTY] = int(layer['layer'])
             materials.append(material)
         for obj in users:
