@@ -6,16 +6,17 @@ from pathlib import Path
 from nwo.games.base import APP_TITLE, CAPABILITIES, Game, GameUnavailable
 from nwo.games.luna_game import (GAME_A4O as RCF_A4O, GAME_ACIT as RCF_ACIT, GAME_FFA as RCF_FFA, GAME_ITN as RCF_ITN,
                                  GAME_QFB as RCF_QFB, GAME_TOD as RCF_TOD)
+from nwo.games.ps2_game import GAME_RAC1 as RAC1, GAME_RAC2 as RAC2, GAME_RAC3 as RAC3, GAME_RAC4 as RAC4
 from nwo.games.rc2016 import GAME as RC2016
 from nwo.games.rcra_game import GAME as RCRA
 
-__all__ = ['APP_TITLE', 'CAPABILITIES', 'GAMES', 'Game', 'GameUnavailable', 'RC2016', 'RCF_A4O', 'RCF_ACIT', 'RCF_FFA',
-           'RCF_ITN', 'RCF_QFB', 'RCF_TOD', 'RCRA', 'SOURCE_PICKER_TITLE', 'by_id', 'detect', 'open_source']
+__all__ = ['APP_TITLE', 'CAPABILITIES', 'GAMES', 'Game', 'GameUnavailable', 'RAC1', 'RAC2', 'RAC3', 'RAC4',
+           'RC2016', 'RCF_A4O', 'RCF_ACIT', 'RCF_FFA', 'RCF_ITN', 'RCF_QFB', 'RCF_TOD', 'RCRA', 'SOURCE_PICKER_TITLE', 'by_id', 'detect', 'open_source']
 
-GAMES = (RC2016, RCRA, RCF_TOD, RCF_QFB, RCF_ACIT, RCF_A4O, RCF_FFA, RCF_ITN)
+GAMES = (RC2016, RCRA, RCF_TOD, RCF_QFB, RCF_ACIT, RCF_A4O, RCF_FFA, RCF_ITN, RAC1, RAC2, RAC3, RAC4)
 # Detection order: the checks that read a few files first; R&C 2016's walk for its archive root last.
-_DETECT_ORDER = (RCRA, RCF_TOD, RCF_QFB, RCF_ACIT, RCF_A4O, RCF_FFA, RCF_ITN, RC2016)
-SOURCE_PICKER_TITLE = 'Choose a game folder (R&C 2016 extracted archive, Rift Apart install or PS3 title folder)'
+_DETECT_ORDER = (RCRA, RCF_TOD, RCF_QFB, RCF_ACIT, RCF_A4O, RCF_FFA, RCF_ITN, RAC1, RAC2, RAC3, RAC4, RC2016)
+SOURCE_PICKER_TITLE = 'Choose a game folder (R&C 2016 extracted archive, Rift Apart install, PS3 title folder or PS2 disc image folder)'
 
 
 def by_id(game_id: str) -> Game:
@@ -36,10 +37,16 @@ def detect(folder) -> Game:
         raise ValueError(f'{folder} holds {other} (PS3), which this build cannot read yet. Of the PS3 games, '
                          'Tools of Destruction, Quest for Booty, A Crack in Time, All 4 One, Full Frontal Assault and '
                          'Into the Nexus are supported.')
+    from nwo.games.ps2_game import several
+    images = several(folder)
+    if images:
+        raise ValueError(f'{folder} holds more than one PS2 disc image ({", ".join(images)}). Pick one of them with '
+                         'Disc image…')
     names = ' or '.join(game.title for game in GAMES)
     raise ValueError(f'{folder} is not a supported game folder. Pick the folder of {names}: the extracted '
                      'R&C 2016 PS4 archive (the CUSA folder), the Rift Apart install (the folder with toc, dag and d), '
-                     'or the PS3 title folder (an RPCS3 dev_hdd0/game/<title id> folder, or a disc copy\'s PS3_GAME).')
+                     'the PS3 title folder (an RPCS3 dev_hdd0/game/<title id> folder, or a disc copy\'s PS3_GAME), or a PS2 '
+                     'disc image (.iso).')
 
 
 def open_source(folder, output, log):

@@ -117,9 +117,9 @@ class Game:
         return CACHE_ROOT / self.cache_name if self.cache_name else CACHE_ROOT
 
     def default_output(self, source) -> Path:
-        """Output root for a newly picked source: beside it, or under Documents for an installed game."""
+        """Output root for a newly picked source: beside it, or under Documents for an installed game or a disc image."""
         source = Path(source)
-        if is_installed_game(source):
+        if source.is_file() or is_installed_game(source):   # a disc image often sits among other games' images
             return documents_folder() / APP_TITLE / f'{self.title} Output'
         return source.parent / f'{source.name} {self.output_suffix}'
 

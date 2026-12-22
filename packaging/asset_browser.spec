@@ -29,6 +29,8 @@ for library, destination in (
 datas.extend(data_tree(python_root / "Lib" / "tkinter", "tkinter"))
 # Tools of Destruction class names (nwo.games.luna.source.CLASSES_FILE), read beside the module.
 datas.extend(data_tree(project_root / "nwo" / "games" / "luna" / "data", "nwo/games/luna/data"))
+# Level and class names of the PS2 games (nwo.games.ps2.source.DATA).
+datas.extend(data_tree(project_root / "nwo" / "games" / "ps2" / "data", "nwo/games/ps2/data"))
 binaries = [
     (str(python_root / "DLLs" / "tcl86t.dll"), "."),
     (str(python_root / "DLLs" / "tk86t.dll"), "."),

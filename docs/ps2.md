@@ -1,0 +1,68 @@
+# PS2 games
+
+The browser reads disc images of the four PS2 games in place: Ratchet & Clank (`rac1`), Going Commando (`rac2`), Up Your Arsenal (`rac3`) and Deadlocked (`rac4`). It offers models, textures and model export with the rest skeleton and skin weights. Animation clips, levels as scenes and the games' own lighting are not decoded.
+
+The reader is `nwo/games/ps2/`; `nwo/games/ps2_game.py` registers one `Game` record per title.
+
+## Picking a disc
+
+**Disc image…** picks an `.iso`, `.bin` or `.img` file with 2048-byte sectors. A folder works too when it holds exactly one of the games' images. `SYSTEM.CNF`'s boot executable says which game it is, else the volume name. The default output folder of an image is under Documents, not beside the image.
+
+The first open of a disc unpacks every level in worker processes (15 to 35 seconds) and stores the index under `.cache/ps2_<game>/`.
+
+Checked discs: Ratchet & Clank `SCUS_971.99`, Going Commando `SCES_516.07` (the PAL review disc), Up Your Arsenal `SCUS_973.53` and Deadlocked `SCUS_974.65`. Other regions go through the same tables and are not checked.
+
+A level whose data does not unpack to the size its index gives is left out with a warning. That happens where an image has unreadable sectors stored as zeros.
+
+## What is listed
+
+| Folder | Contents |
+| --- | --- |
+| `mobys/` | Characters, enemies, pickups, moving objects, and the classes scenes (Up Your Arsenal) and missions (Deadlocked) load |
+| `ties/<level>/` | Level pieces |
+| `shrubs/<level>/` | Small scenery |
+| `gadgets/` | What Ratchet holds |
+| `armor/` | Ratchet's armours and skins, and his wrenches (not in Ratchet & Clank) |
+| `ship/` | The hulls of Ratchet's ship (Up Your Arsenal) |
+
+Every level carries its own copy of a class, with textures quantised again for that level. Copies merge when their class bytes are equal and their pictures look alike (`source.SAME_LOOK`); the one with the largest pictures is read. A copy that differs gets `@<level>`.
+
+The discs hold class numbers only. The names in `nwo/games/ps2/data/` come from modders (Wrench, then Replanetizer), so they are descriptions, not the games' names, and some are wrong or missing.
+
+A moby's looks are its packet lists: the body with its low detail version, each bangle (a part the game shows or hides), and the metal layer (chrome or glass reflections drawn over the body).
+
+## Formats
+
+- **Disc** (`disc.py`): files are addressed by sector. Ratchet & Clank's table is at sector 1500, the later games' at 1001.
+- **Compression** (`wad.py`): an LZ stream with a `WAD` header.
+- **Level** (`level.py`): a core index and a core block with the class tables and texture tables. A class ends where the next block starts.
+- **Textures** (`gs.py`): 8-bit indexed with a 256-colour palette whose index bits 3 and 4 are swapped; alpha 0x80 is opaque. Deadlocked's level textures are in PSMT8 block order. Its armour and mission pictures are in rows.
+- **Mobys** (`moby.py`): packets of VIF data with a vertex cache and matrix slots that carry over between packets; up to three joints a vertex.
+- **Skeleton** (`moby.py`): inverse binds. Ratchet & Clank, Going Commando and Up Your Arsenal store four rows with the translation last and parents as scratchpad addresses. Deadlocked stores three rows with the translation in the fourth column and parents as joint numbers, except class 4232, which kept the earlier layout.
+- **Ties and shrubs** (`static.py`): packets replayed in the order the GS receives them. The later games' tie normals go through the class's lighting remap; Deadlocked's normal records follow a 16-byte header.
+
+The games are Z-up with a moby's front along +X. The reader turns (x, y, z) into (y, z, x).
+
+## Limits
+
+- The shading is a labelled preview: the texture under the viewer's light. The games' vertex lighting and blending are not drawn.
+- Texels under half alpha are cut out where at least a tenth of a texture is solid. A mostly see-through texture is drawn solid.
+- Some classes have no texture on the disc because the game binds one while it runs (Going Commando's ship). They are drawn untextured, with a note.
+- Up Your Arsenal's Clank takes the first of his two skins. For the class scenes load this is inferred.
+- Deadlocked's chrome map is not found, so its metal layers are untextured.
+- A tie's second texture pass is not drawn; the model's notes say so.
+- A flat card seen edge-on gives an empty thumbnail.
+
+## Checking a disc
+
+```bash
+python -m nwo.games.ps2.inspect --game <disc image> --output-root <folder> --summary --verify
+```
+
+This decodes every model and texture. `tests/test_ps2_game.py` reads one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
+
+## Credits
+
+- [Wrench](https://github.com/chaoticgd/wrench) by chaoticgd and contributors, GPL-3.0-or-later: the disc, level, class, texture and compression formats this reader is written from, and most of the names.
+- [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT, Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets, bangles, gadget banks, ships and scene classes. They credit ReRAC (ISC).
+- [Replanetizer](https://github.com/RatchetModding/Replanetizer) by the RatchetModding contributors, GPL-3.0: further class names.

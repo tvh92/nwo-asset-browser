@@ -32,6 +32,8 @@ HELP = {
         "R&C 2016: the folder you unpacked from the PS4 .pkg file, named after the game ID, for example:\n"
         "...\\Downloads\\Ratchet & Clank (EUR)\\CUSA01073\n\n"
         "Rift Apart: the Steam install folder, the one holding toc, dag and the d folder.\n\n"
+        "PS2 games: a disc image (.iso) of Ratchet & Clank, Going Commando, Up Your Arsenal or Deadlocked, picked with "
+        "Disc image….\n\n"
         "Click Browse… and pick that folder. The model list fills in automatically."),
     "output": (
         "Where the finished Blender files and reports are saved.\n\n"
@@ -339,6 +341,9 @@ class AssetBrowserApp:
         sources.grid(row=0, column=0, sticky="ew", padx=12, pady=(12, 6))
         sources.columnconfigure(1, weight=1)
         self._path_row(sources, 0, "Game folder (source)", self.source_var, self._browse_source, HELP["source"])
+        disc_button = ttk.Button(sources, text="Disc image…", command=self._browse_disc)
+        disc_button.grid(row=0, column=3, padx=(0, 6), pady=4)
+        self._tip("Pick a PS2 disc image (.iso) of Ratchet & Clank, Going Commando, Up Your Arsenal or Deadlocked.", disc_button)
         self._path_row(sources, 1, "Output folder", self.output_var, self._browse_output, HELP["output"])
         option_row = ttk.Frame(sources)
         option_row.grid(row=2, column=1, columnspan=2, sticky="ew", pady=(0, 6))
@@ -980,6 +985,13 @@ class AssetBrowserApp:
         chosen = self.filedialog.askdirectory(title=SOURCE_PICKER_TITLE)
         if chosen:
             self.source_var.set(chosen)   # the scan recognises the game and fills in an empty output root (_use_game)
+            self.scan()
+
+    def _browse_disc(self) -> None:
+        chosen = self.filedialog.askopenfilename(title="Choose a PS2 disc image",
+                                                 filetypes=(("PS2 disc images", "*.iso *.bin *.img"), ("All files", "*.*")))
+        if chosen:
+            self.source_var.set(chosen)
             self.scan()
 
     def _browse_output(self) -> None:
@@ -2051,7 +2063,7 @@ class AssetBrowserApp:
                 paired = sum(isinstance(record, ModelCandidate) and record.animset is not None for record in self.records)
                 self._append_log(f"Scan complete: {len(self.records)} model(s), {paired} exact animset pair(s)", "success")
         elif kind == "variant_names":
-            if values["names"] and values["source"] == self.source_var.get().strip():
+            if values.get("names") and values["source"] == self.source_var.get().strip():
                 self.variant_names, self.variant_looks = values["names"], values["looks"]
                 if self.filter_var.get().strip():
                     self._coalesce_refresh()   # the search may match more models now
