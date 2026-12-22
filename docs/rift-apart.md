@@ -21,7 +21,7 @@ A folder that matches neither gets an error naming both games. With the Transfor
 Once the scan recognises the game:
 
 - The window title becomes "NWO Asset Browser — <game>".
-- Settings keep a folder and an output root per game (`game.<id>.source`, `game.<id>.output`) beside the last-used `source` and `output`.
+- Settings keep a folder and an output root per game (`game.<id>.source`, `game.<id>.output`) beside the last-used `source` and `output`. The **Saved games** menu lists these folders and opens the one picked, through the same detection as Browse…; one that no longer exists is greyed out.
 - An installed game, under Program Files or in a Steam library, never receives output. Its default output root is `Documents\NWO Asset Browser\<game> Output`.
 
 Each `Game` record declares its capabilities and supplies hooks: model decode, material textures and rules, texture header, texture listing, loading and export, export material maps and shadow-only flags. Dispatch happens once per source open and once per model decode or export, so no hot loop sees the seam. R&C 2016's record names the functions it used before the seam, and its caches stay directly in `.cache/`. Other games cache under `.cache/<game id>/`.

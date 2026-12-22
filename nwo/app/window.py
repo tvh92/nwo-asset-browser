@@ -19,7 +19,7 @@ from nwo.app.batch import (
 from nwo.app.settings import _default_blender, _default_interpreter, _load_settings, _save_settings
 from nwo.app.variants import VARIANT_KINDS, search_reveals, variant_kind
 from nwo.common import remember_var, reset_remembered
-from nwo.games import APP_TITLE, SOURCE_PICKER_TITLE, detect as detect_game
+from nwo.games import APP_TITLE, GAMES, SOURCE_PICKER_TITLE, detect as detect_game
 from nwo.app.theme import (
     UI_SCALES, _Tooltip, _configure_tk_runtime, apply_theme, apply_titlebar, apply_ui_scale, color, listen,
     themed_scrolled_text_class, track, windows_prefers_dark)
@@ -41,6 +41,9 @@ HELP = {
         "PS2 games: a disc image (.iso) of Ratchet & Clank, Going Commando, Up Your Arsenal or Deadlocked, picked with "
         "Disc image….\n\n"
         "Click Browse… and pick that folder. The model list fills in automatically."),
+    "saved_games": (
+        "Switch to a game you opened before. The browser remembers where each game was last opened, and its output folder.\n\n"
+        "A game whose folder or disc image has moved is greyed out: open it once with Browse… or Disc image… to update it."),
     "output": (
         "Where the finished Blender files and reports are saved.\n\n"
         "Filled in for you next to the game folder, or under Documents\\NWO Asset Browser for an installed game. "
@@ -359,6 +362,13 @@ class AssetBrowserApp:
         disc_button = ttk.Button(sources, text="Disc image…", command=self._browse_disc)
         disc_button.grid(row=0, column=3, padx=(0, 6), pady=4)
         self._tip("Pick a PS2 disc image (.iso) of Ratchet & Clank, Going Commando, Up Your Arsenal or Deadlocked.", disc_button)
+        self.saved_games_button = ttk.Menubutton(sources, text="Saved games")
+        self.saved_games_button.grid(row=0, column=4, padx=(0, 6), pady=4)
+        self.saved_games_menu = track(tk.Menu(self.saved_games_button, tearoff=False, postcommand=self._fill_saved_games),
+                                      background="panel", foreground="fg", activebackground="accent",
+                                      activeforeground="select_fg", disabledforeground="disabled_fg")
+        self.saved_games_button.configure(menu=self.saved_games_menu)
+        self._tip(HELP["saved_games"], self.saved_games_button)
         self._path_row(sources, 1, "Output folder", self.output_var, self._browse_output, HELP["output"])
         option_row = ttk.Frame(sources)
         option_row.grid(row=2, column=1, columnspan=2, sticky="ew", pady=(0, 6))
@@ -1096,6 +1106,28 @@ class AssetBrowserApp:
         if chosen:
             self.source_text_var.set(chosen)
             self.scan()
+
+    def _fill_saved_games(self) -> None:
+        """The Saved games menu, made anew each time it opens: every game with its last folder or disc image."""
+        menu, saved = self.saved_games_menu, _load_settings()
+        menu.delete(0, "end")
+        for game in GAMES:
+            source = saved.get(f"game.{game.id}.source", "")
+            if not source:
+                continue
+            found = Path(source).exists()
+            current = self.game is not None and self.game.id == game.id
+            menu.add_command(label=f"{'✓ ' if current else ''}{game.title}  —  {source}{'' if found else '  (not found)'}",
+                             state="normal" if found else "disabled",
+                             command=lambda source=source: self._open_saved_game(source))
+        if menu.index("end") is None:
+            menu.add_command(label="No games opened yet", state="disabled")
+
+    def _open_saved_game(self, source: str) -> None:
+        if self._scan_blocked():
+            return
+        self.source_text_var.set(source)   # as after Browse…: the scan recognises the game and makes it the source
+        self.scan()
 
     def _browse_output(self) -> None:
         chosen = self.filedialog.askdirectory(title="Choose a separate output root")

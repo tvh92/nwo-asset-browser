@@ -234,6 +234,32 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.app.source_var.get(), str(self.good))
         self.assertEqual(self.boxes[0][:2], ('showinfo', 'Busy'))
 
+    def test_saved_games_lists_each_games_last_location_and_opens_it(self):
+        from nwo.games import RC2016, RCF_TOD, RCRA
+        app = self.app
+        app_window._save_settings({f'game.{RC2016.id}.source': str(self.bad), f'game.{RCRA.id}.source': str(self.good),
+                                   f'game.{RCF_TOD.id}.source': str(self.good / 'moved')})
+        self.addCleanup(app_window._save_settings, {})
+        app._fill_saved_games()
+        menu = app.saved_games_menu
+        rows = [(menu.entrycget(i, 'label'), str(menu.entrycget(i, 'state'))) for i in range(menu.index('end') + 1)]
+        self.assertEqual(rows, [(f'{RC2016.title}  —  {self.bad}', 'normal'), (f'✓ {RCRA.title}  —  {self.good}', 'normal'),
+                                (f'{RCF_TOD.title}  —  {self.good / "moved"}  (not found)', 'disabled')])
+        opened = []
+        with patch.object(app, 'scan', lambda: opened.append(app.source_text_var.get())):
+            menu.invoke(0)
+            self.assertEqual((opened, app.source_var.get()), ([str(self.bad)], str(self.good)))
+            app.source_text_var.set(str(self.good))
+            self.busy()
+            menu.invoke(0)
+        self.assertEqual((len(opened), app.source_text_var.get(), self.boxes[0][1]), (1, str(self.good), 'Busy'))
+
+    def test_saved_games_says_when_there_are_none(self):
+        app_window._save_settings({})
+        self.app._fill_saved_games()
+        menu = self.app.saved_games_menu
+        self.assertEqual((menu.index('end'), menu.entrycget(0, 'label')), (0, 'No games opened yet'))
+
     def queue(self, record):
         self.app.selected_map = {self.app._record_key(record): record}
         self.app.table.selection_set(self.app.item_by_path[record.archive_path])

@@ -59,7 +59,7 @@ From the repository folder:
 py -m nwo
 ```
 
-1. Set **Source** to the extracted R&C 2016 game folder, the Rift Apart install, a PS3 title folder or a PS2 disc image, and **Output** to an empty folder for exports and the asset index. The folder decides the game, and each game remembers its own Source and Output.
+1. Set **Source** to the extracted R&C 2016 game folder, the Rift Apart install, a PS3 title folder or a PS2 disc image, and **Output** to an empty folder for exports and the asset index. The folder decides the game, and each game remembers its own Source and Output. **Saved games** lists every game opened before with its last location; pick one to switch to it.
 2. Click **Scan**. The first scan indexes the archive, which takes a few seconds. Later scans are reused while nothing changes.
 3. Pick an asset type (Model, Level or Flash UI) and select an item to view it.
 4. **Extract selected** exports the selected models. Formats and Blender's path are under **Options…**.
