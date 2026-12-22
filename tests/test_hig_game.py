@@ -13,7 +13,7 @@ import zlib
 import numpy as np
 
 from nwo import games
-from nwo.games.hig import disc, gde, gim, source, wad
+from nwo.games.hig import disc, gde, gim, hooks, source, wad
 from tests.test_ps2_game import build_iso
 
 ISOS = {name: os.environ.get(name, '') for name in ('RACSM_PS2_ISO', 'RACSM_PSP_ISO', 'SAC_PSP_ISO')}
@@ -166,6 +166,53 @@ class ModelTests(unittest.TestCase):
         self.assertFalse(cut_out(dict(pixels=bytes([0, 0, 0, 20]) * 9), False, 0.0))   # nothing solid would be left
         self.assertFalse(cut_out(glass))   # the PS2 games' own rule
 
+    def test_header_effects(self):
+        """The sorted triangles belong to test 18, except on skins, and only the PSP reads the sphere map."""
+        def material(version, kind, test):
+            data = bytearray(0x200)
+            struct.pack_into('<9I', data, 0, version, kind, 1, 0x40, 0, 0x138, 0, 0x138, 0)
+            struct.pack_into('<4B', data, 0x40 + 0xA4, 1, test, 200, 0x10)
+            return gde.header(bytes(data))['materials'][0]
+        self.assertEqual([material(gde.PSP, kind, test)['sorted'] for kind, test in ((gde.TIE, 18), (gde.SKIN, 18), (gde.LEVEL, 18), (gde.TIE, 2))],
+                         [True, False, True, False])
+        self.assertEqual([material(version, gde.TIE, 0)['sphere'] for version in (gde.PSP, gde.PS2)], [200, 0])
+
+    def test_effects_of_a_material(self):
+        def picture(*alphas):
+            return dict(pixels=b''.join(bytes([9, 9, 9, a]) for a in alphas))
+
+        def info(**values):
+            return dict(dict(blend=0, test=0, flags=0, sphere=0, sorted=0, psp=False), **values)
+        solid, cut, soft = picture(255, 255), picture(255, 0), picture(255, 90)
+        self.assertFalse(hooks.effect(info(test=9), solid)['soft'])   # marked as blended, but nothing shows through
+        self.assertTrue(hooks.effect(info(test=9), solid, 0.5)['soft'])
+        self.assertTrue(hooks.effect(info(blend=1), solid)['soft'])
+        self.assertEqual([hooks.effect(info(test=t, sorted=s), soft)['stage'] for t, s in ((0, 0), (1, 0), (9, 0), (18, 1))], [1, 1, 2, 3])
+        for texture, values, expected in ((cut, {}, True), (soft, {}, False), (cut, dict(test=2), False), (cut, dict(blend=1), False),
+                                          (soft, dict(test=1), False), (soft, dict(test=1, psp=True), True)):
+            self.assertEqual(hooks.is_cut_out(hooks.effect(info(**values), texture), texture), expected, values)
+
+    def test_the_effect_shaders_fit_the_shared_ones(self):
+        """They are the shared shaders with lines put in, so a change there must not lose them."""
+        from nwo.viewer import hig_effects
+        vertex, fragment = hig_effects.model_sources()
+        self.assertIn('vEffectColour =', vertex)
+        self.assertIn('materialOutput(color.rgb)', fragment)
+        self.assertIn('vNormal =', hig_effects.level_vertex())
+        self.assertIn('gl_FragDepth', hig_effects.quad_fragment('show'))
+
+    def test_far_triangles_come_first(self):
+        from nwo.viewer import hig_effects
+        self.assertEqual(hig_effects.far_first(np.array([(0, 0, 1.0), (0, 0, 5), (0, 0, 3)]), np.array([0, 0, 1.0, 0])).tolist(), [1, 2, 0])
+
+    def test_exported_vertex_colours(self):
+        from nwo.export.models import effect_colours
+        part = dict(material=3, arrays=dict(vertex_colour=np.array([(1.0, 0.5, 2.0, 0.25)])))
+        self.assertIsNone(effect_colours(part, {3: dict(vertex_colours=False)}))
+        np.testing.assert_allclose(effect_colours(part, {3: dict(vertex_colours=True)}), [(1, 0.5 ** 2.2, 1, 0.25)], rtol=1e-5)
+        part['arrays']['vertex_colour'] = np.ones((1, 4))
+        self.assertIsNone(effect_colours(part, {3: dict(vertex_colours=True)}))
+
     def test_vertex_layouts(self):
         layout, weights = gde.psp_layout(0x132)
         self.assertEqual((layout.itemsize, layout.fields['position'][1], weights), (16, 10, 0))
@@ -256,6 +303,14 @@ class DiscTests(unittest.TestCase):
                     heights = [np.linalg.inv(m)[1, 3] for m in rig.inverse]
                     self.assertTrue(0.5 < max(heights) / positions[:, 1].max() < 1.3)   # the bones fit the mesh
                     self.assertTrue(all(game.model_texture_list(opened, [m]) for m in decoded['materials']))
+                    if name.startswith('RACSM'):   # an added, unlit, glowing shell of sorted triangles
+                        shield = 'characters/MedicBotShield/MedicBotShieldMaster'
+                        materials = game.decode_model(opened, opened.resolve(shield)[0], shield, True)[0]['materials']
+                        found, = (e['hig_effect'] for e in game.material_textures(opened, materials, {}, None).values())
+                        self.assertEqual([found[k] for k in ('blend', 'stage', 'sorted', 'glow', 'unlit', 'psp')],
+                                         [1, 3, True, True, True, name == 'RACSM_PSP_ISO'])
+                        maps = game.material_maps(opened, materials[0], {})
+                        self.assertEqual((maps['alpha_mode'], maps['extras']['nwo_blend']), ('BLEND', 'additive'))
                 finally:
                     opened.close()
 

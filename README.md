@@ -34,7 +34,7 @@ Click **Disc image…** and pick the `.iso`. The first open indexes the disc, wh
 
 ## Size Matters and Secret Agent Clank
 
-Click **Disc image…** and pick the `.iso` of Size Matters (PS2 or PSP) or Secret Agent Clank (PSP only). Supported: characters, weapons, skins, level pieces, level ground and skies in the 3D view, their animation clips, the Textures tab, model export with skeletons, skin weights and clips, and whole levels in the level viewer with the games' own vertex light. The shading of a single model is a labelled texture preview. Details: [docs/hig.md](docs/hig.md).
+Click **Disc image…** and pick the `.iso` of Size Matters (PS2 or PSP) or Secret Agent Clank (PSP only). Supported: characters, weapons, skins, level pieces, level ground and skies in the 3D view, their animation clips, the Textures tab, model export with skeletons, skin weights and clips, and whole levels in the level viewer with the games' own vertex light. See-through, additive and glowing materials are drawn as the games draw them; the light on a single model is the viewer's. Details: [docs/hig.md](docs/hig.md).
 
 ## Requirements
 

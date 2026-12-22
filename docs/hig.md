@@ -64,22 +64,44 @@ Not decoded: what starts a clip, blending between clips, and the events a clip c
 
 ## Materials
 
-The view is a labelled preview: the first texture, lit by the viewer. The fields come from `MATERIAL_Activate` in the PS2 executable:
+The model view is a labelled preview: the first texture, lit by the viewer. How a material is blended, and its glow, follow the games in both viewers (`nwo/viewer/hig_effects.py`). The fields come from `MATERIAL_Activate` in the PS2 executable and from the PSP module that builds a material's graphics commands:
 
 | Field | Meaning |
 | --- | --- |
-| Flag 4 | Written to the glow buffer |
+| Flag 4 | Glows |
 | Flag 8 | Unlit |
 | Flag 0x20 | Colour set by the game's code |
-| Flag 0x40 | Reflection: the texture coordinates come from the view |
-| Alpha test | 0 passes any alpha above zero, 1 from half on, others have no test |
-| Blend | 0 alpha, 1 additive, 2 subtractive |
+| Flag 0x40 | The object's code moves the texture (waterfalls, pumps); it is not a reflection |
+| Alpha test | 0 is open (on PSP: above 8/255), 1 passes from half on, others have no test |
+| Blend | 0 alpha, 1 additive, 2 subtractive. No material on the three discs is subtractive |
+| Byte 0xA7, bit 0x10 | PSP only: a sphere map. The texture coordinates are where the point faces, seen from the camera; the byte before it is its share |
 
-A material with an alpha test has its texels under half alpha cut out. One without is blended in the game and drawn solid here. Glow, reflections, scrolling textures and vertex colours are not drawn (the level viewer draws the vertex colours). The PS2 levels store no normals; they are derived from the triangles.
+**Blending.** A pixel's alpha is the texel's times the vertex's, and colours blend as displayed. Every material blends, except that the PSP turns blending off for a material tested at half. All write depth but the triangles of the sorted tables (alpha test 18, on ties and levels), which are drawn from far to near.
+
+The viewers draw what is opaque first, then the rest: materials with an alpha test, those without, the sorted triangles, each group from far to near. The three groups are the game's; the order of the objects inside a group is the viewer's. The PS2 lets texels of zero alpha write depth, the viewer leaves them out.
+
+**Reflections.** Only two models have a sphere map, `ClankPickupShield` and `ShieldSphere` (not drawn), and only on PSP; the PS2 reads the stored coordinates.
+
+**Glow.** Only the pixels of glowing materials, where nothing covers them, are copied to a small buffer, blurred and added to the picture.
+
+| | PS2 (`RENDEREFFECT_Bloom`) | PSP |
+| --- | --- | --- |
+| Buffer | 256 x 208, from a frame of 512 x 416 | 64 x 64, from 480 x 272 |
+| Copy | The colour, up to twice as bright with its alpha | The colour |
+| Blur | Three times: half the size and brightness, then each pixel plus 0.33 of the four beside it, across and down | The buffer drawn over itself 1 to 4 pixels to either side at 28, 21, 14 and 7%, across and down |
+| Added | The copy plus 0.375 of the three | Once |
+
+All these numbers are in the games' code or data. Two things are approximated: the games blur a buffer in place, so a later tap can read what an earlier one wrote, and the smaller copy is averaged from the window's pixels. The buffers keep their size against the height of the picture.
+
+The PS2's glow comes out very strong: a bright surface turns white. It follows from the numbers above but has not been compared with a running console. **Glow** in the level viewer's lighting options and **Visual effects** in the model view turn it off; thumbnails have none.
+
+In the model view, vertex colours are drawn on blended, unlit and glowing materials only. The light, and the light background, are the viewer's: what a material adds shows less than in the game. Scrolling textures stand still. The PS2 levels store no normals; they are derived from the triangles.
+
+**Exports.** glTF gets `BLEND` for what the game blends, `KHR_materials_unlit`, and the vertex colours of blended, unlit and glowing materials as `COLOR_0`. It has no additive mode, so `nwo_blend`, `nwo_unlit`, `nwo_glow` and `nwo_sphere_map` are in the material's `extras`. The `.blend` is built from those (`nwo/export/hig_blender.py`): additive materials add, and unlit ones emit. Blender blends light and not displayed colours, so half see-through surfaces differ a little. The glow is not exported.
 
 ## Levels
 
-The Level type lists every level by the name of its folder and loads it as a scene (`scene.py`, drawn by `nwo/levels/vertex_lit.py`). Its zones are `terrain`, `ties`, `shrubs` and `mobys` (characters and objects). Secret Agent Clank holds its `HIGTreehouse` five times; it is listed once.
+The Level type lists every level by the name of its folder and loads it as a scene (`scene.py`, drawn by `nwo/viewer/hig_effects.py` with the light of `nwo/levels/vertex_lit.py`). Its zones are `terrain`, `ties`, `shrubs` and `mobys` (characters and objects). Secret Agent Clank holds its `HIGTreehouse` five times; it is listed once.
 
 **Placements** come from the level's gameplay file (BOG, `bog.py`): matrices for row vectors, in metres and Y-up. Versions 58 (PSP) and 60 (PS2) differ in the length of a moby class only.
 
@@ -102,7 +124,7 @@ What is inferred or missing:
 - The light on PSP shrubs and mobys uses the PS2 programs' rule and limit; the PSP's own setup was only read for level geometry. PSP ties stop at full brightness because their colours have that range.
 - The viewer has one fog. A level with several shows that of its largest region; the change of colour across a `FogMoby` is not drawn.
 - Nothing the level's code does runs: characters stand in their bind pose, moving objects at their start, and an object the code repeats is there once (the sea of `level01` is one tile).
-- Additive and subtractive materials are blended by alpha. Glow and reflections are not drawn.
+- What is see-through is drawn object by object from far to near; the games go through the parts of the level.
 - A class without a model (triggers, sounds, controllers) is counted as unresolved. A few placed models are on no disc; the viewer names their hashes.
 
 ## Limits
