@@ -95,7 +95,7 @@ Models are named by the hash of their path, looked up in the level's file, then 
 
 **Game vertex light** follows the PS2 vertex programs (`tie_vu_renderer`, `shrub_vu_renderer_fast`) and `LIGHT_SetupLightsNearPoint`: ambient plus the lights a vertex faces, times its vertex colour. Ties and shrubs use their stored lights; mobys the level's directional lights and the point lights within five radii, the strongest three. Level geometry shows its vertex colours alone.
 
-**Fog** is the level's `FogMoby`, whose property list the level modules spell out. The PS2 doubles the distances and lets the fog grow with 1 / depth, to 62% at the far distance; the PSP's grows evenly to full. **Sky** models are drawn around the camera, solid materials first. The colour behind them is black, as the PS2 game sets it.
+**Fog** is the level's `FogMoby`, whose property list the level modules spell out. The PS2 doubles the distances and lets the fog grow with 1 / depth, to 62% at the far distance; the PSP's grows evenly to full. A level seen whole from outside can therefore be one flat colour; **Haze** turns the fog off. **Sky** models are drawn around the camera, solid materials first. The colour behind them is black, as the PS2 game sets it.
 
 What is inferred or missing:
 
