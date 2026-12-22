@@ -157,9 +157,6 @@ class _Loader:
             records = [dict(actors[i], zone=self.zone('mobys'), model=row['path'], matrix_rows=packed[i].reshape(4, 4).tolist(),
                             group_key=(bool(flips[i]), ()), drawn=True) for i in numbers[moby].tolist()]
             self.out.put(('actors', self.zone('mobys'), row['path'], split(moby), records))
-        low, high = part['positions'].min(axis=0), part['positions'].max(axis=0)
-        if np.linalg.norm(high - low) < 200:
-            self.points.append(packed[:, 12:15])
         self.post_materials(shape)
         self.models += 1
 
@@ -267,14 +264,14 @@ class _Loader:
                 self.terrain()
             except _ERRORS as error:
                 self.error(self.zone('terrain'), error)
-        if self.points:   # frame the ground while the rest loads
+        if placed:   # some levels have next to no ground of their own
+            self.points.append(np.array([thing.matrix[3, :3] for _zone, thing in placed]))
+        if self.points:   # frame the level while the rest loads
             out.put(('bounds', core_bounds(np.concatenate(self.points))))
         summary = self.objects(placed)
         if self.cancel.is_set():
             return
         out.put(('actor_summary', summary))
-        if self.points and 'terrain' not in zones:
-            out.put(('bounds', core_bounds(np.concatenate(self.points))))
         seconds = time.perf_counter() - self.started
         out.put(('done', dict(geometry_seconds=seconds, total_seconds=seconds, translation_cache=None, models=self.models,
                               materials=len(self.materials), actors=summary, actor_seconds=0.0)))
