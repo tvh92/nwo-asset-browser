@@ -273,7 +273,8 @@ A model can be dressed before it is shown or exported (`nwo/games/setup.py`, `nw
 colours from palette textures 32 texels wide and one high, at four material constants (`0xA9C2766A`, `0x2F53BB17`,
 `0x2EBC84C5`, `0x4FE2F713`). An actor's `OverrideColorIDConstants` component holds a `ColorID` and sets all four to it
 (`RiftApart.exe` 0x140501460). The model does not hold the number: levels store it with the characters they place.
-Every Sargasso level zone that places Maynard stores 2; the Blizar Prime bot search stores 3, 4 and 5 for its bots.
+Every Sargasso level zone that places Maynard stores 2; the Blizar Prime bot search stores 3, 4 and 5 for its bots, Zurkon's ambient scanner bots 1, and the
+`npc_junkbot` actor itself 6. The helper bot's materials hold 1 (`Body_01`) and 2 (`Body_02`) themselves.
 `PaintedSource` is a view of the archive with those constants replaced in the model's materials, so the translations and
 exports read a painted material like any other. Which number a character has is not looked up: it is chosen by hand. The
 palettes are point sampled, as their texture headers ask; blending two swatches gives a colour the game never shows.
