@@ -31,7 +31,7 @@ class _Solid:
         return pixels
 
 
-def first_pose(part, model, data, loops=False):
+def first_pose(part, model, data):
     """A skinned part in the first frame of a clip, as the PS2 games' levels show theirs; a bind pose has its arms spread."""
     q, t, s = san_anim.pose(data, san_anim.read(data), model.bones, san_anim.rest(model.bones))
     binds = np.stack([bone.matrix.T for bone in model.bones])

@@ -12,7 +12,7 @@ from nwo import games
 from nwo.games.hig import bog, gde, level_check, scene, source
 from nwo.levels import vertex_lit
 
-ISOS = {name: os.environ.get(name) for name in ('RACSM_PS2_ISO', 'RACSM_PSP_ISO', 'SAC_PSP_ISO')}
+ISOS = {name: os.environ.get(name) for name in ('RACSM_PS2_ISO', 'RACSM_PSP_ISO', 'SAC_PSP_ISO', 'SAC_PS2_ISO')}
 
 
 def matrix(x=0.0, y=0.0, z=0.0, scale=1.0):
@@ -142,7 +142,7 @@ class IndexTests(unittest.TestCase):
 class DiscTests(unittest.TestCase):
     """One level of each disc, through the level viewer's own entry points."""
 
-    def check(self, name, path, ties, shrubs):
+    def check(self, name, path, **expected):
         if not Path(ISOS[name] or '\0').is_file():
             self.skipTest(f'{name} is not set')
         from nwo.levels import panel, scene as levels
@@ -157,22 +157,26 @@ class DiscTests(unittest.TestCase):
         self.assertFalse([e for e in events if e[0] == 'fatal'])
         self.assertLessEqual({'world', 'materials', 'actors', 'done'}, {e[0] for e in events})
         counts, _notes = level_check.check(archive, path)
-        self.assertEqual((counts['level_ties'], counts['level_shrubs'], counts['levels_loaded']), (ties, shrubs, 1))
+        self.assertEqual({key: counts[key] for key in expected}, expected)
+        self.assertEqual(counts['levels_loaded'], 1)
         self.assertGreater(counts['level_mobys_drawn'], 50)
 
     def test_size_matters_ps2(self):
-        self.check('RACSM_PS2_ISO', 'levels/level01', 453, 1000)
+        self.check('RACSM_PS2_ISO', 'levels/level01', level_ties=453, level_shrubs=1000)
 
     def test_size_matters_psp(self):
-        self.check('RACSM_PSP_ISO', 'levels/level01', 356, 861)
+        self.check('RACSM_PSP_ISO', 'levels/level01', level_ties=356, level_shrubs=861)
 
     def test_secret_agent_clank(self):
-        self.check('SAC_PSP_ISO', 'levels/level05_casino', 462, 166)
+        self.check('SAC_PSP_ISO', 'levels/level05_casino', level_ties=462, level_shrubs=166)
+
+    def test_secret_agent_clank_ps2(self):
+        self.check('SAC_PS2_ISO', 'levels/Level05_Casino', level_mobys=163)
 
 
 class RecordTests(unittest.TestCase):
     def test_the_records_offer_levels(self):
-        for name in ('sm_ps2', 'sm_psp', 'sac_psp'):
+        for name in ('sm_ps2', 'sm_psp', 'sac_psp', 'sac_ps2'):
             self.assertTrue(games.by_id(f'hig_{name}').has('levels'))
 
 

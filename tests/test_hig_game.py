@@ -1,6 +1,6 @@
 """The High Impact Games titles: the formats on built data, detection through the game seam, and reads of the real discs.
 
-The real-disc tests read RACSM_PS2_ISO, RACSM_PSP_ISO and SAC_PSP_ISO (disc images of Size Matters and Secret Agent Clank)
+The real-disc tests read RACSM_PS2_ISO, RACSM_PSP_ISO, SAC_PSP_ISO and SAC_PS2_ISO (disc images of Size Matters and Secret Agent Clank)
 and skip without them. ``python -m nwo.games.hig.inspect`` checks a whole disc.
 """
 import os
@@ -14,11 +14,12 @@ import numpy as np
 
 from nwo import games
 from nwo.games.hig import disc, gde, gim, source, wad
+from nwo.games.hig.san_source import open_disc
 from tests.test_ps2_game import build_iso
 
-ISOS = {name: os.environ.get(name, '') for name in ('RACSM_PS2_ISO', 'RACSM_PSP_ISO', 'SAC_PSP_ISO')}
+ISOS = {name: os.environ.get(name, '') for name in ('RACSM_PS2_ISO', 'RACSM_PSP_ISO', 'SAC_PSP_ISO', 'SAC_PS2_ISO')}
 HEROES = {'RACSM_PS2_ISO': ('characters/Luna/LunaMaster', games.SM_PS2), 'RACSM_PSP_ISO': ('characters/Luna/LunaMaster', games.SM_PSP),
-          'SAC_PSP_ISO': ('characters/CLANK/CLANKMASTER', games.SAC_PSP)}
+          'SAC_PSP_ISO': ('characters/CLANK/CLANKMASTER', games.SAC_PSP), 'SAC_PS2_ISO': ('characters/Clank', games.SAC_PS2)}
 
 
 def literals(data):
@@ -227,7 +228,7 @@ class SeamTests(unittest.TestCase):
         self.assertIs(games.detect(self.root / 'five.iso'), games.SM_PS2)
 
     def test_records(self):
-        for game in (games.SM_PS2, games.SM_PSP, games.SAC_PSP):
+        for game in (games.SM_PS2, games.SM_PSP, games.SAC_PSP, games.SAC_PS2):
             self.assertEqual(game.capabilities, {'models', 'textures', 'animation', 'export', 'levels'})
             self.assertIn('Preview', game.material_rules(None, [dict(path='m')])['m']['native_limitations'][0])
 
@@ -242,7 +243,7 @@ class DiscTests(unittest.TestCase):
             path, game = HEROES[name]
             with self.subTest(name), tempfile.TemporaryDirectory() as folder:
                 self.assertIs(games.detect(image), game)
-                opened = source.HigSource(image, folder)
+                opened = open_disc(image, folder)
                 try:
                     self.assertEqual(opened.index['errors'], [])
                     key, = opened.resolve(path)
