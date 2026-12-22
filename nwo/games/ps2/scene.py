@@ -1,7 +1,8 @@
 """The PS2 levels for the level viewer (nwo.levels.panel): the level list and the background loader.
 
 ``load_level`` posts the events the panel's own loader posts: the level's zones (terrain, ties, shrubs, mobys), each model once
-with its instances, and its materials; plus ('world', ...): the fog, the sky and the colour behind it. A model is the
+with its instances, and its materials; plus ('world', ...): the fog, the sky and the colour behind it; and after ('done', ...),
+for a game whose level programs run (``live``), ('effects', ...): what the running level makes, and ('zone_text', ...). A model is the
 browser's own entry of the class (``Ps2Source``), so a picked one opens in the Model tab. Terrain has no entry there.
 
 ``instance_colours`` of a model's geometry holds a colour per instance and vertex as the game lights it (``world``); the
@@ -17,10 +18,13 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import anim, hooks, level as level_mod, moby, static, world
+from nwo.games.ps2 import anim, hooks, level as level_mod, live, moby, static, world
 from nwo.games.ps2.mesh import AXES, oriented
 
 PREFIX = 'levels/'
+EFFECT_ZONES = ('effects', 'particles', 'point_lights', 'mobys_spawned')   # nwo.levels.live_effects.ZONES
+SPAWNED = '#spawned'   # nwo.levels.live_effects.SPAWNED
+LIVES = 512            # created objects of a class whose light is told apart
 SOLID = 0.75   # the games' alpha test: texels from 0x60 on write depth, the others only blend
 WRAP, CLAMP = 1, 3   # a texture's sampler address modes (viewport.GL_ADDRESS)
 _ERRORS = (ValueError, IndexError, KeyError, struct.error)
@@ -284,7 +288,91 @@ class _Loader:
         return dict(placed=int(shown.sum()), resolved=drawn, unresolved=int(shown.sum()) - drawn, skipped_skinned=0,
                     reasons=dict(reasons), duplicates=[])
 
+    # -- what the level makes while it runs ------------------------------------------------------------------
+
+    def effect_zones(self):
+        return [name for name in EFFECT_ZONES if self.wanted(name)] if live.supported(self.game) else []
+
+    def effects(self, recorder):
+        """Pass a recording on to the viewer, with the objects of its loop once it is complete."""
+        text = lambda name, words: self.out.put(('zone_text', self.zone(name), words))
+        for message in recorder.messages(self.cancel):
+            if self.cancel.is_set():
+                return
+            if message[0] == 'failed':
+                self.error('effects', message[1])
+                for name in EFFECT_ZONES:
+                    text(name, 'the level does not run')
+                return
+            if message[0] == 'frame':
+                for name in EFFECT_ZONES:
+                    text(name, f'recording {message[3]:.0%}')
+            self.out.put(('effects', message))
+            if message[0] != 'done':
+                continue
+            _done, frames, notes, _textures = message
+            for note in notes:
+                self.out.put(('note', 'effects', note))
+            drawn = self.spawned(frames)
+            most = lambda count: max(map(count, frames), default=0)
+            text('effects', f"{most(lambda f: len(f['positions']) // 3):,} triangles")
+            text('particles', f"up to {most(lambda f: 0 if f['particles'] is None else len(f['particles']['kind'])):,}")
+            text('point_lights', f"up to {most(lambda f: len(f['lights']))}")
+            text('mobys_spawned', f'up to {drawn:,} drawn')
+
+    def spawned(self, frames):
+        """Post the models of the objects a recording's frames hold; the most drawn at once."""
+        rows, lives, counts = self.rows('moby'), {}, np.zeros(max(1, len(frames)), int)
+        for at, frame in enumerate(frames):
+            for item in frame['objects']:
+                lives.setdefault(item['number'], {}).setdefault(item['slot'], []).append((at, item))
+        for number, slots in lives.items():
+            row, reference = rows.get(number) or self.by_number.get(number, (None, None))
+            if row is None or not row['drawn']:
+                self.out.put(('note', 'effects', f'the level creates objects of class {number}, which has no mesh here'))
+                continue
+            try:
+                asset = self.source.asset(row['key'], reference)
+                parts, _notes = moby_parts(asset, self.game)
+                shape = geometry(parts, hooks._namer(self.source, asset.textures))
+                normals = np.concatenate([p['normals'] for p in parts])[:, np.argsort(AXES)]
+                normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+                colours, placed = [], [[] for _ in frames]
+                for life, items in enumerate(list(slots.values())):
+                    columns = world.euler_columns(*(np.array([item[k] for _at, item in items], np.float64)
+                                                    for k in ('position', 'rotation', 'scale')))
+                    if life < LIVES:
+                        first = items[0][1]
+                        colours.append(world.lit_moby(normals, columns[0], first['select'] & 0xF, first['colour'], self.sets))
+                    matrices = world.rows(columns)
+                    matrices[:, 3] = life % LIVES
+                    matrices[:, 7] = [min(item['alpha'], 0x80) / 0x80 for _at, item in items]
+                    matrices[:, 11] = [item['adds'] for _at, item in items]
+                    for (at, _item), matrix in zip(items, matrices):
+                        placed[at].append(matrix)
+                shape['instance_colours'] = np.stack(colours)
+            except _ERRORS as error:
+                self.error(row['path'], error)
+                continue
+            path = row['path'] + SPAWNED
+            self.out.put(('model', path, shape, False, []))
+            self.post_materials(shape)
+            self.out.put(('effects', ('objects', path, [np.array(p, np.float32).reshape(-1, 16) for p in placed])))
+            counts += [len(p) for p in placed]
+        return int(counts.max())
+
     def run(self):
+        zones = self.effect_zones()
+        recorder = live.Recorder(self.source, self.number) if zones else None
+        try:
+            self.level(zones)
+            if recorder is not None and not self.cancel.is_set():
+                self.effects(recorder)
+        finally:
+            if recorder is not None:
+                recorder.close()
+
+    def level(self, effect_zones):
         from nwo.levels.scene import core_bounds
         out, blocks, placed = self.out, self.world.terrain_blocks(), self.world.mobys()
         names = self.moby_zones(placed)
@@ -295,7 +383,7 @@ class _Loader:
         except _ERRORS as error:
             self.error('sky', error)
         out.put(('world', view))
-        out.put(('zones', [self.zone(name) for name in every if self.wanted(name)]))
+        out.put(('zones', [self.zone(name) for name in every if self.wanted(name)] + [self.zone(name) for name in effect_zones]))
         for name, block in blocks:
             if self.wanted(name) and not self.cancel.is_set():
                 try:

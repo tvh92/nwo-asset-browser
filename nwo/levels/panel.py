@@ -42,6 +42,7 @@ def zone_names(zones):
 ZONE_GROUPS = {"art": (0, "Art"), "gp": (1, "Gameplay"), "lgt": (2, "Lighting & atmosphere"), "lighting": (2, "Lighting & atmosphere"),
                "atm": (2, "Lighting & atmosphere"), "atmosphere": (2, "Lighting & atmosphere"), "vfx": (3, "Effects"), "fx": (3, "Effects"),
                "terrain": (0, "Art"), "ties": (0, "Art"), "shrubs": (0, "Art"), "mobys": (1, "Gameplay"),   # the PS2 games' layers
+               "effects": (3, "Effects"), "particles": (3, "Effects"), "point": (3, "Effects"),   # and what they make while running
                "neb": (3, "Effects"), "sound": (4, "Audio"), "music": (4, "Audio"), "nav": (5, "Navigation")}
 OTHER_GROUP = (6, "Other")
 
@@ -673,7 +674,7 @@ class LevelPanel:
                                         command=lambda: self.view.set_animate_time(self.animate_var.get()))
         animate_check.grid(row=2, column=1, sticky="w", padx=(8, 0))
         _Tooltip(tk, animate_check, "Runs the game clock for the time-driven surfaces with a decoded rule (river and sea "
-                                    "water, light-cone noise). Off holds the current time.")
+                                    "water, light-cone noise) and a PS2 level's effects. Off holds the current time.")
         experimental_section, experimental = collapsible(ttk, side, "Experimental", False); experimental_section.grid(row=7, column=0, sticky="ew", pady=(3, 0))
         self.experimental_var = kept(remember, tk.BooleanVar(value=bool(spawn_preview or experimental_materials)), "level.experimental")
         enable_check = ttk.Checkbutton(experimental, text="Enable", variable=self.experimental_var,
@@ -1040,7 +1041,7 @@ class LevelPanel:
 
     def _open_model(self, path):
         if path and self.on_open_model and not path.startswith("terrain/"):
-            self.on_open_model(path)
+            self.on_open_model(path.split("#", 1)[0])   # "#spawned": the same model, for objects a level creates
 
     def _right_released(self, event):
         """Cancel the left-click selection (the outline and the picked model) when the right button was
@@ -1156,6 +1157,13 @@ class LevelPanel:
                     p["instances"] += summary["instances"]
                 else:
                     row.configure(text=f"{row.name} — no models", state="disabled")
+        elif kind == "zone_text":
+            row = self.zone_rows.get(item[1])
+            if row is not None:
+                row.configure(text=f"{row.name} — {item[2]}")
+            return
+        elif kind == "effects":
+            self.view.add_effects(item[1])
         elif kind == "bounds":
             if item[1]:
                 self.view.set_scene_bounds(item[1])

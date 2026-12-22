@@ -30,7 +30,7 @@ Pick a PS3 title folder as **Source**. Tools of Destruction, Quest for Booty, A 
 
 ## PS2 games
 
-Click **Disc image…** and pick the `.iso`. The first open indexes the disc, which takes up to half a minute. Supported: characters, enemies, weapons, armours, level pieces and scenery in the 3D view with each character's own animation clips, the Textures tab, and model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender) with skeletons, skin weights and clips. The shading is a labelled texture preview. The level viewer shows whole levels with the terrain, scenery and placed objects in the game's own vertex light, fog and sky. Details: [docs/ps2.md](docs/ps2.md).
+Click **Disc image…** and pick the `.iso`. The first open indexes the disc, which takes up to half a minute. Supported: characters, enemies, weapons, armours, level pieces and scenery in the 3D view with each character's own animation clips, the Textures tab, and model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender) with skeletons, skin weights and clips. The shading is a labelled texture preview. The level viewer shows whole levels with the terrain, scenery and placed objects in the game's own vertex light, fog and sky; for Ratchet & Clank also the water, particles, point lights and objects the running level makes. Details: [docs/ps2.md](docs/ps2.md).
 
 ## Size Matters and Secret Agent Clank
 

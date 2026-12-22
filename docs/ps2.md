@@ -74,6 +74,7 @@ The Level type lists the disc's levels and loads one as a scene (`scene.py`, `wo
 | `terrain`, `terrain_chunk_<n>` | The ground and large structures. The chunks are the parts the later games stream while Ratchet moves |
 | `ties`, `shrubs` | Level pieces and small scenery, one instance per placement |
 | `mobys`, `mobys_mission_<nn>` | Characters, crates and other objects where the level places them, in the first frame of their first clip. The later games tie some to a mission |
+| `effects`, `particles`, `point_lights`, `mobys_spawned` | Ratchet & Clank only: what the running level makes ([below](#what-a-running-level-makes)) |
 
 A picked model opens in the Model tab, except terrain, which has no entry there.
 
@@ -81,10 +82,27 @@ A picked model opens in the Model tab, except terrain, which has no entry there.
 
 Not shown:
 
-- Objects that level code creates while it runs, point lights, and colours, positions or visibility that code changes. Every mission's mobys are in the list at once.
+- What level code changes on the objects a level places: colours, positions, visibility and animation. Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
-- Water and other surfaces the games generate, particles, and the turning of the sky shells.
+- Water, particles, point lights and created objects of Going Commando, Up Your Arsenal and Deadlocked, and the turning of the sky shells.
 - A blend of two light sets on a moby (its first set is used), and the second texture pass of ties.
+
+### What a running level makes
+
+Water, most effects, particles, point lights and many objects are in no file: the level's own program makes them each tick. For Ratchet & Clank (USA) the browser runs that program, read from the disc, in a small emulator:
+
+- `ee.py` translates the Emotion Engine's and VU0's instructions to Python, a block at a time. The console's devices are left out.
+- `runtime.py` loads the level as the game does, runs its ticks and reads what they leave in memory: the draw callbacks' quads and strips, the particle pool, the eight point lights and the mobys past the placed ones. Each level is a separate build, so functions are found by a hash of their instructions (`SIGNATURES`).
+- `live.py` records about 3.5 seconds (30 frames a second) in a separate process and closes them to a loop. This takes one to two and a half minutes the first time a level is opened, while the level itself is already usable. The loop is then kept in `.cache/ps2_rac1/level_effects/`.
+- `nwo/levels/live_effects.py` draws it with the console's blending, under **Game vertex light** only. **Animate** holds it.
+
+How it differs from play:
+
+- Ratchet stands at the level's start and nobody touches the controller. Every object is awake at once, however far away, up to what the game's update list holds; so enemies fight, and emitters run, that would wait for Ratchet.
+- Effects that depend on the camera or appear only near Ratchet are drawn for the start. What the code draws in screen space is left out, and so are Ratchet's wrench, Clank and his packs.
+- Created objects are shown in the first frame of their first clip, with the light of the moment they appear.
+- Point lights are added per vertex to everything, as the game does for terrain. Its ties, shrubs and mobys take one merged light an object. The point lights stored in the level files are not drawn: the game only tints Ratchet with them.
+- Water and other steady surfaces run on over the loop's seam; particles and objects jump there.
 
 ## Limits
 
@@ -102,7 +120,7 @@ Not shown:
 python -m nwo.games.ps2.inspect --game <disc image> --output-root <folder> --summary --verify
 ```
 
-This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py` and `tests/test_ps2_levels.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
+This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py` and `tests/test_ps2_live.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
 
 ## Credits
 

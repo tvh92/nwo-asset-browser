@@ -299,6 +299,7 @@ class LevelViewport(ModelViewport):
         self.scene_ao=True;self.scene_shadows=True;self.scene_authored=True
         self._scene_effects=None;self._scene_geometry=False;self._scene_revision=0
         self._scene_lighting={'lights':[],'notes':[]};self.scene_error=None
+        self.effects = None        # what a running level makes (nwo.levels.live_effects.Effects), beside a world
         self.world, self._world_sky = None, None   # set_world: a vertex-lit level's fog, background and sky
         self._error = "Loading level…"
         self._show_error(self._error)
@@ -686,10 +687,31 @@ class LevelViewport(ModelViewport):
 
     def _release_world(self):
         record, self._world_sky = self.__dict__.get("_world_sky"), None
+        effects, self.effects = self.__dict__.get("effects"), None
         self.world = None
+        if effects and self._make_current():
+            effects.release(self)
         if record and self._make_current():
             from nwo.levels.vertex_lit import delete_textures
             delete_textures(self, record["textures"])
+
+    def add_effects(self, message):
+        """One message of a level's recording (nwo.games.ps2.live), or ('objects', model path, rows per frame)."""
+        if self.effects is None:
+            from nwo.levels.live_effects import Effects
+            self.effects = Effects()
+        if message[0] == "objects":
+            self.effects.set_objects(self, *message[1:])
+        else:
+            self.effects.add(message)
+        self._schedule_draw()
+
+    def _refresh_effects(self):
+        """The objects of the frame to draw, in their instance buffers."""
+        if self.__dict__.get("effects") and self.effects.objects and self._ext:
+            if self.vertex_lit():
+                self.effects.frame(self)
+            self.effects.refresh(self)
 
     def vertex_lit(self):
         """Whether the frame is drawn with the level's stored vertex light."""
@@ -946,19 +968,24 @@ class LevelViewport(ModelViewport):
         record['spawns'].extend(actors)
         record['groups_for'] = None
 
+    def zone_state(self, model):
+        """The toggles that decide which of a model's rows its instance buffers hold."""
+        spawn_zones = model.get("spawn_zones", [])
+        zones = {zone for zone, _key, _rows in model["zones"] + model["actor_zones"] + spawn_zones}
+        return (frozenset(self._hidden_zones) & zones, self.show_actors if model["actor_zones"] else None,
+                getattr(self, 'show_spawn_preview', False) if spawn_zones else None)
+
     def _merge_groups(self):
         """One instance buffer per model, handedness, material changes and optional paint identity over visible zones:
         [(buffer, count, mirrored, changes)]. A model is rebuilt only when its own data changed or a
         toggle touches it: a zone it has rows in, or a layer (actors, spawn preview) it has rows in."""
         from array import array
-        hidden = frozenset(self._hidden_zones)
         preview = getattr(self, 'show_spawn_preview', False)
+        hidden = frozenset(self._hidden_zones)
         masks, counts = getattr(self, '_cull_masks', None), getattr(self, '_cull_counts', None)
         for model in self._models.values():
             spawn_zones = model.get("spawn_zones", [])
-            zones = {zone for zone, _key, _rows in model["zones"] + model["actor_zones"] + spawn_zones}
-            state = (hidden & zones, self.show_actors if model["actor_zones"] else None,
-                     preview if spawn_zones else None)
+            state = LevelViewport.zone_state(self, model)
             if model["groups_for"] == state:
                 continue
             old = [g[0] for g in model["groups"]]
@@ -1366,6 +1393,7 @@ class LevelViewport(ModelViewport):
             self._last_camera, self._camera_changed_at = camera, started
         if self._models and self._shading is not None and self._ext:
             self._setup_camera(width, height)
+            self._refresh_effects()
             if self._draw_list is None:
                 self._build_draw_list()
             phase = time.perf_counter()
@@ -1401,6 +1429,12 @@ class LevelViewport(ModelViewport):
                 if vertex_lit:
                     from nwo.levels.vertex_lit import draw_level
                     draw_level(self)
+                    if self.effects:
+                        try:
+                            self.effects.draw(self)
+                        except Exception as exc:   # the level stays; its effects are dropped
+                            print(f"level viewer: effects failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+                            self.effects.frames = []
                 else:
                     self._draw_level()
                 if self.decals_enabled:

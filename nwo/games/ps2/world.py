@@ -10,7 +10,7 @@ Map-O-Matic (https://github.com/badger41/ratchet-map-o-matic); no code of it is 
 The games light no pixel. When a level loads they add two directional lights to a stored colour per terrain vertex, per
 light slot of a tie and per normal of a shrub, and draw texture x colour, where the byte 0x80 is 1. Mobys are lit the same
 way each frame. This module computes those colours in floating point; the console truncates, so a byte can differ by one or
-two. Point lights and what level code changes while it runs are not applied.
+two. What a running level adds is in ``live``; what its code changes on placed objects is not applied.
 
 Vectors are the games' (Z up) until ``to_y_up``; ``rows`` gives the viewer's Y-up row-vector instance matrices.
 """

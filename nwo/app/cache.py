@@ -22,7 +22,7 @@ from nwo.games.base import CACHE_ROOT
 TRASH_PREFIX = '.clearing-'
 # Folders of the cache, or of one game's folder in it, whose files are all remade on a miss.
 TRIMMED = frozenset({'level_geometry', 'lightgrid', 'environment', 'probe_faces', 'gl_programs', 'native_translation',
-                     'texture_preview', 'blender_images'})
+                     'texture_preview', 'blender_images', 'level_effects'})
 TRIMMED_INDEXES = ('links_', 'layout_')   # shared_index: one 20 to 60 MB file per version of the code or archive
 LIMITS = {'5 GB': 5 << 30, '10 GB': 10 << 30, '20 GB': 20 << 30, '50 GB': 50 << 30, 'No limit': 0}
 DEFAULT_LIMIT = '10 GB'

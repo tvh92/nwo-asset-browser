@@ -7,6 +7,9 @@ softer ones only blend, in a second pass, which stands in for the console's alph
 A model's colours lie in one RGBA8 texture, row after row of instances: the instance's number rides in the unused fourth
 number of its first matrix row (nwo.games.ps2.scene) and the vertex's is gl_VertexID. The functions take the
 ``LevelViewport``; the world is its loader's dict(fog, background, sky).
+
+The point lights a level's code makes (nwo.levels.live_effects) are added per vertex as the games light their terrain; their ties,
+shrubs and mobys take one merged light an object instead, so those differ a little.
 """
 from __future__ import annotations
 
@@ -19,11 +22,25 @@ VERTEX = """
 #version 130
 in vec4 aInst0; in vec4 aInst1; in vec4 aInst2; in vec4 aInst3;
 uniform sampler2D uRows; uniform int uVertices;
+uniform int uLights; uniform vec4 uLightAt[8];   // place, radius
+uniform vec4 uLightColour[8];                    // w: the share faces turned away get, negative
 out vec2 vUV; out vec4 vColour; out float vDepth;
+flat out vec2 vFade;     // an object a running level creates: its own alpha, and whether it adds to the picture
 void main() {
     vec3 p = gl_Vertex.x * aInst0.xyz + gl_Vertex.y * aInst1.xyz + gl_Vertex.z * aInst2.xyz + aInst3.xyz;
     int at = int(aInst0.w + 0.5) * uVertices + gl_VertexID;
     vColour = texelFetch(uRows, ivec2(at % 4096, at / 4096), 0) * (255.0 / 128.0);
+    if (uLights > 0) {   // the level code's point lights, over the stored light
+        vec3 n = normalize(gl_Normal.x * aInst0.xyz + gl_Normal.y * aInst1.xyz + gl_Normal.z * aInst2.xyz);
+        for (int i = 0; i < uLights; i++) {
+            vec3 to = uLightAt[i].xyz - p;
+            float far = length(to);
+            if (far >= uLightAt[i].w || far < 1e-6) continue;
+            float d = dot(n, to) / far * (1.0 - far / uLightAt[i].w);
+            vColour.rgb = min(vColour.rgb + uLightColour[i].rgb * max(d, d * uLightColour[i].w), vec3(255.0 / 128.0));
+        }
+    }
+    vFade = vec2(aInst1.w > 0.0 ? aInst1.w : 1.0, aInst2.w);
     vUV = gl_MultiTexCoord0.xy;
     vec4 view = gl_ModelViewMatrix * vec4(p, 1.0);
     vDepth = -view.z;
@@ -32,20 +49,22 @@ void main() {
 """
 FRAGMENT = """
 #version 130
-in vec2 vUV; in vec4 vColour; in float vDepth;
+in vec2 vUV; in vec4 vColour; in float vDepth; flat in vec2 vFade;
 uniform sampler2D uTex; uniform int uHasTex; uniform int uOpaque; uniform int uSoft;
 uniform vec4 uFogColour;   // w: fog on
 uniform vec4 uFogRange;    // near, far, share kept near, share kept far
 void main() {
     vec4 texel = uHasTex != 0 ? texture(uTex, vUV) : vec4(1.0);
     float alpha = uOpaque != 0 ? 1.0 : clamp(texel.a * vColour.a, 0.0, 1.0);
-    if (uSoft != 0 ? (alpha >= 0.75 || alpha < 0.004) : alpha < 0.75) discard;
+    bool soft = alpha < 0.75 || vFade.x < 1.0 || vFade.y > 0.5;
+    alpha *= vFade.x;
+    if (soft != (uSoft != 0) || alpha < 0.004) discard;
     vec3 colour = min(texel.rgb * vColour.rgb, vec3(1.0));
     if (uFogColour.w > 0.0) {
         float t = clamp((vDepth - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0);
         colour = mix(uFogColour.rgb, colour, mix(uFogRange.z, uFogRange.w, t));
     }
-    gl_FragColor = vec4(colour, alpha);
+    gl_FragColor = vec4(colour * alpha, vFade.y > 0.5 ? 0.0 : alpha);
 }
 """
 SKY_VERTEX = """
@@ -59,7 +78,8 @@ varying vec2 vUV; varying vec4 vColour;
 uniform sampler2D uTex; uniform int uHasTex;
 void main() { gl_FragColor = uHasTex != 0 ? texture2D(uTex, vUV) * vColour : vColour; }
 """
-UNIFORMS = ("uTex", "uRows", "uVertices", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange")
+UNIFORMS = ("uTex", "uRows", "uVertices", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange", "uLights",
+            *(f"{name}[{i}]" for name in ("uLightAt", "uLightColour") for i in range(8)))
 GL_COLOR_ARRAY, GL_RGBA, GL_RGBA8, GL_NEAREST, GL_CLAMP_TO_EDGE = 0x8076, 0x1908, 0x8058, 0x2600, 0x812F
 
 
@@ -121,6 +141,11 @@ def draw_level(view):
     sh.glUniform4f(u["uFogColour"], *(fog["colour"] if fog else (0.0, 0.0, 0.0)), 1.0 if fog else 0.0)
     if fog:
         sh.glUniform4f(u["uFogRange"], fog["near"], fog["far"], fog["near_keep"], fog["far_keep"])
+    lights = view.effects.lights(view) if view.effects else []
+    sh.glUniform1i(u["uLights"], len(lights))
+    for i, (place, radius, colour, back) in enumerate(lights):
+        sh.glUniform4f(u[f"uLightAt[{i}]"], *place, radius)
+        sh.glUniform4f(u[f"uLightColour[{i}]"], *colour, back)
     view._begin_attributes()
     gl.glBlendFunc.argtypes = [ctypes.c_uint, ctypes.c_uint]
     gl.glDepthMask.argtypes = [ctypes.c_ubyte]
@@ -129,7 +154,7 @@ def draw_level(view):
     gl.glPolygonMode(view.GL_FRONT_AND_BACK, view.GL_FILL)
     gl.glDisable(view.GL_CULL_FACE)   # the console draws both faces
     gl.glEnable(view.GL_BLEND)
-    gl.glBlendFunc(view.GL_SRC_ALPHA, view.GL_ONE_MINUS_SRC_ALPHA)
+    gl.glBlendFunc(1, view.GL_ONE_MINUS_SRC_ALPHA)   # GL_ONE: the shader multiplies by its alpha
     try:
         for soft in (0, 1):
             sh.glUniform1i(u["uSoft"], soft)
@@ -140,7 +165,7 @@ def draw_level(view):
                 if light is None:
                     continue
                 flags = (entry or {}).get("vertex_lit") or {}
-                if soft and not (light["soft"] and not flags.get("opaque") or flags.get("soft")):
+                if soft and not (model.get("fades") or light["soft"] and not flags.get("opaque") or flags.get("soft")):
                     continue
                 if bound != key[0]:
                     bound = key[0]

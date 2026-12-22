@@ -92,7 +92,8 @@ class DiscTests(unittest.TestCase):
         self.assertTrue(games.by_id(f'ps2_{name}').own_levels)
         source, out = scene.open_archive(ISOS[name]), queue.Queue()
         self.addCleanup(source.close)
-        panel.load_level(lambda: source, scene.level_list(source)[1], out, threading.Event())
+        with mock.patch('nwo.games.ps2.live.supported', return_value=False):   # test_ps2_live runs a level
+            panel.load_level(lambda: source, scene.level_list(source)[1], out, threading.Event())
         events = []
         while not out.empty():
             events.append(out.get())

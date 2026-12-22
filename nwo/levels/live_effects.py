@@ -1,0 +1,341 @@
+"""Drawing of what a running level makes (nwo.games.ps2.live): its water and other drawn effects, particles, point lights and
+the objects its code creates, for the "Game vertex light" lighting.
+
+Triangles and particles are blended as the console's ALPHA register says: colour = (A - B) x C + D of the source, the picture
+drawn so far, or 0, with C the source's alpha, the picture's (1 here) or a fixed factor. Particles are sorted by depth and
+turned to the camera at each draw. ``Effects`` holds one level's frames; until its loop is complete it shows the newest one.
+"""
+from __future__ import annotations
+
+import ctypes
+import math
+
+import numpy as np
+
+SURFACES, PARTICLES, LIGHTS, OBJECTS = "effects", "particles", "point_lights", "mobys_spawned"   # the zones that switch them
+ZONES = (SURFACES, PARTICLES, LIGHTS, OBJECTS)
+SPAWNED = "#spawned"      # ends the path of a model drawn for the objects a level creates
+FRAME_RATE = 30.0         # frames recorded a second of the game
+MAX_LIGHTS = 8
+CELL, ATLAS = 32, 16      # particle textures lie in one picture, ATLAS x ATLAS cells
+SPRITE_HEIGHT = 1.0625    # a sprite is this much taller than wide
+VERTEX = """
+#version 120
+varying vec2 vUV; varying vec4 vColour;
+void main() { vUV = gl_MultiTexCoord0.xy; vColour = gl_Color; gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex; }
+"""
+FRAGMENT = """
+#version 120
+varying vec2 vUV; varying vec4 vColour;
+uniform sampler2D uTex; uniform int uHasTex;
+uniform vec4 uShares;     // the source's share: x + y * C; the picture's: z + w * C
+uniform float uFixed;     // C, or below 0 the source's alpha
+uniform vec2 uKeep;       // x: the alpha that writes depth; y: 0 draw all, 1 only what writes it, 2 only the rest
+void main() {
+    vec4 texel = uHasTex != 0 ? texture2D(uTex, vUV) : vec4(128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0);
+    vec4 colour = texel * vColour * (255.0 / 128.0);
+    if (uKeep.y > 0.5 && (colour.a >= uKeep.x) != (uKeep.y < 1.5)) discard;
+    float c = uFixed < 0.0 ? colour.a : uFixed;
+    gl_FragColor = vec4(min(colour.rgb, vec3(1.0)) * abs(uShares.x + uShares.y * c), clamp(uShares.z + uShares.w * c, 0.0, 1.0));
+}
+"""
+PARTICLE_FRAGMENT = """
+#version 120
+varying vec2 vUV; varying vec4 vColour;
+uniform sampler2D uTex;
+void main() {   // a u from 2 on adds, a u below 0 has no texture
+    float adds = step(1.5, vUV.x);
+    vec4 texel = vUV.x < 0.0 ? vec4(128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0) : texture2D(uTex, vec2(vUV.x - 2.0 * adds, vUV.y));
+    vec4 colour = texel * vColour * (255.0 / 128.0);
+    float a = clamp(colour.a, 0.0, 1.0);
+    gl_FragColor = vec4(min(colour.rgb, vec3(1.0)) * a, 1.0 - a * (1.0 - adds));
+}
+"""
+GL_COLOR_ARRAY, GL_ADD, GL_REVERSE_SUBTRACT, GL_ONE, GL_SRC_ALPHA, GL_REPEAT, GL_CLAMP_TO_EDGE = 0x8076, 0x8006, 0x800B, 1, 0x302, 0x2901, 0x812F
+GL_DYNAMIC_DRAW = 0x88E8
+
+
+def blend(register):
+    """((source x + y C), (picture z + w C)) shares and C (below 0: the source's alpha) of an ALPHA value whose fixed factor
+    starts at bit 8, and whether the source is taken away from the picture."""
+    a, b, c, d = (register >> shift & 3 for shift in (0, 2, 4, 6))
+    shares = [float(d == 0), float((a == 0) - (b == 0)), float(d == 1), float((a == 1) - (b == 1))]
+    factor = -1.0 if c == 0 else 1.0 if c == 1 else (register >> 8 & 0xFF) / 128.0
+    return tuple(shares), factor, shares[0] + shares[1] < 0
+
+
+# -- particles -------------------------------------------------------------------------------------------
+
+def atlas(pictures):
+    """(pixels (H, W, 4), {particle texture index: (u, v) of its cell}) of the CELL-sized particle textures."""
+    side = CELL * ATLAS
+    out, places = np.zeros((side, side, 4), np.uint8), {}
+    for index, picture in sorted(pictures.items()):
+        if picture.shape[:2] == (CELL, CELL) and len(places) < ATLAS * ATLAS:
+            row, column = divmod(len(places), ATLAS)
+            out[row * CELL:(row + 1) * CELL, column * CELL:(column + 1) * CELL] = picture
+            places[index] = column / ATLAS, row / ATLAS
+    return out, places
+
+
+def particle_quads(particles, places, eye, forward, right, up, pixel):
+    """(positions (n, 4, 3), uvs (n, 4, 2), colours (n, 4, 4) bytes), far to near, of a frame's particles seen by a camera
+    given in the same axes. ``pixel``: a screen pixel's size at depth 1, for the lines."""
+    eye, forward, right, down = (np.asarray(v, np.float64) for v in (eye, forward, right, -np.asarray(up, np.float64)))
+    kind, at = particles["kind"], particles["position"].astype(np.float64)
+    with np.errstate(invalid="ignore"):   # a sprite's second end is its velocity or anything else
+        end = particles["end"].astype(np.float64)
+    long = kind >= 2
+    middle = np.where((kind == 3)[:, None], (at + end) / 2, at)
+    depth = (middle - eye) @ forward
+    near, far = np.where(kind == 2, 0.0, particles["near"]), np.where(kind == 2, 500.0, particles["far"])
+    fade = np.clip(np.minimum((far - depth) / 16.0, depth - near), 0.0, 1.0)
+    known = np.isin(particles["texture"], list(places)) | (kind == 2)
+    with np.errstate(invalid="ignore", over="ignore"):
+        good = (fade > 0) & known & (~long | np.isfinite(end).all(axis=1))
+        size = particles["size"].astype(np.float64)
+        good &= long | np.isfinite(size) & (np.abs(size) < 1e4)
+    rows = np.flatnonzero(good)
+    if not len(rows):
+        return None
+    rows = rows[np.argsort(-depth[rows], kind="stable")]
+    kind, at, end, z, size = kind[rows], at[rows], end[rows], depth[rows], size[rows]
+    turn = particles["turn"][rows] * (2 * math.pi)
+    cos, sin = np.cos(turn)[:, None], np.sin(turn)[:, None]
+    corners = np.empty((len(rows), 4, 3))
+    half = (size * z / (z + 0.5))[:, None]
+    a = (cos * right + SPRITE_HEIGHT * sin * down) * half
+    b = (-sin * right + SPRITE_HEIGHT * cos * down) * half
+    # Flat ones lie in the ground's plane; the games' x and y are the viewer's z and x.
+    x, y, flat = np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), (kind == 1)[:, None]
+    a = np.where(flat, (cos * x + sin * y) * size[:, None] / 2, a)
+    b = np.where(flat, (-sin * x + cos * y) * size[:, None] / 2, b)
+    for k, offset in enumerate((a, b, -b, -a)):
+        corners[:, k] = at + offset
+    long = np.flatnonzero(kind >= 2)
+    if len(long):   # lines and ribbons: across the segment and the view
+        across = np.cross(end[long] - at[long], middle[rows][long] - eye)
+        length = np.linalg.norm(across, axis=1, keepdims=True)
+        across = np.divide(across, length, out=np.zeros_like(across), where=length > 1e-12)
+        line = kind[long] == 2
+        with np.errstate(invalid="ignore", over="ignore"):
+            one = np.where(line, z[long] * pixel / 2, particles["width"][rows][long])
+            two = np.where(line, z[long] * pixel / 2, one * particles["width_end"][rows][long])
+        for k, (place, width) in enumerate(((at, one), (at, -one), (end, two), (end, -two))):
+            corners[long, k] = place[long] + across * np.nan_to_num(width, posinf=0, neginf=0)[:, None]
+    colours = np.repeat(particles["colour"][rows][:, None].astype(np.float64), 4, axis=1)
+    second = particles["colour_end"][rows][:, None].astype(np.float64)
+    colours[long, 2:] = second[long]
+    line = kind == 2
+    colours[line, 2:, 3] = colours[line, :1, 3]   # a line's second colour has no alpha of its own
+    colours[..., 3] *= fade[rows][:, None]
+    inset = 0.5 / (CELL * ATLAS)
+    step = 1.0 / ATLAS - 2 * inset
+    cells = np.array([places.get(t, (0.0, 0.0)) for t in particles["texture"][rows].tolist()])
+    uvs = cells[:, None] + inset + np.array([[0, 0], [1, 0], [0, 1], [1, 1]]) * step
+    uvs[..., 0] += np.where(particles["blend"][rows] == 0x48, 2.0, 0.0)[:, None]
+    uvs[line, :, 0] = -1.0
+    return corners.astype(np.float32), uvs.astype(np.float32), np.rint(colours).astype(np.uint8)
+
+
+def in_rows(frame):
+    """The frame with its vertex arrays laid out as OpenGL reads them: picking an array's columns can leave them in columns."""
+    return dict(frame, **{name: np.ascontiguousarray(frame[name], kind) for name, kind in (
+        ("positions", np.float32), ("uvs", np.float32), ("colours", np.uint8))})
+
+
+# -- one level's effects -----------------------------------------------------------------------------------
+
+class Effects:
+    """The frames of a level, and what of them is in the graphics memory."""
+
+    def __init__(self):
+        self.frames, self.looped, self.pictures, self.places, self.sheet = [], False, {}, {}, None
+        self.names, self.sheet_name, self.buffers, self.at = {}, 0, {}, 0
+        self.objects = {}        # model path -> [per frame: the instances' (n, 16) rows]
+
+    def add(self, message):
+        kind = message[0]
+        if kind == "particle_textures":
+            self.sheet, self.places = atlas(message[1])
+        elif kind == "frame":
+            self.pictures.update(message[2])
+            self.frames = [in_rows(message[1])]
+        elif kind == "done":
+            self.pictures.update(message[3])
+            self.frames, self.looped = [in_rows(f) for f in message[1]] or self.frames, bool(message[1])
+
+    def frame(self, view):
+        if not self.frames:
+            return None
+        self.at = int(view.game_time() * FRAME_RATE) % len(self.frames) if self.looped and len(self.frames) > 1 else 0
+        return self.frames[self.at]
+
+    def set_objects(self, view, path, rows):
+        """``rows``: per frame the matrices of the instances of model ``path``, their fourth number the row of their light, their
+        eighth their alpha and their twelfth 1 for one that adds to the picture."""
+        self.objects[path] = [np.ascontiguousarray(r, np.float32).reshape(-1, 16) for r in rows]
+
+    def refresh(self, view):
+        """Put the frame's objects in their models' instance buffers. Before the frame's draws and picking."""
+        ext = view._ext
+        shown = view.show_actors and not hidden(view, OBJECTS)
+        for path, frames in self.objects.items():
+            model = view._models.get(path)
+            if model is None:
+                continue
+            if path not in self.buffers:
+                model["fades"] = True
+                name = ctypes.c_uint(0)
+                ext["glGenBuffers"](1, ctypes.byref(name))
+                ext["glBindBuffer"](view.GL_ARRAY_BUFFER, name.value)
+                most = max(map(len, frames), default=0)
+                ext["glBufferData"](view.GL_ARRAY_BUFFER, max(1, most) * 64, None, GL_DYNAMIC_DRAW)
+                self.buffers[path] = name.value
+                model["groups"] = [(name.value, most, False, ())]   # freed with the model
+                model["groups_for"], model["groups_version"] = view.zone_state(model), -name.value
+                view._draw_list = None
+            rows = frames[self.at % len(frames)] if shown and frames else ()
+            view._cull_counts[self.buffers[path]] = len(rows)
+            if len(rows):
+                ext["glBindBuffer"](view.GL_ARRAY_BUFFER, self.buffers[path])
+                ext["glBufferSubData"](view.GL_ARRAY_BUFFER, 0, rows.nbytes, rows.ctypes.data)
+        ext["glBindBuffer"](view.GL_ARRAY_BUFFER, 0)
+
+    def lights(self, view):
+        frame = self.frame(view)
+        return frame["lights"][:MAX_LIGHTS] if frame and not hidden(view, LIGHTS) else []
+
+    # -- drawing ---------------------------------------------------------------------------------------------
+
+    def draw(self, view):
+        from nwo.levels.vertex_lit import _program
+        frame = self.frame(view)
+        if frame is None:
+            return
+        gl, sh = view._gl, view._shading
+        view._ext["glBindVertexArray"](0)
+        for target in (view.GL_ARRAY_BUFFER, view.GL_ELEMENT_ARRAY_BUFFER):
+            view._ext["glBindBuffer"](target, 0)
+        gl.glIsEnabled.restype, gl.glIsEnabled.argtypes = ctypes.c_ubyte, [ctypes.c_uint]
+        gl.glColorPointer.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.c_int, ctypes.c_void_p]
+        gl.glDrawArrays.argtypes = [ctypes.c_uint, ctypes.c_int, ctypes.c_int]
+        gl.glBlendFunc.argtypes, gl.glDepthMask.argtypes = [ctypes.c_uint, ctypes.c_uint], [ctypes.c_ubyte]
+        gl.glDepthFunc.argtypes = [ctypes.c_uint]
+        culled = bool(gl.glIsEnabled(view.GL_CULL_FACE))
+        gl.glPolygonMode(view.GL_FRONT_AND_BACK, view.GL_FILL)
+        gl.glDisable(view.GL_CULL_FACE)
+        gl.glEnable(view.GL_BLEND)
+        gl.glBlendFunc(GL_ONE, GL_SRC_ALPHA)
+        gl.glDepthFunc(0x0203)   # GL_LEQUAL
+        arrays = (view.GL_VERTEX_ARRAY, view.GL_TEXTURE_COORD_ARRAY, GL_COLOR_ARRAY)
+        sh.glActiveTexture(view.GL_TEXTURE0)
+        for name in arrays:
+            gl.glEnableClientState(name)
+        try:
+            if not hidden(view, SURFACES) and frame["runs"]:
+                program, u = _program(view, "level_effects", VERTEX, FRAGMENT, {},
+                                      ("uTex", "uHasTex", "uShares", "uFixed", "uKeep"))
+                self._surfaces(view, frame, program, u)
+            if not hidden(view, PARTICLES) and frame["particles"] is not None and self.sheet is not None:
+                program, u = _program(view, "level_particles", VERTEX, PARTICLE_FRAGMENT, {}, ("uTex",))
+                self._particles(view, frame["particles"], program, u)
+        finally:
+            for name in arrays:
+                gl.glDisableClientState(name)
+            self._equation(view, GL_ADD)
+            gl.glBindTexture(view.GL_TEXTURE_2D, 0)
+            gl.glDisable(view.GL_BLEND)
+            gl.glDepthMask(1)
+            gl.glDepthFunc(0x0201)   # GL_LESS, the default
+            if culled:
+                gl.glEnable(view.GL_CULL_FACE)
+            sh.glUseProgram(0)
+
+    @staticmethod
+    def _equation(view, mode):
+        call = view.__dict__.get("_blend_equation")
+        if call is None:
+            view._gl.wglGetProcAddress.restype = ctypes.c_void_p
+            call = view._blend_equation = ctypes.WINFUNCTYPE(None, ctypes.c_uint)(view._gl.wglGetProcAddress(b"glBlendEquation"))
+        call(mode)
+
+    @staticmethod
+    def _arrays(view, positions, uvs, colours):
+        pointer = lambda a: a.ctypes.data_as(ctypes.c_void_p)
+        view._gl.glVertexPointer(3, view.GL_FLOAT, 0, pointer(positions))
+        view._gl.glTexCoordPointer(2, view.GL_FLOAT, 0, pointer(uvs))
+        view._gl.glColorPointer(4, view.GL_UNSIGNED_BYTE, 0, pointer(colours))
+
+    def _picture(self, view, key):
+        if key not in self.names:
+            from nwo.levels.vertex_lit import _pixels
+            picture = self.pictures[key]
+            name = self.names[key] = _pixels(view, picture.shape[1], picture.shape[0], picture.tobytes())
+            if name:
+                self._sampler(view, name, {view.GL_TEXTURE_MIN_FILTER: view.GL_LINEAR, view.GL_TEXTURE_MAG_FILTER: view.GL_LINEAR})
+        return self.names[key]
+
+    @staticmethod
+    def _sampler(view, name, values):
+        view._gl.glBindTexture(view.GL_TEXTURE_2D, name)
+        for parameter, value in values.items():
+            view._gl.glTexParameteri(view.GL_TEXTURE_2D, parameter, value)
+
+    def _surfaces(self, view, frame, program, u):
+        gl, sh = view._gl, view._shading
+        sh.glUseProgram(program)
+        sh.glUniform1i(u["uTex"], 0)
+        self._arrays(view, frame["positions"], frame["uvs"], frame["colours"])
+        bound = state = None
+        for key, register, clamp, keep, first, count in frame["runs"]:
+            if (key, clamp) != bound:
+                bound = key, clamp
+                name = self._picture(view, key) if key else 0
+                self._sampler(view, name, {view.GL_TEXTURE_WRAP_S: GL_CLAMP_TO_EDGE if clamp[0] else GL_REPEAT,
+                                           view.GL_TEXTURE_WRAP_T: GL_CLAMP_TO_EDGE if clamp[1] else GL_REPEAT} if name else {})
+                sh.glUniform1i(u["uHasTex"], 1 if name else 0)
+            if register != state:
+                state = register
+                shares, factor, away = blend(register)
+                sh.glUniform4f(u["uShares"], *shares)
+                sh.glUniform1f(u["uFixed"], factor)
+                self._equation(view, GL_REVERSE_SUBTRACT if away else GL_ADD)
+            for part in (1, 2):   # what writes depth, then the rest
+                gl.glDepthMask(1 if part == 1 else 0)
+                sh.glUniform2f(u["uKeep"], keep / 128.0, float(part))
+                gl.glDrawArrays(view.GL_TRIANGLES, first, count)
+
+    def _particles(self, view, particles, program, u):
+        from nwo.levels.vertex_lit import _pixels
+        from nwo.levels.viewport import FOV_DEGREES, look_vectors
+        native = lambda v: (v[0], v[2], -v[1])   # the presentation basis undone
+        height = max(1, view.winfo_height())
+        found = particle_quads(particles, self.places, native(view._eye), *map(native, look_vectors(view._yaw, view._pitch)),
+                               pixel=2 * math.tan(math.radians(FOV_DEGREES) / 2) / height)
+        if found is None:
+            return
+        gl, sh = view._gl, view._shading
+        if not self.sheet_name:
+            self.sheet_name = _pixels(view, self.sheet.shape[1], self.sheet.shape[0], self.sheet.tobytes())
+            self._sampler(view, self.sheet_name, {view.GL_TEXTURE_MIN_FILTER: view.GL_LINEAR, view.GL_TEXTURE_MAG_FILTER: view.GL_LINEAR})
+        positions, uvs, colours = found
+        base = np.arange(len(positions), dtype=np.uint32)[:, None] * 4
+        tris = (base + np.array([[0, 1, 2, 1, 3, 2]], np.uint32)).ravel()
+        sh.glUseProgram(program)
+        sh.glUniform1i(u["uTex"], 0)
+        self._equation(view, GL_ADD)
+        gl.glDepthMask(0)
+        gl.glBindTexture(view.GL_TEXTURE_2D, self.sheet_name)
+        self._arrays(view, positions, uvs, colours)
+        gl.glDrawElements(view.GL_TRIANGLES, tris.size, view.GL_UNSIGNED_INT, tris.ctypes.data_as(ctypes.c_void_p))
+
+    def release(self, view):
+        """Free the textures; the objects' buffers go with their models."""
+        from nwo.levels.vertex_lit import delete_textures
+        delete_textures(view, [*self.names.values(), self.sheet_name])
+        self.names, self.sheet_name = {}, 0
+
+
+def hidden(view, zone):
+    return any(name.rsplit("/", 1)[-1] == zone for name in view._hidden_zones)
