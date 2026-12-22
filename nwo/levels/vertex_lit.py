@@ -12,12 +12,14 @@ number of its first matrix row (nwo.games.ps2.scene) and the vertex's is gl_Vert
 ``LevelViewport``; the world is its loader's dict(fog, background, sky).
 
 The point lights a level's code makes (nwo.levels.live_effects) are added per vertex as the games light their terrain; their ties,
-shrubs and mobys take one merged light an object instead, so those differ a little.
+shrubs and mobys take one merged light an object instead, so those differ a little. Moving models: nwo.levels.level_motion.
 """
 from __future__ import annotations
 
 import ctypes
 import math
+
+from nwo.levels import level_motion
 
 ROW_WIDTH = 4096
 SOLID = 0.75
@@ -29,12 +31,16 @@ uniform int uLights; uniform vec4 uLightAt[8];   // place, radius
 uniform vec4 uLightColour[8];                    // w: the share faces turned away get, negative
 out vec2 vUV; out vec4 vColour; out float vDepth;
 flat out vec2 vFade;     // an object a running level creates: its own alpha, and whether it adds to the picture
+uniform vec2 uSlide;     // how far the texture has slid
+""" + level_motion.VERTEX + """
 void main() {
-    vec3 p = gl_Vertex.x * aInst0.xyz + gl_Vertex.y * aInst1.xyz + gl_Vertex.z * aInst2.xyz + aInst3.xyz;
+    vec3 model = gl_Vertex.xyz, normal = gl_Normal;
+    if (uMoves > 0) move(int(aInst0.w + 0.5), model, normal);
+    vec3 p = model.x * aInst0.xyz + model.y * aInst1.xyz + model.z * aInst2.xyz + aInst3.xyz;
     int at = int(aInst0.w + 0.5) * uVertices + gl_VertexID;
     vColour = texelFetch(uRows, ivec2(at % 4096, at / 4096), 0) * (255.0 / 128.0);
     if (uLights > 0) {   // the level code's point lights, over the stored light
-        vec3 n = normalize(gl_Normal.x * aInst0.xyz + gl_Normal.y * aInst1.xyz + gl_Normal.z * aInst2.xyz);
+        vec3 n = normalize(normal.x * aInst0.xyz + normal.y * aInst1.xyz + normal.z * aInst2.xyz);
         for (int i = 0; i < uLights; i++) {
             vec3 to = uLightAt[i].xyz - p;
             float far = length(to);
@@ -44,7 +50,7 @@ void main() {
         }
     }
     vFade = vec2(aInst1.w > 0.0 ? aInst1.w : 1.0, aInst2.w);
-    vUV = gl_MultiTexCoord0.xy;
+    vUV = gl_MultiTexCoord0.xy + uSlide;
     vec4 view = gl_ModelViewMatrix * vec4(p, 1.0);
     vDepth = -view.z;
     gl_Position = gl_ProjectionMatrix * view;
@@ -84,7 +90,8 @@ void main() {
 SKY_VERTEX = """
 #version 120
 varying vec2 vUV; varying vec4 vColour;
-void main() { vUV = gl_MultiTexCoord0.xy; vColour = gl_Color; gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex; }
+uniform vec2 uSlide;
+void main() { vUV = gl_MultiTexCoord0.xy + uSlide; vColour = gl_Color; gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex; }
 """
 SKY_FRAGMENT = """
 #version 120
@@ -93,7 +100,7 @@ uniform sampler2D uTex; uniform int uHasTex;
 void main() { gl_FragColor = uHasTex != 0 ? texture2D(uTex, vUV) * vColour : vColour; }
 """
 UNIFORMS = ("uTex", "uRows", "uVertices", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange",
-            "uFogReciprocal", "uFogPlanes", "uBlend", "uLights",
+            "uFogReciprocal", "uFogPlanes", "uBlend", "uLights", "uSlide", *level_motion.UNIFORMS,
             *(f"{name}[{i}]" for name in ("uLightAt", "uLightColour") for i in range(8)))
 GL_COLOR_ARRAY, GL_RGBA, GL_RGBA8, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_REPEAT = 0x8076, 0x1908, 0x8058, 0x2600, 0x812F, 0x2901
 
@@ -155,8 +162,14 @@ def set_fog(view, u):
 def outline_selected(view):
     gl, sh, selected = view._gl, view._shading, view._models.get(view.selected)
     if selected is not None and view._visible_groups(selected):
-        program, u = sh.instanced_program()
-        sh.glUseProgram(program)
+        if selected.get("motion"):
+            program, u = level_motion.pick_program(view)
+            sh.glUniform1f(u["uPickCut"], 0.0)
+            level_motion.bind(view, u, selected)
+            u = dict(uMode=-1, uColor=u["uPickColour"])   # -1: a uniform the program has not
+        else:
+            program, u = sh.instanced_program()
+            sh.glUseProgram(program)
         view._draw_outline(u, selected)
         gl.glPolygonMode(view.GL_FRONT_AND_BACK, view.GL_FILL)
 
@@ -174,6 +187,7 @@ def draw_level(view):
     sh.glUseProgram(program)
     sh.glUniform1i(u["uTex"], 0)
     sh.glUniform1i(u["uRows"], 1)
+    sh.glUniform1i(u["uMotion"], level_motion.UNIT)
     set_fog(view, u)
     lights = view.effects.lights(view) if view.effects else []
     sh.glUniform1i(u["uLights"], len(lights))
@@ -215,15 +229,18 @@ def draw_level(view):
                     sh.glUniform1i(u["uHasTex"], 1 if texture else 0)
                     sh.glUniform1i(u["uOpaque"], 1 if flags.get("opaque") else 0)
                     sh.glUniform1i(u["uBlend"], blend)
+                    slide = (entry or {}).get("slide")   # the clock -> the texture's offset
+                    sh.glUniform2f(u["uSlide"], *(slide(view.game_time()) if slide else (0.0, 0.0)))
                 if rows is not light:
                     rows = light
                     sh.glActiveTexture(view.GL_TEXTURE0 + 1)
                     gl.glBindTexture(view.GL_TEXTURE_2D, light["texture"])
                     sh.glUniform1i(u["uVertices"], light["vertices"])
+                    level_motion.bind(view, u, model)
                 view._draw_span(model, span, instances)
     finally:
         end_blend(view)
-        for unit in (1, 0):
+        for unit in (level_motion.UNIT, 1, 0):
             sh.glActiveTexture(view.GL_TEXTURE0 + unit)
             gl.glBindTexture(view.GL_TEXTURE_2D, 0)
     outline_selected(view)
@@ -253,7 +270,8 @@ def sky_record(view, sky):
             shells.append(dict({k: np.ascontiguousarray(shell[k], np.float32) for k in ("positions", "uvs", "colours")},
                                faces=[(textures[t] if t is not None else 0, np.ascontiguousarray(tris, np.uint32))
                                       for t, tris in shell["faces"].items()],
-                               blend=shell.get("blend", 0), fog=shell.get("fog"), radius=float(np.linalg.norm(shell["positions"], axis=1).max())))
+                               slide=shell.get("slide"), blend=shell.get("blend", 0), fog=shell.get("fog"),
+                               radius=float(np.linalg.norm(shell["positions"], axis=1).max())))
     return dict(textures=textures, shells=shells)
 
 
@@ -264,7 +282,7 @@ def draw_sky(view):
     if view._world_sky is None:
         view._world_sky = sky_record(view, view.world["sky"])
     gl, sh, pointer = view._gl, view._shading, lambda a: a.ctypes.data_as(ctypes.c_void_p)
-    program, u = _program(view, "vertex_sky", SKY_VERTEX, SKY_FRAGMENT, {}, ("uTex", "uHasTex"))
+    program, u = _program(view, "vertex_sky", SKY_VERTEX, SKY_FRAGMENT, {}, ("uTex", "uHasTex", "uSlide"))
     sh.glUseProgram(program)
     sh.glUniform1i(u["uTex"], 0)
     gl.glScalef.argtypes = [ctypes.c_float] * 3
@@ -298,6 +316,7 @@ def draw_sky(view):
             gl.glVertexPointer(3, view.GL_FLOAT, 0, pointer(shell["positions"]))
             gl.glTexCoordPointer(2, view.GL_FLOAT, 0, pointer(shell["uvs"]))
             gl.glColorPointer(4, view.GL_FLOAT, 0, pointer(shell["colours"]))
+            sh.glUniform2f(u["uSlide"], *(shell["slide"](view.game_time()) if shell["slide"] else (0.0, 0.0)))
             for texture, tris in shell["faces"]:
                 gl.glBindTexture(view.GL_TEXTURE_2D, texture)
                 sh.glUniform1i(u["uHasTex"], 1 if texture else 0)

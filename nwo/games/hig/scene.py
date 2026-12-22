@@ -7,18 +7,22 @@ the browser's own entry, so a picked one opens in the Model tab.
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 import struct
 import time
 
 import numpy as np
 
-from nwo.games.hig import bog, gde, hooks
+from nwo.games.hig import anim, bog, gde, hooks, motion
+from nwo.games.hig.clips import clip_files
+from nwo.levels.level_motion import Motion
 from nwo.games.ps2.hooks import material_textures
 from nwo.games.ps2.scene import WRAP, _packed, geometry, groups
 from nwo.games.ps2.source import safe
 
 ZONES = ('terrain', 'ties', 'shrubs', 'mobys')
 BYTE = 128            # the light byte that leaves a texture as it is
+FILES = 4             # animation files of a character looked through for a clip
 SPECK = 5.0           # metres; a smaller sky model is left out
 FOG_SCALE = 2.0       # ``FOG_Update`` of the PS2 executable doubles both distances ...
 FOG_FAR_KEEP = 96 / 255   # ... and leaves this much of the picture at the far one
@@ -62,9 +66,10 @@ def fog(gameplay, psp):
                 far_keep=0.0 if psp else FOG_FAR_KEEP, reciprocal=not psp and near > 0)
 
 
-def shells(part, materials, texture):
+def shells(part, materials, texture, speeds=()):
     """One sky model as the viewer's shells, one per material: the solid ones first, as the games draw them, then from far to
-    near, because the viewer draws a sky without depth. ``texture``: slot -> the texture's number or None."""
+    near, because the viewer draws a sky without depth. ``texture``: slot -> the texture's number or None; ``speeds``: {slot: how fast
+    it slides}."""
     far, rows = np.linalg.norm(part['positions'], axis=1), []
     if far.max() < SPECK:
         return []
@@ -72,7 +77,8 @@ def shells(part, materials, texture):
         away = far[tris].mean(axis=1)
         rows.append((materials[slot]['test'] > 1, -away.mean(), slot, tris[np.argsort(-away)]))
     return [dict(positions=part['positions'], uvs=part['uvs'], colours=part['colours'], faces={texture(slot): tris},
-                 blend=hooks.blend_mode(materials[slot]))
+                 blend=hooks.blend_mode(materials[slot]),
+                 **(dict(slide=motion.slide(speeds[slot])) if slot in speeds else {}))
             for _soft, _away, slot, tris in sorted(rows, key=lambda row: row[:3])]
 
 
@@ -87,7 +93,10 @@ class _Loader:
         self.started, self.level = time.perf_counter(), find_level(source, path)
         self.gameplay = bog.Bog(source._data(self.level['gameplay']))
         self.psp = self.gameplay.version == 58
+        self.agent = str(getattr(source, 'game', '')).startswith('sac')
+        self.box = None   # (low, high) of the level
         self.models, self.materials, self.cache, self.points, self.by_hash = 0, set(), {}, [], {}
+        self.clips = {}   # model path -> (the places of its animation files, those read: (data, clips))
         for row in source.index['models']:
             for number in row['hashes']:
                 self.by_hash.setdefault(number, []).append(row)
@@ -112,13 +121,13 @@ class _Loader:
         return next((row for row in rows if any(r[0] == self.level['file'] for r in row['references'])), rows[0] if rows else None)
 
     def read(self, row):
-        """(finest part, header) of a model, with its normals and textures as the Model tab has them."""
+        """(finest part, header, file) of a model, with its normals and textures as the Model tab has them."""
         reference = next((r for r in row['references'] if r[0] == self.level['file']), row['references'][0])
         data = self.source._data(reference)
         parts, head = gde.parts(data, row['joints'])
         if not parts:
             raise ValueError('no drawn mesh')
-        return parts[0], head
+        return parts[0], head, data
 
     def namer(self, row):
         def name(slot):
@@ -129,7 +138,8 @@ class _Loader:
         """What the viewer blends a material by, for its entry."""
         return dict(hig_effect=hooks.effect(info, texture, material.get('least_alpha', 1.0)))
 
-    def post_materials(self, shape):
+    def post_materials(self, shape, slides):
+        """``slides``: {material path: the clock -> how far its texture has slid}."""
         todo = [m for m in shape['materials'] if m['path'] not in self.materials]
         self.materials.update(m['path'] for m in todo)
         found, entries = {}, self.material_textures(self.source, todo, self.cache)
@@ -139,20 +149,98 @@ class _Loader:
             entry.update(self.blending(info, texture, material))
             if texture is not None:
                 entry['_c'] = dict(texture, sampler=dict(address=[WRAP, WRAP]))
+            if material['path'] in slides:
+                entry['slide'] = slides[material['path']]
             found[material['path']] = entry
         if found:
             self.out.put(('materials', found))
         self.cache.clear()   # each material is posted once
 
-    def post(self, row, light, matrices, zones, actors=None):
+    def clip(self, row, moby):
+        """(key, name, whose choice, the skeleton -> its palette) of what a placed character plays, or None. Secret Agent
+        Clank's level files leave clips out, so the level's own file is asked first and the others after it."""
+        if row['path'] not in self.clips:
+            files = clip_files(self.source.index, row)
+            references = [r for f in files if f['path'].rpartition('/')[0].casefold() == files[0]['path'].rpartition('/')[0].casefold() for r in f['references']]
+            references.sort(key=lambda r: r[0] != self.level['file'])
+            self.clips[row['path']] = references[:FILES], []
+        references, read = self.clips[row['path']]
+        best = None
+        for i, reference in enumerate(references):
+            if i == len(read):   # another level's file takes half a second to unpack, so only when it is needed
+                data = self.source._data(reference)
+                read.append((data, anim.clips(data)))
+            data, clips = read[i]
+            number, whose = motion.start_clip(moby, clips, self.agent)
+            if number is not None and (best is None or whose == motion.DECODED):
+                best = (i, number), clips[number].name, whose, lambda rig, data=data, clip=clips[number]: motion.palette(data, clip, *rig)
+            if best and (whose == motion.DECODED or motion.known(moby, self.agent) is motion.HIDDEN) or all(clip.present for clip in clips):
+                break
+        return best
+
+    def rig(self, row, data):
+        """What a clip's palette is made with."""
+        return anim.rest(data), gde.skeleton(data)
+
+    def moving(self, row, part, data, things, count):
+        """(Motion or None, {instance: its part in the pose it starts in}, {instance: a note}) of a model's placed objects,
+        ``count`` instances with those that stand still."""
+        poses, notes, shown, moves = {}, {}, {}, None
+        for i, thing in things.items():
+            try:
+                track = motion.track(self.gameplay, thing, self.agent) if thing is not None else None
+            except _ERRORS as error:
+                self.error(row['path'], error)
+                continue
+            if track is not None:
+                moves = moves or Motion(part, count, row['joints'])
+                moves.track(i, *track)
+        if part.get('joints') is None or not row['joints']:
+            return moves, poses, notes
+        rig = self.rig(row, data)
+        for i, thing in things.items():
+            try:
+                found = self.clip(row, thing)
+                if found is None:
+                    continue
+                key, name, whose, pose = found
+                moves = moves or Motion(part, count, row['joints'])
+                if key not in moves.clips:
+                    moves.clip(key, pose(rig), anim.RATE)
+                    shown[key] = dict(part, **dict(zip(('positions', 'normals'), moves.posed(key))))
+            except _ERRORS as error:
+                self.error(row['path'], error)
+                continue
+            moves.play(i, key, motion.spread(thing) if thing else 0.0)
+            moves.speed(i, motion.SPEEDS.get(thing.kind, 1.0) if thing else 1.0)
+            poses[i] = shown[key]
+            if thing:
+                notes[i] = f'plays {name} ({whose})'
+        return moves, poses, notes
+
+    def post(self, row, light, matrices, zones, actors=None, things=None, sea=None):
         """Post a model with its instances. ``light(part, head, i)``: the colour bytes of instance i; ``zones``: a zone name per
-        instance; ``actors``: {instance: its actor record}, for those that are mobys."""
-        part, head = self.read(row)
-        shape = geometry([part], self.namer(row))
+        instance; ``actors``: {instance: its actor record}, for those that are mobys; ``things``: the mobys; ``sea``: the one whose
+        tiles these are."""
+        part, head, data = self.read(row)
+        slides = {self.source.material_path(row, slot): motion.slide(speed) for slot, speed in motion.scrolls(data).items()} if data else {}
+        moves, poses, notes = self.moving(row, part, data, things or {}, len(matrices))
+        if sea is not None:
+            moves = Motion(dict(part, joints=None), len(matrices))
+            moves.track(slice(None), *motion.sea_swell(self.gameplay, sea))
+            slides = {self.source.material_path(row, slot): motion.sea_offset for slot in part['faces']}
+        shape = geometry([poses[min(poses)] if poses else part], self.namer(row))
         shape['keep_shape'] = self.sorts
+        shape['instance_colours'] = np.stack([light(poses.get(i, part), head, i) for i in range(len(matrices))])
+        alphas = dict(colours=shape['instance_colours'].min(axis=0) / BYTE)   # the sea's is not in its file
         for slot, material in ((s, m) for s in part['faces'] for m in shape['materials'] if m['path'] == self.source.material_path(row, s)):
-            material['least_alpha'] = gde.least_alpha(part, slot)
-        shape['instance_colours'] = np.stack([light(part, head, i) for i in range(len(matrices))])
+            material['least_alpha'] = gde.least_alpha(dict(part, **alphas), slot)
+        if moves is not None:
+            low, high = moves.bounds()
+            shape.update(motion=moves.packed(), bounds=(low.tolist(), high.tolist()),
+                         radius=float(np.linalg.norm(np.maximum(np.abs(low), np.abs(high)))))
+        for i, note in notes.items():
+            actors[i]['actor_path'] += f' · {note}'
         packed, flips, _all = groups(np.stack(matrices))
         actors, numbers = actors or {}, np.arange(len(packed))
         moby = np.isin(numbers, list(actors))
@@ -166,7 +254,7 @@ class _Loader:
             records = [dict(actors[i], zone=self.zone('mobys'), model=row['path'], matrix_rows=packed[i].reshape(4, 4).tolist(),
                             group_key=(bool(flips[i]), ()), drawn=True) for i in numbers[moby].tolist()]
             self.out.put(('actors', self.zone('mobys'), row['path'], split(moby), records))
-        self.post_materials(shape)
+        self.post_materials(shape, slides)
         self.models += 1
 
     def terrain(self):
@@ -177,7 +265,7 @@ class _Loader:
                 continue
             def light(part, head, _i):
                 return vertex_light(part, head['kind'], head['materials'], None, 0, ())
-            part, _head = self.read(row)
+            part, _head, _data = self.read(row)
             self.points.append(part['positions'][::7])
             self.post(row, light, [np.eye(4)], ['terrain'])
 
@@ -201,15 +289,23 @@ class _Loader:
                 else:
                     lost[zone, f'placed, but the mesh of {row["path"]} is not decoded'] += 1
             else:
-                by_model.setdefault(row['path'], (row, []))[1].append((zone, thing))
+                things = [thing]
+                if zone == 'mobys' and thing.kind == motion.SEA and thing.data:
+                    here = thing.matrix[3, :3]
+                    things = [replace(thing, matrix=m) for m in motion.sea_tiles(here[1], *(self.box or (here, here)))]
+                by_model.setdefault(row['path'], (row, []))[1].extend((zone, thing) for thing in things)
         for (zone, why), count in lost.items():
             self.error(self.zone(zone), f'{count} {why}')
         for row, things in sorted(by_model.values(), key=lambda item: -len(item[1])):
             if self.cancel.is_set():
                 return None
 
+            sea = next((thing for zone, thing in things if zone == 'mobys' and thing.kind == motion.SEA and thing.data), None)
+
             def light(part, head, i):
                 zone, thing = things[i]
+                if sea is not None:
+                    return np.tile(np.array(motion.SEA_COLOUR, np.uint8), (len(part['positions']), 1))
                 if zone != 'mobys':
                     if thing.ambient == bog.UNLIT and not thing.lights:
                         return np.clip(np.rint(part['colours'] * BYTE), 0, 255).astype(np.uint8)
@@ -221,12 +317,13 @@ class _Loader:
                               actor_path=f'class 0x{thing.kind:08X}')
                       for i, (zone, thing) in enumerate(things) if zone == 'mobys'}
             try:
-                self.post(row, light, [thing.matrix for _zone, thing in things], [zone for zone, _thing in things], actors)
+                self.post(row, light, [thing.matrix for _zone, thing in things], [zone for zone, _thing in things], actors,
+                          {i: thing for i, (zone, thing) in enumerate(things) if zone == 'mobys'}, sea)
             except _ERRORS as error:
                 self.error(row['path'], error)
                 reasons[f'{row["path"]} does not decode: {error}'] += len(actors)
                 continue
-            drawn += len(actors)
+            drawn += len({actor['id'] for actor in actors.values()})
         count = sum(zone == 'mobys' for zone, _thing in placed)
         return dict(placed=count, resolved=drawn, unresolved=count - drawn, skipped_skinned=0, reasons=dict(reasons), duplicates=[])
 
@@ -244,8 +341,8 @@ class _Loader:
         for reference in self.level['skies']:
             row = next((r for r in self.source.index['models'] if reference in r['references']), None)
             if row is not None and row['drawn']:
-                part, head = self.read(row)
-                found += shells(part, head['materials'], lambda slot, row=row: texture(row, slot))
+                part, head, data = self.read(row)
+                found += shells(part, head['materials'], lambda slot, row=row: texture(row, slot), motion.scrolls(data))
         return dict(textures=pictures, shells=found, repeat=True) if found else None
 
     def run(self):
@@ -276,7 +373,8 @@ class _Loader:
         if placed:   # some levels have next to no ground of their own
             self.points.append(np.array([thing.matrix[3, :3] for _zone, thing in placed]))
         if self.points:   # frame the level while the rest loads
-            out.put(('bounds', core_bounds(np.concatenate(self.points))))
+            self.box = core_bounds(np.concatenate(self.points))
+            out.put(('bounds', self.box))
         summary = self.objects(placed)
         if self.cancel.is_set():
             return

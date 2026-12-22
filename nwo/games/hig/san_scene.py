@@ -9,7 +9,7 @@ import time
 
 import numpy as np
 
-from nwo.games.hig import bog, san, san_anim, san_hooks, san_level, scene
+from nwo.games.hig import bog, motion, san, san_anim, san_hooks, san_level, scene
 from nwo.games.ps2 import anim
 from nwo.games.ps2.scene import _ERRORS as _PS2_ERRORS
 
@@ -32,16 +32,12 @@ class _Solid:
         return pixels
 
 
-def first_pose(part, model, data):
-    """A skinned part in the first frame of a clip, as the PS2 games' levels show theirs; a bind pose has its arms spread."""
-    q, t, s = san_anim.pose(data, san_anim.read(data), model.bones, san_anim.rest(model.bones))
-    binds = np.stack([bone.matrix.T for bone in model.bones])
-    skin = anim.worlds(q[:1], t[:1], s[:1], [bone.parent for bone in model.bones])[0] @ np.linalg.inv(binds)
-    if not np.isfinite(skin).all():
-        raise ValueError('its first pose is not finite')
-    blend = np.einsum('vk,vkij->vij', part['weights'] / 256.0, skin[part['joints']])
-    return dict(part, positions=np.einsum('vij,vj->vi', blend[:, :3, :3], part['positions']) + blend[:, :3, 3],
-                normals=np.einsum('vij,vj->vi', blend[:, :3, :3], part['normals']))
+class _Clip:
+    """A row of the index as ``motion.start_clip`` asks for it."""
+    present = True
+
+    def __init__(self, row):
+        self.name, self.loops, self.row = row['name'], bool(row['loops']), row
 
 
 def haze(fog):
@@ -64,7 +60,7 @@ class _Loader(scene._Loader):
         self.names = {kind: names[0] for kind, names in self.level['forms'].items() if names and names[0]}
 
     def read(self, row):
-        """(finest level of detail in its first pose, None) of a model; ``self.lit`` notes which vertices the level's light falls on."""
+        """(finest level of detail, None, None) of a model; ``self.lit`` notes which vertices the level's light falls on."""
         reference = next((r for r in row['references'] if r[0] == self.level['file']), row['references'][0])
         cooked, model = self.source.scene_model(reference)
         parts, levels = san_hooks.parts(cooked, model)
@@ -77,14 +73,38 @@ class _Loader(scene._Loader):
         keys = ('positions', 'normals', 'uvs', 'colours', 'baked', *(('joints', 'weights') if rows[0]['joints'] is not None else ()))
         part = dict({key: np.concatenate([own[key] for own in rows]) for key in keys},
                     faces={slot: np.concatenate(tris) for slot, tris in faces.items()})
-        clips = self.source.clip_rows(row) if model.bones else ()
-        if clips and 'joints' in part:
-            part = first_pose(part, model, self.source._data(clips[0]['reference']))
         self.lit[row['path']] = ~part['baked']
         for slot, tris in part['faces'].items():
             if not row['materials'][slot]['flags'] & san.LIT:
                 self.lit[row['path']][tris.reshape(-1)] = False
-        return part, None
+        return part, None, None
+
+    def rig(self, row, _data):
+        """(bones, their rest pose, inverse binds) of a skinned model."""
+        reference = next((r for r in row['references'] if r[0] == self.level['file']), row['references'][0])
+        bones = self.source.scene_model(reference)[1].bones
+        return bones, san_anim.rest(bones), np.linalg.inv(np.stack([bone.matrix.T for bone in bones]))
+
+    def clip(self, row, moby):
+        """As ``scene._Loader.clip``. A scene's own character (``moby`` None) stands in the first frame of its first clip."""
+        rows = [_Clip(r) for r in self.source.clip_rows(row)]
+        if not rows:
+            return None
+        number, whose = (0, motion.CHOICE) if moby is None else motion.start_clip(moby, rows, self.agent)
+        if number is None:
+            number, moby = 0, None
+        chosen = rows[number]
+
+        def palette(rig):
+            bones, rest, inverse = rig
+            data = self.source._data(chosen.row['reference'])
+            turns = san_anim.pose(data, san_anim.read(data), bones, rest)
+            keep = slice(1) if moby is None else slice(None) if chosen.loops else slice(-1, None)
+            found = anim.worlds(*(part[keep] for part in turns), [bone.parent for bone in bones]) @ inverse
+            if not np.isfinite(found).all():
+                raise ValueError(f'{chosen.name} is not finite')
+            return found[:, :, :3]
+        return (number, moby is None), chosen.name, whose, palette
 
     def colours(self, row, part, matrix):
         """(V, 4) bytes: the vertex colours the scene stores, or the level's light on the models that store normals."""
@@ -130,7 +150,7 @@ class _Loader(scene._Loader):
                 pictures.append(_Solid(picture) if key[1] else picture)
             return numbers[key]
         for row, instance in sorted(placed, key=lambda item: item[1].order):
-            part, _head = self.read(row)
+            part, _head, _data = self.read(row)
             positions = part['positions'] @ instance.matrix[:3, :3] + instance.matrix[3, :3]
             for slot, tris in part['faces'].items():
                 found.append(dict(positions=positions, uvs=part['uvs'], colours=part['colours'], faces={texture(row, slot): tris},
@@ -140,7 +160,7 @@ class _Loader(scene._Loader):
         return dict(textures=pictures, shells=found, repeat=True) if found else None
 
     def group(self, placed):
-        """Post [(row, zone, matrix, actor record or None)], a model at a time."""
+        """Post [(row, zone, matrix, actor record or None, moby or None)], a model at a time."""
         by_model = {}
         for item in placed:
             by_model.setdefault(item[0]['path'], []).append(item)
@@ -151,7 +171,7 @@ class _Loader(scene._Loader):
             row, actors = items[0][0], {i: item[3] for i, item in enumerate(items) if item[3]}
             try:
                 self.post(row, lambda part, _head, i, row=row, items=items: self.colours(row, part, items[i][2]),
-                          [item[2] for item in items], [item[1] for item in items], actors)
+                          [item[2] for item in items], [item[1] for item in items], actors, {i: item[4] for i, item in enumerate(items)})
                 drawn += len(actors)
             except _ERRORS as error:
                 self.error(row['path'], error)
@@ -159,7 +179,7 @@ class _Loader(scene._Loader):
         return drawn, lost
 
     def mobys(self):
-        """([(row, zone, matrix, record)] of the mobys with a model, how many are placed, why others are left out)."""
+        """([(row, zone, matrix, record, moby)] of the mobys with a model, how many are placed, why others are left out)."""
         found, count, reasons = [], 0, Counter()
         for moby in self.gameplay.mobys():
             if not moby.placed:
@@ -169,7 +189,7 @@ class _Loader(scene._Loader):
             name = names[moby.choice] if moby.choice < len(names) else ''
             row = self.entry(san.name_hash(name)) if name else None
             if row is not None and row['drawn']:
-                found.append((row, 'mobys', moby.matrix, dict(name=name, id=f'moby {moby.number}', actor_path=f'class 0x{moby.kind:08X}')))
+                found.append((row, 'mobys', moby.matrix, dict(name=name, id=f'moby {moby.number}', actor_path=f'class 0x{moby.kind:08X}'), moby))
             elif name:
                 reasons['the level\'s scenes hold no model of that name'] += 1
             elif moby.model:
@@ -196,7 +216,7 @@ class _Loader(scene._Loader):
             self.error('sky', error)
         behind = 1 - fog['planes'][1] ** fog['planes'][0] if fog else 0.0   # the planes also cover what nothing is drawn on
         out.put(('world', dict(background=tuple(c * behind for c in fog['colour']) if fog else (0.0, 0.0, 0.0), fog=fog, sky=sky)))
-        placed = [(row, 'scenery', instance.matrix, None) for row, instance in scenery]
+        placed = [(row, 'scenery', instance.matrix, None, None) for row, instance in scenery]
         mobys, count, reasons = self.mobys() if self.wanted('mobys') else ([], 0, Counter())
         zones = [name for name in ZONES if self.wanted(name)]
         out.put(('zones', [self.zone(name) for name in zones]))

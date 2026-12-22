@@ -443,8 +443,9 @@ def level_fragment():
 def level_vertex():
     from nwo.levels.vertex_lit import VERTEX
     text = _swap(VERTEX, "out vec2 vUV;", "out vec2 vUV; out vec3 vNormal;")
-    return _swap(text, "    vUV = gl_MultiTexCoord0.xy;", "    vUV = gl_MultiTexCoord0.xy;\n    vNormal = mat3(gl_ModelViewMatrix)"
-                 " * (gl_Normal.x * aInst0.xyz + gl_Normal.y * aInst1.xyz + gl_Normal.z * aInst2.xyz);")
+    # ``normal`` is the moved one (nwo.levels.level_motion)
+    return _swap(text, "    vUV = gl_MultiTexCoord0.xy + uSlide;", "    vUV = gl_MultiTexCoord0.xy + uSlide;\n    vNormal ="
+                 " mat3(gl_ModelViewMatrix) * (normal.x * aInst0.xyz + normal.y * aInst1.xyz + normal.z * aInst2.xyz);")
 
 
 def level_shape(geometry):
@@ -467,7 +468,9 @@ def _placed(view, model, groups):
 
 
 def _later(view, axis):
-    """[(stage, -depth, item, effect, instance rows)] of what is see-through, added or subtracted, in drawing order."""
+    """[(stage, -depth, item, effect, instance rows, track)] of what is see-through, added or subtracted, in drawing order; the
+    track is where a moving object is now, or None. A clip's pose is taken as its first frame."""
+    from nwo.levels.level_motion import track_matrix
     out = []
     for item in view._draw_list:
         key, model, (first, count), groups = item
@@ -479,8 +482,13 @@ def _later(view, axis):
         if first not in middles:
             middles[first] = points[faces[first:first + count].reshape(-1)].mean(axis=0)
         rows = _placed(view, model, groups)
-        far = (middles[first] @ rows[:, :3, :3] + rows[:, 3, :3]) @ axis[:3]
-        out += [(effect["stage"], -d, item, effect, row) for d, row in zip(far.tolist(), rows)]
+        if not len(rows):
+            continue
+        moving = (model.get("motion") or {}).get("tracks")   # asking for the time keeps the clock running
+        tracks = [track_matrix(model["motion"], int(row[0, 3] + 0.5), view.game_time()) if moving else None for row in rows]
+        at = np.array([middles[first] if t is None else t[:, :3] @ middles[first] + t[:, 3] for t in tracks])
+        far = (np.einsum("ni,nij->nj", at, rows[:, :3, :3]) + rows[:, 3, :3]) @ axis[:3]
+        out += [(effect["stage"], -d, item, effect, row, track) for d, row, track in zip(far.tolist(), rows, tracks)]
     return sorted(out, key=lambda row: row[:2])
 
 
@@ -503,7 +511,7 @@ def _own_vao(view, model):
 
 def draw_level(view):
     """``levels.vertex_lit.draw_level`` for a level of these games."""
-    from nwo.levels import vertex_lit
+    from nwo.levels import level_motion, vertex_lit
     from nwo.viewer.shading import INSTANCE_ATTRIBUTES
     gl, sh, ext = view._gl, view._shading, view._ext
     rows_at = [INSTANCE_ATTRIBUTES[f"aInst{i}"] for i in range(4)]
@@ -515,6 +523,7 @@ def draw_level(view):
     sh.glUseProgram(program)
     sh.glUniform1i(u["uTex"], 0)
     sh.glUniform1i(u["uRows"], 1)
+    sh.glUniform1i(u["uMotion"], level_motion.UNIT)
     sh.glUniform1i(u["uLights"], 0)
     vertex_lit.set_fog(view, u)
     view._begin_attributes()
@@ -528,7 +537,9 @@ def draw_level(view):
     def bind(key, model, effect, solid):
         if bound[0] != (key, solid):
             bound[0] = key, solid
-            texture = (view._materials.get(key[0]) or {}).get("_c")
+            entry = view._materials.get(key[0]) or {}
+            texture, slide = entry.get("_c"), entry.get("slide")
+            sh.glUniform2f(u["uSlide"], *(slide(view.game_time()) if slide else (0.0, 0.0)))
             sh.glActiveTexture(view.GL_TEXTURE0)
             gl.glBindTexture(view.GL_TEXTURE_2D, texture[0] if texture else 0)
             sh.glUniform1i(u["uHasTex"], 1 if texture else 0)
@@ -538,6 +549,7 @@ def draw_level(view):
             sh.glActiveTexture(view.GL_TEXTURE0 + 1)
             gl.glBindTexture(view.GL_TEXTURE_2D, model["rows"]["texture"])
             sh.glUniform1i(u["uVertices"], model["rows"]["vertices"])
+            level_motion.bind(view, u, model)
     try:
         for key, model, span, instances in view._draw_list:
             if model.get("rows") is not None and not effects[key]["blend"]:
@@ -545,7 +557,7 @@ def draw_level(view):
                 view._draw_span(model, span, instances)
         axis, state = view_axis(view), None
         gl.glEnable(view.GL_BLEND)
-        for _stage, _far, (key, model, (first, count), _groups), effect, rows in _later(view, axis):
+        for _stage, _far, (key, model, (first, count), _groups), effect, rows, track in _later(view, axis):
             bind(key, model, effect, False)
             if state != (effect["blend"], effect["sorted"]):
                 state = effect["blend"], effect["sorted"]
@@ -562,7 +574,8 @@ def draw_level(view):
             if effect["sorted"]:
                 points, faces = model["effect_shape"]
                 tris = faces[first:first + count]
-                order = np.ascontiguousarray(tris[far_first(points[tris].mean(axis=1), rows[:3, :3] @ axis[:3])])
+                toward = rows[:3, :3] @ axis[:3]
+                order = np.ascontiguousarray(tris[far_first(points[tris].mean(axis=1), toward if track is None else track[:, :3].T @ toward)])
                 ext["glBindBuffer"](view.GL_ELEMENT_ARRAY_BUFFER, 0)
                 gl.glDrawElements(view.GL_TRIANGLES, order.size, view.GL_UNSIGNED_INT, order.ctypes.data_as(ctypes.c_void_p))
             else:
@@ -570,7 +583,7 @@ def draw_level(view):
                 gl.glDrawElements(view.GL_TRIANGLES, count * 3, view.GL_UNSIGNED_INT, ctypes.c_void_p(first * 12))
     finally:
         end_blend(view)
-        for unit in (1, 0):
+        for unit in (level_motion.UNIT, 1, 0):
             sh.glActiveTexture(view.GL_TEXTURE0 + unit)
             gl.glBindTexture(view.GL_TEXTURE_2D, 0)
     if frame:

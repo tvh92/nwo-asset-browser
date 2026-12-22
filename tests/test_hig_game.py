@@ -199,7 +199,7 @@ class ModelTests(unittest.TestCase):
         vertex, fragment = hig_effects.model_sources()
         self.assertIn('vEffectColour =', vertex)
         self.assertIn('materialOutput(color.rgb)', fragment)
-        self.assertIn('vNormal =', hig_effects.level_vertex())
+        self.assertIn('* (normal.x * aInst0.xyz', hig_effects.level_vertex())   # the moved normal, not the stored one
         self.assertIn('vec3 fogged(', hig_effects.level_fragment())
         self.assertIn('gl_FragDepth', hig_effects.quad_fragment('show'))
 
