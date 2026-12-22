@@ -5,7 +5,8 @@
     blender --background --factory-startup --python blender_convert.py -- --validate file.blend
 
 ``--materials`` (nwo.games.rcra.blender_export) replaces each named imported material with the game's translated
-material (nwo.export.rcra_blender) before any file is written, and draws fur shells in the .blend only
+material (nwo.export.rcra_blender; Tools of Destruction's in the .blend only, nwo.export.luna_blender) before any file is
+written, and draws fur shells in the .blend only
 (build_fur_shells, after FBX and USD are written; the .blend's Cycles transparent bounces are raised to cross them). ``--validate`` reopens a written .blend and checks
 every translated material (its surface group, the BRDF group and its images) and, in a file that records the shared
 review lighting, that lighting (scene_defaults.check_shared_lighting); it exits non-zero on a problem.
@@ -47,10 +48,14 @@ args.add_argument('--clips')   # the GLB's clips (name, kind, fps, frames), laid
 args = args.parse_args(sys.argv[sys.argv.index('--') + 1:])
 
 if args.validate:
+    from nwo.export import luna_blender
     from nwo.export.rcra_blender import translated as is_translated, validate_material
     bpy.ops.wm.open_mainfile(filepath=args.validate)
     translated = [m for m in bpy.data.materials if is_translated(m)]
     problems = [p for m in translated for p in validate_material(m)]
+    own = [m for m in bpy.data.materials if luna_blender.translated(m)]     # Tools of Destruction
+    problems += [p for m in own for p in luna_blender.validate_material(m)]
+    translated += own
     if 'shared_lighting' in bpy.context.scene:
         from nwo.pipeline.scene_defaults import check_shared_lighting
         problems += check_shared_lighting(bpy.context.scene)
@@ -83,12 +88,17 @@ for action in actions:
     action.use_fake_user = True   # every clip stays in the file, not only the active one
 
 entries = None
+ps3_entries = None   # Tools of Destruction's recipes, for the .blend only
 additive = False   # a translated additive material: the scene carries its light as coverage (nwo.export.rcra_coverage)
 if args.materials:
     import json
+    document = json.loads(Path(args.materials).read_text(encoding='utf-8'))
+    if document['schema'].startswith('nwo-ps3'):
+        ps3_entries = document['materials']
+if args.materials and ps3_entries is None:
     from nwo.export.rcra_blender import (TANGENT_FRAME, VERTEX_COLOUR, apply_recipe, build_fur_shells, store_tangent_frame,
                                          store_vertex_colour)
-    entries = json.loads(Path(args.materials).read_text(encoding='utf-8'))['materials']
+    entries = document['materials']
     users = {}
     for mesh in bpy.data.meshes:   # the decoded tangent as coordinates in the UV0 frame, before any material reads it
         store_tangent_frame(mesh)
@@ -122,15 +132,22 @@ if args.fbx:
 if args.usd:
     bpy.ops.wm.usd_export(filepath=args.usd, export_textures_mode='NEW', export_animation=bool(actions))
     print('EXPORTED', args.usd, flush=True)
+if args.blend and ps3_entries is not None:
+    # After FBX and USD, which cannot hold node arithmetic and keep the maps baked from the same programs.
+    from nwo.export.luna_blender import apply_materials
+    for name in apply_materials(ps3_entries):
+        additive = additive or ps3_entries[name]['blend'] == 'additive'
+        print('TRANSLATED', name, flush=True)
 if args.blend:
     from nwo.pipeline import scene_defaults
     scene = bpy.context.scene
     # Plain scene/render defaults only, unless --scene: then the shared-lighting world and the OptiX device setup too.
     scene_defaults.apply_new_scene_defaults(scene, configure_world=args.scene, configure_gpu=args.scene)
     # Fur shells go into the .blend only, after FBX and USD are written: those formats keep no coverage alpha.
-    if entries:
+    if entries or ps3_entries:
         from nwo.export.rcra_blender import raise_transparent_bounces
-        build_fur_shells(entries)
+        if entries:
+            build_fur_shells(entries)
         raise_transparent_bounces(scene, bpy.data.materials)
     for obj in bpy.data.objects:   # rigs stay in the file (they drive the clips) but start hidden, as the pipeline's skeletons do
         if obj.type == 'ARMATURE':

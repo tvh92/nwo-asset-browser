@@ -299,6 +299,18 @@ def _program_receipt(source, path, moby=True):
 def _executable_receipt(source, path, kind):
     from nwo.games.luna import programs
     from nwo.viewer import luna_tod
+    found = _executable_inputs(source, path, kind)
+    if found is None:
+        return None
+    program, constants, layouts = found
+    return luna_tod.receipt(programs.translate(program), constants, layouts, kind)
+
+
+def _executable_inputs(source, path, kind):
+    """(parsed program, material.shader_constants, {unit: layout} of its bound textures) of a Tools of Destruction material,
+    or None without the decrypted executable or a program for its features."""
+    from nwo.games.luna import programs
+    from nwo.viewer import luna_tod
     table = source.executable_programs()
     if table is None:
         return None
@@ -308,13 +320,13 @@ def _executable_receipt(source, path, kind):
     program = table.program(constants['features'], constants['mode'] != 0, kind)
     if program is None:
         return None
-    translated = programs.translate(program)
+    units = programs.translate(program)['units']
     refs, layouts = materials_mod.record(main, index)['textures'], {}
     for unit, slot in luna_tod.SLOT_OF_UNIT.items():
-        if unit in translated['units'] and refs[slot] and not (unit == 2 and luna_tod.default_mask(constants, kind)):
+        if unit in units and refs[slot] and not (unit == 2 and luna_tod.default_mask(constants, kind)):
             address, = main.unpack('I', refs[slot] + 8)
             layouts[unit] = dict(biased=(address >> 12) & 0xF == 1, gamma=[bool(address >> (20 + k) & 1) for k in range(3)])
-    return luna_tod.receipt(translated, constants, layouts, kind)
+    return program, constants, layouts
 
 
 def _program_textures(source, receipt, info, cache, hd):
@@ -440,8 +452,25 @@ def effect_preview(source, data, source_path=''):
 
 # -- export ----------------------------------------------------------------------------------------------
 
+def blender_materials(source, materials, folder):
+    from nwo.games.luna.blender_export import blender_materials as build
+    return build(source, materials, folder)
+
+
+def _baked_maps(source, material, cache, map_cache):
+    from nwo.games.luna.blender_export import baked_maps
+    key = (material['path'], material.get('model_kind'), 'luna program')
+    entry = map_cache.get(key) if map_cache is not None else None
+    if entry is None:
+        entry = baked_maps(source, material, cache)
+        if map_cache is not None and entry is not None:
+            map_cache.put(key, entry)
+    return entry
+
+
 def material_maps(source, material, cache, map_cache=None):
-    """export.models.material_maps's dict: the albedo (as sRGB) as base colour and the normal map, fully rough and
+    """export.models.material_maps's dict: maps baked from the game's own program where its executable can be read
+    (blender_export.baked_maps), else the albedo (as sRGB) as base colour and the normal map, fully rough and
     non-metallic, opaque."""
     from nwo.export.models import _convert_maps, material_name
     out = dict(name=material_name(material, material.get('index', 0)), base=None, mr=None, normal=None, emissive=None,
@@ -456,6 +485,13 @@ def material_maps(source, material, cache, map_cache=None):
         out['notes'].append(f'material unreadable: {error}')
         out['base_factor'] = [0.5, 0.5, 0.5]
         return out
+    try:
+        baked = _baked_maps(source, material, cache, map_cache)
+    except (KeyError, IndexError, ValueError) as error:
+        baked = None
+        out['notes'].append(f'the game\'s own shader is not carried: {error}')
+    if baked is not None:
+        return dict(out, **dict(baked, notes=out['notes'] + baked['notes']))
     tex = {}
     for slot, role in materials_mod.PREVIEW_ROLES.items():
         path = info['texture_paths'].get(slot)
@@ -468,6 +504,8 @@ def material_maps(source, material, cache, map_cache=None):
     entry = map_cache.get(key) if map_cache is not None else None
     if entry is None:
         entry = _convert_maps(tex.get('_c'), None, tex.get('_n'), {})
+        if source.engine != 'new' and entry['normal'] is not None:     # green points down the rows, in glTF up them
+            entry['normal'][..., 1] = 255 - entry['normal'][..., 1]
         entry['png'] = {}
         if map_cache is not None:
             map_cache.put(key, entry)

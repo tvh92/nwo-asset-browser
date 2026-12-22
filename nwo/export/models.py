@@ -527,6 +527,38 @@ TANGENT_ATTRIBUTE = '_RCRA_TANGENT'
 # pairing of custom attributes is harmless while both share one accessor type (VEC4 float), which the empty arrays it
 # starts from depend on. nwo.export.rcra_blender.store_vertex_colour squares it into the material's TEXCOORD4.
 COLOUR_ATTRIBUTE = '_RCRA_COLOUR'
+# A Tools of Destruction tie's baked light multiplier (0 to 2) and alpha per vertex, then ones, where they vary: read by the
+# translated Blender materials (nwo.export.luna_blender). Other readers get it as COLOR_0, which multiplies the base colour in
+# linear light: the multiplier (of display values) to the power 2.2, at most 1.
+VERTEX_LIGHT_ATTRIBUTE = '_NWO_VERTEX_LIGHT'
+VERTEX_LIGHT_NEUTRAL = 0.98     # at or above this everywhere, the light is the stored neutral value (16511) and is left out
+
+
+def vertex_light(mesh, count):
+    """(n, 4) float32 multiplier, alpha, 1, 1 of a mesh whose baked vertex light varies, else None."""
+    light = mesh.get('vertex_light')
+    if light is None or len(light) != count:
+        return None
+    light = np.array(light, np.float32)
+    light[:, 0] *= 2.0
+    neutral = light[:, :2].min() >= VERTEX_LIGHT_NEUTRAL and light[:, 0].max() <= 2.0 - VERTEX_LIGHT_NEUTRAL
+    return None if neutral else light
+
+
+def share_vertex_light(parts):
+    """Give every part the neutral light once one part's varies: Blender's importer joins a model's parts into one mesh and
+    fills an attribute some of them lack with 0, which is black."""
+    if any(p['arrays']['light'] is not None for p in parts):
+        for arrays in (p['arrays'] for p in parts):
+            if arrays['light'] is None:
+                arrays['light'] = np.ones((len(arrays['positions']), 4), np.float32)
+
+
+def light_colours(light):
+    """COLOR_0 of ``vertex_light``."""
+    out = np.repeat(np.clip(light[:, :1], 0.0, 1.0) ** 2.2, 4, axis=1)
+    out[:, 3] = np.clip(light[:, 1], 0.0, 1.0)
+    return out
 
 
 def _unit_normals(normals):
@@ -578,7 +610,8 @@ def mesh_arrays(mesh, joint_count, colours=False):
     if colours and mesh.get('colors') is not None and len(mesh['colors']) == len(positions):
         vertex_colours = np.asarray(mesh['colors'], np.float32).reshape(-1, 4)
     return dict(positions=positions, normals=normals, uvs=uvs, triangles=triangles, skin=skin, stored=stored,
-                tangents=tangents, tangent_w=tangent_w, morphs=morphs, colours=vertex_colours)
+                tangents=tangents, tangent_w=tangent_w, morphs=morphs, colours=vertex_colours,
+                light=vertex_light(mesh, len(positions)))
 
 
 def _quat_from_matrix(m):
@@ -1082,6 +1115,7 @@ class ModelExporter:
             parts.append(dict(name=f"{stem}_mesh{mesh['index']:02d}", material=material,
                               arrays=mesh_arrays(mesh, joint_count, colours=decoded.get('game') == 'rcra'),
                               mesh_index=mesh['index']))
+        share_vertex_light(parts)
         baked = []
         if options.vertex_animation and decoded.get('vertex_motion') is not None:
             baked = vertex_frames(decoded['vertex_motion'], parts)
@@ -1362,6 +1396,9 @@ class ModelExporter:
                 attributes[TANGENT_ATTRIBUTE] = g.accessor(np.column_stack((a['tangents'], a['tangent_w'])), 'VEC4', 34962)
             if a.get('colours') is not None:
                 attributes[COLOUR_ATTRIBUTE] = g.accessor(a['colours'].astype(np.float32), 'VEC4', 34962)
+            if a.get('light') is not None:
+                attributes[VERTEX_LIGHT_ATTRIBUTE] = g.accessor(a['light'], 'VEC4', 34962)
+                attributes['COLOR_0'] = g.accessor(light_colours(a['light']), 'VEC4', 34962)
             if skinned:
                 skin = a['skin']
                 for s in range(skin['sets']):

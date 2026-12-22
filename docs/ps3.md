@@ -203,12 +203,12 @@ Over Cobalia's 1,479 textures: 823 DXT1, 618 DXT5, 28 A8R8G8B8, 5 G8B8, 3 B8, 1 
 
 The texture references are `main.dat` offsets of 0x5200 records (0: none). ReLunacy read the blend behind each mode from a new-engine executable; it is not confirmed for ToD.
 
-The old engine's fragment programs are in its executable, not the level files. Where they are not available ([below](#tools-of-destructions-shaders)), and in every export, materials are a labelled preview:
+The old engine's fragment programs are in its executable, not the level files. Where they are not available ([below](#tools-of-destructions-shaders)), in the 3D view and in exports, materials are a labelled preview:
 
 - The albedo as base colour and the normal map; no gloss, reflection, parallax, detail map, baked light or blending.
 - The albedo is read as sRGB. ToD lights in gamma space (its samplers decode no sRGB), so this shows the texture as stored. The normal map's green points down the texture's rows: over Tools of Destruction's parallax materials, whose mask map holds a height, it runs against the height's row gradient in 244 of 263 clear cases.
 - Every material's rule names its mode, features and textures.
-- Exports are opaque, fully rough and non-metallic, with the same note.
+- Exports are opaque, fully rough and non-metallic, with the same note. The old engine's normal maps are written with green flipped, up the rows, as glTF reads them.
 
 ### Tools of Destruction's shaders
 
@@ -229,6 +229,15 @@ Addresses are those of `NPUA80965`. The table array is found by its shape (fifte
 - **Reflection:** the level's cube map is replaced by the viewer's environment, tinted by the material's own specular tint, so metal can look different in colour from the texture preview.
 - **Back faces:** a room's ceiling seen from outside is dark: its normals point down, and the preview's flip of them is not the game's.
 - **Not drawn:** the second layer of a two-layer mesh.
+
+#### In exports
+
+A renderer lights a material itself, so `nwo/games/luna/recipe.py` splits each program into the terms a material is made of. It runs the microcode over expressions and probes it with known lights: **base** (even light only), **glow** (the self-lit mask only), **highlight** (one light, or a white reflection cube, seen straight in its reflection), the **normal** and the **alpha**. Put back together they give the program's own result (`tests/test_luna_recipe.py`).
+
+- **`.blend`** (`nwo/export/luna_blender.py`): the terms as Math nodes, with the detail map at its own tiling, parallax, a tie's vertex light and the blend mode. A Diffuse, a Glossy and an Emission node light them. A soft edge is one see-through surface, cut below alpha 4; blended materials are seen by camera rays only.
+- **GLB, glTF, OBJ, FBX and USD** (`nwo/games/luna/blender_export.py`): the terms baked over UV0 into base colour, metal and roughness, normal and emissive maps, at up to twice the albedo's size where a detail map is tiled over it. No parallax. A vertex light that varies is also written as `COLOR_0`.
+- **Highlight:** a moby's Phong exponent e becomes a GGX lobe of the same peak: alpha^2 = 2 / (4 x 2.2 e + 2), where 2.2 stands for the power being taken in display values. A tie's reflection has the viewer's roughness, 0.15.
+- **Not the game's:** the game adds light, glow and highlight in display values, the exports in linear light. In glTF a strong, tinted highlight becomes metal, which hides some of the colour under it; a surface below glTF's fixed 4 % reflectance is made rough instead. glTF has no additive blending, so an additive material is see-through where it is dark.
 
 **Stand-ins** (`nwo/viewer/luna_tod.py`, named in the Details tab): the three lights are the viewer's review lighting, encoded so that a white surface facing one light matches the viewer's other materials; fog is off; the self-lit scale and the moby's colour are 1; the default mask texture is read as black. Which pass a rendering mode goes to is inferred from the state: opaque in row 0, every other mode in row 1, additive as source alpha over one. The extra pass the game adds for moving point lights (0x00560764) is not drawn.
 

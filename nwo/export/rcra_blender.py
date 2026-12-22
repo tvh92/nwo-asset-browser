@@ -1587,6 +1587,7 @@ def validate_material(material):
 
 
 SHELL_LAYER_PROPERTY = 'rc_rcra_fur_layer'
+PS3_BLEND_PROPERTY = 'nwo_ps3_blend'      # nwo.export.luna_blender: the blend mode of its materials
 # Where the control map's height is 0 (a sheep's legs, ears and eyelids) every shell lies on the skin. A Cycles ray that
 # crosses a shell's transparent part there misses the skin at the same distance and passes through the body, so the
 # skin vanished. Each shell is lifted by this fraction of its own height (Displace mid level), at most 2 % of the fur
@@ -1614,14 +1615,14 @@ EFFECT_TRANSPARENT_BOUNCES = 64
 
 def raise_transparent_bounces(scene, materials):
     """Let Cycles rays through what the exported ``materials`` stack: every fur shell twice (front and back of the strand
-    layer), and a visual effect's transparent quads. A ray that runs out of transparent bounces returns black."""
+    layer), and the transparent layers of a visual effect or a PS3 material (nwo.export.luna_blender). A ray that runs out of transparent bounces returns black."""
     from nwo.pipeline.scene_defaults import EFFECT_PROPERTY
     cycles = getattr(scene, 'cycles', None)
     if cycles is None:
         return
     shells = max([int(m.get(SHELL_LAYER_PROPERTY, 0)) for m in materials] + [0])
     needed = 2 * shells + 8 if shells else 0
-    if any(m.get(EFFECT_PROPERTY) for m in materials):
+    if any(m.get(EFFECT_PROPERTY) or m.get(PS3_BLEND_PROPERTY) in ('blended', 'additive') for m in materials):
         needed += EFFECT_TRANSPARENT_BOUNCES
     cycles.transparent_max_bounces = max(cycles.transparent_max_bounces, needed)
 

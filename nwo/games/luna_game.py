@@ -94,7 +94,8 @@ def _hook(name):
 
 
 HOOKS = ('decode_model', 'material_textures', 'model_texture_list', 'material_rules', 'effect_preview', 'texture_header',
-         'texture_paths', 'load_texture', 'export_textures', 'material_maps', 'animation_library')
+         'texture_paths', 'load_texture', 'export_textures', 'material_maps', 'animation_library',
+         'blender_materials')
 
 
 def _record(spec):
