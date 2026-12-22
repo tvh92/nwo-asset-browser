@@ -17,14 +17,18 @@ The capture, the two programs' draw state and the pixel history behind these num
 
 ## Decoded terms (checked numerically against the program)
 
-`rim = sat(4 |1 - sat(f N.V)|^CB2[9])` from the geometry normal `N = attribute2.xyz` and `V = attribute4.xyz`, `f` = +1 on front faces, -1 on back faces; `a = sat(CB2[3] + rim)`.
+`rim = sat(4 |1 - sat(f N.V)|^CB2[9])` from the geometry normal `N = attribute2.xyz` and `V = attribute4.xyz`, `f` = +1 on front faces, -1 on back faces; `a = sat(CB2[3] + rim)`. `F = sat(i2 + d i3)` is the instance distance fade: `d` is the view depth, `i2` and `i3` are the floats at bytes 8 and 12 of the per-instance record's flags row.
+
+The alpha, normal, `F0` and colour rows were checked by executing the program's own instructions on 4000 random inputs, half of them with `F` and `CB0[95]` varied (error below 1e-5). The light loop, probes, shadows and screen-space reflection were not executed; their sums were inputs to that check.
 
 | Term | Value |
 | --- | --- |
-| Alpha | `sat(attribute0.w sat(1 - (1 - a)(1 - S5.R)(1 - S6.R)))`; `S5` at `(u + 0.04 t, v + 0.06 t)`, `S6` at `(1.5 u + 0.03 t, 1.5 v + 0.05 t)`, `u, v` = `attribute0.xy`, both the `_cma` texture, channel R (checked against the DAG, error below 5e-6) |
-| Flow reads | `P` at `(0.1 gx, 0.116667 gz + 0.025 t)`, `Q` at `(gx / 12, gz / 12 - 0.05 t)`, `gx, gz` = the fragment's world X, Z relative to the instance record's position |
-| Normal | `x = 2 (P.R - Q.R)`, `y = 2 (P.G - Q.G)`, `N' = normalize((1 - x^2 - y^2) N + \|y\| B + \|x\| T)`, `B = sign(attribute3.w) normalize(N x T)` (verified against the DAG in an earlier decode; no strength input) |
+| Alpha | `sat(attribute0.w sat(1 - (1 - F)(1 - a)(1 - S5.R)(1 - S6.R)))`; `S5` at `(u + 0.04 t, v + 0.06 t)`, `S6` at `(1.5 u + 0.03 t, 1.5 v + 0.05 t)`, `u, v` = `attribute0.xy`, both the `_cma` texture, channel R. A fade above 0 makes the glass more opaque |
+| Flow reads | `P` at `(0.1 gx, 0.116667 gz + 0.025 t)`, `Q` at `(gx / 12, gz / 12 - 0.05 t)`, `gx, gz` = the instance record's position minus the fragment's world position, in X and Z |
+| Normal | `x = 2 k (P.R - Q.R)`, `y = 2 k (P.G - Q.G)`, `k = CB0[95] (1 - F)`, `N' = normalize((1 - x^2 - y^2) N + \|y\| B + \|x\| T)`, `B = sign(attribute3.w) normalize(N x T)` |
 | Gloss | GGX alpha `2^(-5.5 sqrt(sat(CB2[8])))` (matches the loop-head register) |
+| Specular base | `F0 = CB2[7] + rim^10`, one grey value |
+| Colour | `rgb = T_fog (CB2[0..2] Ld + sat(T / luma(T)) S) + (1 - T_fog) CB0[112..114]`, `T` = `CB2[4..6]`, `T_fog` = `attribute4.w`, `Ld` and `S` the finished diffuse and specular sums. Instance flag `0x20` off gives `Ld` = 1, `0x40` off gives `S` = 0; `0x2000` mixes in screen-space reflection, which the captured flags leave off |
 
 ## Viewer rule
 
@@ -32,8 +36,8 @@ The capture, the two programs' draw state and the pixel history behind these num
 
 ## What is frozen, inferred or not drawn
 
-- **Inferred, not read from this program:** the tint-to-F0 step and the diffuse term `body Ld` follow the `basic_glass` writer, whose material interface (`CB2[0..9]`: tint, rim bias, body, gloss, f0 base, rim exponent) this graph shares. The program's colour export reads `CB2[0..2]`, `CB2[4..9]`, the fog colour and the light loop; the tint arithmetic inside the loop was not evaluated.
-- **Frozen:** time `CB0[99]` = 0 (the flow maps do not scroll), `attribute0.w` = 1, instance flags `0x261`, fog 1, no screen-space reflection. The light list, probes, shadows and fog are the viewer rig (Cycles lighting in Blender).
+- **Tint step differs from the program:** the program multiplies the finished specular sum by `sat(T / luma(T))`; the rule multiplies `F0` by it, as the `basic_glass` rule does. The two are equal for this material, whose tint is white, but not for a coloured tint, so correct this before binding another material of the graph.
+- **Frozen:** time `CB0[99]` = 0 (the flow maps do not scroll), the distance fade `F` = 0, `CB0[95]` = 1 ([frame constants](frame-constants.md)), `attribute0.w` = 1, instance flags `0x261`, fog 1, no screen-space reflection. The tank's fade words were not recorded, so whether `F` rises above 0 in the game is unknown. The light list, probes, shadows and fog are the viewer rig (Cycles lighting in Blender).
 - **Not drawn:** the dither-kept opaque rim and the depth-equal pass. The second program `0xC9E3608C` (same material block, no flow normal) is not selected per draw; what selects it is not decoded. The deferred writers `0x11408DE9` and `0xFB20D308` have no draw in the captured frame.
 - **Blender:** the tangent frame is Blender's UV tangent, and the Principled F90 is collapsed to its maximum channel.
 - The frame constants of the capture (fog, `CB0[115]`) belong to that cutscene and are not used.
