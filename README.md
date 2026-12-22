@@ -18,7 +18,7 @@ The features below are for R&C 2016, which is now in maintenance only; active de
 - **Rift Apart:** the Steam PC install, the folder that holds `toc`, `dag` and `d\`. It is read in place, and nothing is written to it. Its GDeflate archives are decompressed with the install's own `dstoragecore.dll`.
 - **Tools of Destruction, Quest for Booty, A Crack in Time, All 4 One, Full Frontal Assault, Into the Nexus (PS3):** the game's title folder in an RPCS3 install (`dev_hdd0\game\NPUA80965`, `NPUA80145`, `NPUA80966`, `NPUA80695`, `NPUA80642` and `NPUA80908`, or your region's), or a disc copy's `PS3_GAME`. It is read in place, and nothing is written to it.
 - **Ratchet & Clank, Going Commando, Up Your Arsenal, Deadlocked (PS2):** a disc image (`.iso`). It is read in place, and nothing is written to it.
-- **Size Matters (PS2 or PSP), Secret Agent Clank (PSP):** a disc image, the same way.
+- **Size Matters, Secret Agent Clank (PS2 or PSP):** a disc image, the same way.
 
 ## Rift Apart
 
@@ -34,7 +34,7 @@ Click **Disc image…** and pick the `.iso`. The first open indexes the disc, wh
 
 ## Size Matters and Secret Agent Clank
 
-Click **Disc image…** and pick the `.iso` of Size Matters (PS2 or PSP) or Secret Agent Clank (PSP only). Supported: characters, weapons, skins, level pieces, level ground and skies in the 3D view, their animation clips, the Textures tab, model export with skeletons, skin weights and clips, and whole levels in the level viewer with the games' own vertex light. The shading of a single model is a labelled texture preview. Details: [docs/hig.md](docs/hig.md).
+Click **Disc image…** and pick the `.iso` of Size Matters or Secret Agent Clank, each on PS2 or PSP. Supported: characters, weapons, skins, level pieces, level ground and skies in the 3D view, their animation clips, the Textures tab, model export with skeletons, skin weights and clips, and whole levels in the level viewer with the games' own vertex light. The shading of a single model is a labelled texture preview. Details: [docs/hig.md](docs/hig.md).
 
 ## Requirements
 
@@ -124,7 +124,7 @@ Documentation:
 py -m unittest discover -s tests -t .
 ```
 
-Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` at the other PS3 games', or `RAC1_ISO` / `RAC2_ISO` / `RAC3_ISO` / `RAC4_ISO` at the PS2 disc images, or `RACSM_PS2_ISO` / `RACSM_PSP_ISO` / `SAC_PSP_ISO` at those of Size Matters and Secret Agent Clank.
+Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` at the other PS3 games', or `RAC1_ISO` / `RAC2_ISO` / `RAC3_ISO` / `RAC4_ISO` at the PS2 disc images, or `RACSM_PS2_ISO` / `RACSM_PSP_ISO` / `SAC_PSP_ISO` / `SAC_PS2_ISO` at those of Size Matters and Secret Agent Clank.
 
 ## Packaging
 

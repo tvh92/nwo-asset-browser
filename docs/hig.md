@@ -1,8 +1,8 @@
 # Size Matters and Secret Agent Clank
 
-The browser reads disc images of the games High Impact Games made, in place: Size Matters on PS2 (`sm_ps2`) and PSP (`sm_psp`), and Secret Agent Clank on PSP (`sac_psp`). It offers models, textures, skeletal animation, model export, and levels in the level viewer.
+The browser reads disc images of the games High Impact Games made, in place: Size Matters on PS2 (`sm_ps2`) and PSP (`sm_psp`), and Secret Agent Clank on PSP (`sac_psp`) and PS2 (`sac_ps2`). It offers models, textures, skeletal animation, model export, and levels in the level viewer.
 
-Secret Agent Clank on PS2 is recognised but not read: its levels are other files (`.san.cooked`), not those of the PSP game.
+Secret Agent Clank on PS2 was made with another engine and has other files (`.san.cooked`). [Its own section](#secret-agent-clank-on-ps2) describes it; the sections before that are about the other three discs.
 
 The reader is `nwo/games/hig/`; `nwo/games/hig_game.py` registers one `Game` record per disc. Textures, texture export and the exported material maps share the [PS2 reader's](ps2.md) hooks.
 
@@ -10,7 +10,7 @@ The reader is `nwo/games/hig/`; `nwo/games/hig_game.py` registers one `Game` rec
 
 **Disc image…** picks an `.iso`, `.bin` or `.img` file with 2048-byte sectors. A folder works too when it holds exactly one supported image. The boot executable (PS2) or `PARAM.SFO` (PSP) says which game it is. The first open unpacks every file in worker processes, which takes about ten seconds, and stores the index under `.cache/hig_<game>/`.
 
-Checked discs: Size Matters `SCUS_976.15`, `UCUS98633` and a December 2006 build (`UCJP00083`), and Secret Agent Clank `UCUS98697`.
+Checked discs: Size Matters `SCUS_976.15`, `UCUS98633` and a December 2006 build (`UCJP00083`), and Secret Agent Clank `UCUS98697` and `SCUS_976.23`.
 
 ## What is listed
 
@@ -110,10 +110,41 @@ What is inferred or missing:
 - `characters/ShieldSphere`, the only deformable mesh, is listed but not drawn.
 - A few materials name a texture that is not on the disc and are drawn grey.
 
+## Secret Agent Clank on PS2
+
+The layouts were read from the loaders in the level programs (`BIN/LEVELn.REL`), which name their functions and the fields they read. Disc members sit in `IMAGE.ZIP`; `san_source.py` indexes them.
+
+| Folder | Contents |
+| --- | --- |
+| `characters/` | Characters, enemies, weapons and vehicles, each a scene of its own on the disc |
+| `common/` | Models every level can load |
+| `levels/<level>/` | Everything a level's scene holds |
+| `textures/` | Every picture |
+
+- **Scenes** (`san.py`): a tree of chunks with textures (4 or 8-bit, a palette each), materials, meshes as VIF packets, models, skeletons, placements, lights and clips. Names are stored, and referred to by hash. Models are in metres and Y-up. Bones have names.
+- **Groups**: parts of a model the game's code shows and hides. The first look has every group, except Clank's hat (`group_5`), which `CLANK_PostUpdate` and the skin screen hide. The other looks have the body alone, and the body with one group.
+- **Materials**: the first texture. An unlit skinned material multiplies it with its own colour, which makes Clank's eyes green. The blend mode says whether a material is solid, blended or added.
+- **Clips** (`san_anim.py`): a library per character, with a stream of keys per bone and part: positions, scales, and rotations of three 16-bit values. What a clip leaves out keeps the bind pose. Jack is stored lying down and about 2.8 times too large; his clips set him right.
+- **Clip names are inferred.** The disc leaves them blank. `san_names.py` holds the PSP game's names, matched to a library by the number and the lengths of its clips; a clip without a match is named by its number.
+
+**Levels** (`san_level.py`, `san_scene.py`) have the zones `scenery` and `mobys`:
+
+- The surroundings are the placements of the level's scene that have the shown flag. The others are models for the game's code.
+- Mobys come from the same gameplay file as on PSP. A table in the level's program names the models of each class, which are looked up in the level's scene, then the common ones, then the characters. They stand in the first frame of their first clip.
+- Most scenery shows its vertex colours. Models with normals take the level's ambient and directional light, each times the square of its strength. That the light comes from the Z axis of its placement, and not the other way, is inferred: it then points down in nearly every level.
+- Five levels have fog (`Scripts/LevelNN.xmb`): a number of full-screen planes between two depths, each covering a share of the picture. **Haze** turns it off.
+- Sky models are drawn around the camera, in their stored order.
+
+What is missing:
+
+- What the level's code makes or moves: spawned enemies, moving objects, effects. Where the code picks the model, such as the player in a few levels, nothing is drawn; `--verify` counts these.
+- Scrolling textures, environment maps and glow. A subtractive material is blended by alpha.
+- The ties and shrubs in the gameplay files, which this game only uses for collision.
+
 ## Checking
 
 ```bash
 python -m nwo.games.hig.inspect --game <disc image> --output-root <folder> --summary --verify
 ```
 
-`--verify` loads every level too, and counts what is placed, drawn, left out, sheared, and outside the ground's box. `tests/test_hig_game.py` and `tests/test_hig_anim.py` read some characters, and `tests/test_hig_levels.py` one level, of each disc named by `RACSM_PS2_ISO`, `RACSM_PSP_ISO` and `SAC_PSP_ISO`.
+`--verify` loads every level too, and counts what is placed, drawn, left out, sheared, and outside the ground's box. `tests/test_hig_game.py` and `tests/test_hig_anim.py` read some characters, and `tests/test_hig_levels.py` one level, of each disc named by `RACSM_PS2_ISO`, `RACSM_PSP_ISO`, `SAC_PSP_ISO` and `SAC_PS2_ISO`. `tests/test_hig_san.py` checks the cooked scenes on built data.
