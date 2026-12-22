@@ -31,7 +31,7 @@ import threading
 import time
 import zlib
 
-THUMBNAIL_VERSION = 9     # bump when rendering changes: invalidates every cached thumbnail
+THUMBNAIL_VERSION = 10     # bump when rendering changes: invalidates every cached thumbnail
 DEFAULT_SIZE = 192
 SUPERSAMPLE = 2            # render at 2x and box-filter down: the legacy pipeline has no MSAA
 # Rift Apart texture reads for thumbnails: the SD chain once its top mip is at least this (else the HD stream), read at

@@ -29,7 +29,7 @@ All five games have the capabilities `models`, `textures`, `export` and `animati
   - The 3D model view, with the labelled material preview ([Materials](#materials-and-the-preview)), or the material's own program where it carries one ([below](#materials-with-their-own-programs)), and each moby's own clips ([Animation](#animation)).
   - The Textures tab.
   - Model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender), with skeletons, skin weights and clips.
-- **Not decoded yet:** root motion, which full clip the game plays a partial clip over, levels (ufrag terrain and placed instances), the shaders in the games' executables (most materials), visual effects, sound.
+- **Not decoded yet:** root motion, which full clip the game plays a partial clip over, levels (ufrag terrain and placed instances), the shaders in the games' executables other than Tools of Destruction's moby shaders, visual effects, sound.
 - **Tonemap:** Khronos PBR Neutral, since no display transform of the game has been captured.
 
 ## Install layout
@@ -40,7 +40,7 @@ All five games have the capabilities `models`, `textures`, `export` and `animati
 | `packed/levels/<level>/level_textures.psarc` | `texstream.dat`: the streamed top mips |
 | `packed/levels/<level>/level_uncached.psarc` | Streamed sound and dialogue |
 | `packed/game/global_cached.psarc` | Configs, fonts, UI, level scripts and `built/levels/<level>/instances.lua` |
-| `EBOOT.BIN` | The executable (encrypted), which holds the fragment programs |
+| `EBOOT.BIN` | The executable (encrypted), which holds the fragment programs; decrypted in RPCS3 it is `EBOOT.elf` |
 
 Quest for Booty also ships loose debug files: `built/levels/<level>/debug.dat` per level and `built/game/debug.dat`. Tools of Destruction's PSN release has none (`packed/game/debug.psarc` holds only its toc), so its prototype names come from instances ([Names](#names)).
 
@@ -203,12 +203,26 @@ Over Cobalia's 1,479 textures: 823 DXT1, 618 DXT5, 28 A8R8G8B8, 5 G8B8, 3 B8, 1 
 
 The texture references are `main.dat` offsets of 0x5200 records (0: none). ReLunacy read the blend behind each mode from a new-engine executable; it is not confirmed for ToD.
 
-The old engine's fragment programs are in its executable, not the level files, so the viewer and the exports draw a labelled preview:
+The old engine's fragment programs are in its executable, not the level files. Where they are not available ([below](#tools-of-destructions-moby-shaders)), and in every export, materials are a labelled preview:
 
 - The albedo as base colour and the normal map; no gloss, reflection, parallax, detail map, baked light or blending.
-- The albedo is read as sRGB. ToD lights in gamma space (its samplers decode no sRGB), so this shows the texture as stored. The normal map's green direction is not confirmed.
+- The albedo is read as sRGB. ToD lights in gamma space (its samplers decode no sRGB), so this shows the texture as stored. The normal map's green points down the texture's rows: over Tools of Destruction's parallax materials, whose mask map holds a height, it runs against the height's row gradient in 244 of 263 clear cases.
 - Every material's rule names its mode, features and textures.
 - Exports are opaque, fully rough and non-metallic, with the same note.
+
+### Tools of Destruction's moby shaders
+
+With a decrypted executable in `USRDIR` (RPCS3: **Utilities**, **Decrypt PS3 Binaries**, on `EBOOT.BIN`), the viewer draws mobys with the game's own programs. `nwo/games/luna/executable.py` reads them; nothing is decrypted or written by the browser. Every moby material of `NPUA80965` has a program. Ties and Quest for Booty keep the preview.
+
+Addresses are those of `NPUA80965`. The table array is found by its shape (fifteen pointers, 8 bytes apart, to 32-entry tables 0x80 apart), as ReLunacy does for the ties.
+
+- **Choice:** the selector at 0x00558F7C reads entry `key + 32 x row` of the table at 0x100C3B18, the seventh of the array. The key is the material's feature byte (parallax 0x01, reflection 0x04, normal map 0x08, detail map 0x10); the twelve keys that mobys use are the twelve the table fills. Row 0 is the opaque pass (0x0055D190), row 1 the blended and alpha-tested passes, whose programs keep the albedo's alpha.
+- **Constants:** patch group 0 is the fog colour, and 1 to 3 are the material's +0x30 (specular bias, detail gain, specular exponent), +0x40 (specular tint, and in w how much of it is the albedo) and +0x50 (parallax scale and bias, detail tiling).
+- **Light:** the draw writes the moby's light block to the groups from 6 on: ambient (w scales the self-lit mask), two light colours and, without a normal map, their directions. With a normal map the directions arrive in tangent space.
+- **What a program computes:** ambient x (1 + N.y / 2) + the two lights, plus the mask map's blue as self-lit light, times the albedo; the mask map's red scales a Phong highlight per light; parallax reads the mask map's green. All of it is in display values: the samplers decode no sRGB.
+- **State:** blended passes use source alpha over one minus source alpha; the cutout pass keeps alpha from 128 up; a soft edge gets a second, blended pass for alpha from 4 up. Flag 0x02 of +0x13 is double-sided. Flag 0x08 binds a default texture in place of the mask map on materials whose features are at most a normal map.
+
+**Stand-ins** (`nwo/viewer/luna_tod.py`, named in the Details tab): the three lights are the viewer's review lighting, encoded so that a white surface facing one light matches the viewer's other materials; fog is off; the self-lit scale and the moby's colour are 1; the default mask texture is read as black. Which pass a rendering mode goes to is inferred from the state: opaque in row 0, every other mode in row 1, additive as source alpha over one. A soft edge is drawn as a cutout, so its faint fringe, and materials made only of one such as the galaxy map's holograms, are mostly missing. The extra pass the game adds for moving point lights (0x00560764) is not drawn.
 
 ## New engine (A Crack in Time, All 4 One, Full Frontal Assault, Into the Nexus)
 

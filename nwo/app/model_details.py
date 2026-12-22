@@ -111,7 +111,7 @@ def rule_text(material):
     if kind == 'rift apart glass':
         return f'shading: Rift Apart glass — decoded forward rule of graph {graphs}; light list, probes, fog and exposure are viewer stand-ins'
     if kind == 'ps3 program':
-        return ("shading: PS3 program — the material's own fragment program, translated; the albedo and normal preview while "
+        return ("shading: PS3 program — the game's own fragment program, translated; the albedo and normal preview while "
                 'Native translation is off')
     if kind == 'ps3 preview':
         return 'shading: PS3 preview — albedo and normal map'

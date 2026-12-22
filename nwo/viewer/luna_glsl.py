@@ -183,18 +183,21 @@ def object_vector(body):
     return (0.0, 0.0, 0.0, 1.0) if fades else ones
 
 
+# n, t and b of the fragment in native space. The bitangent follows V: the sign of the UV winding (the stored one is not read).
+TANGENT_FRAME = (
+    'vec3 n = normalize(vTintWorldNrm);', 'vec3 t = nativeVertexTangent();', 't = normalize(t - n * dot(t, n));',
+    'vec3 p1 = dFdx(vTintWorldPos), p2 = dFdy(vTintWorldPos); vec2 u1 = dFdx(vUV), u2 = dFdy(vUV);',
+    'vec3 gradV = (cross(p2, n) * u1.y + cross(n, p1) * u2.y) * (gl_FrontFacing ? 1.0 : -1.0);',
+    'vec3 b = cross(n, t); if (dot(b, gradV) < 0.0) b = -b;')
+
+
 def _setup(row):
     c = row['constants']
     detail = 3 in row['layouts']
     tint = c['tint'] if row['moby'] and c['mode'] in (1, 2, 6) else [1.0, 1.0, 1.0]
     rim = c['rim'][0] if row['moby'] and c['rim'] else 0.0
     clamp01 = lambda v: min(max(v, 0.0), 1.0)   # noqa: E731
-    lines = ['vec3 n = normalize(vTintWorldNrm);', 'vec3 t = nativeVertexTangent();',
-             't = normalize(t - n * dot(t, n));',
-             # The bitangent follows V: the sign of the UV winding (the stored one is not read).
-             'vec3 p1 = dFdx(vTintWorldPos), p2 = dFdy(vTintWorldPos); vec2 u1 = dFdx(vUV), u2 = dFdy(vUV);',
-             'vec3 gradV = (cross(p2, n) * u1.y + cross(n, p1) * u2.y) * (gl_FrontFacing ? 1.0 : -1.0);',
-             'vec3 b = cross(n, t); if (dot(b, gradV) < 0.0) b = -b;',
+    lines = [*TANGENT_FRAME,
              'WPOS = gl_FragCoord;',
              'TEX0 = vec4(vUV, 0.0, %s);' % _f(rim), 'TEX1 = %s;' % _v4(*tint, 1),
              'TEX2 = vec4(-vTintViewOffset, %s);' % _f(clamp01(c['reflection_strength'])),
@@ -211,6 +214,10 @@ def fragment_source(row):
     from nwo.viewer.native_glsl import FRAME_HELPERS
     from nwo.viewer.rcra_glsl import PASS_UNIFORM
     from nwo.viewer.shading import FRAGMENT
+    setup, colour = _setup, 'max(o.rgb, 0.0)'
+    if row.get('profile') == 'tod':     # Tools of Destruction: other inputs, and its programs return display values
+        from nwo.viewer.luna_tod import setup
+        colour = 'todDecode(o.rgb)'
     prefix = FRAGMENT.split('void main() {', 1)[0]
     samplers = [f'uNativeTex{unit}' for unit in row['layouts']]
     declarations = ''.join(f'uniform sampler2D {name};\n' for name in samplers)
@@ -226,12 +233,12 @@ def fragment_source(row):
         alpha = 'texture2D(uNativeTex0, vUV).a' if row['constants']['early'] and 0 in row['layouts'] else 'o.a'
         main.append(f'if ({alpha} < {_f(CUTOFF)}) discard;')
     if row['blend'] == 'opaque':
-        main.append('sceneOutput(vec4(displayFog(max(o.rgb, 0.0)), 1.0));')
+        main.append(f'sceneOutput(vec4(displayFog({colour}), 1.0));')
     else:
         if row['blend'] == 'additive':      # the shared forward path's first pass multiplies what is behind: by 1
             main.append(f'if ({PASS_UNIFORM} == 0) {{ sceneOutput(vec4(1.0)); return; }}')
         main += ['float a = %s;' % ('clamp(o.a, 0.0, 1.0)' if mode in BLENDS else '1.0'),
-                 'sceneOutput(vec4(display(max(o.rgb, 0.0) * a), a));']
-    source = (prefix + declarations + FRAME_HELPERS + HELPERS + _textures(row) + _setup(row) + row['program']['body']
+                 f'sceneOutput(vec4(display({colour} * a), a));']
+    source = (prefix + declarations + FRAME_HELPERS + HELPERS + _textures(row) + setup(row) + row['program']['body']
               + 'void main() {\n    ' + '\n    '.join(main) + '\n}\n')
     return dict(source=source, samplers=samplers)
