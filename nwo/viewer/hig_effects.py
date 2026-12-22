@@ -283,16 +283,18 @@ def set_rule(view, u, effect, solid, cover=False):
     sh.glUniform2f(u["uGlow"], *glow)
 
 
-def set_blend(view, effect, cover=False):
-    """The blend state of ``RULE``'s output; without framebuffer functions what is subtracted is left out."""
+def set_blend(view, blend, cover=False, straight=False):
+    """The blend state of one of the modes 0 alpha, 1 added, 2 subtracted, for every level and sky drawn with stored light too
+    (``nwo.levels.vertex_lit``). The shader gives the colour times its alpha, and no alpha for the last two; ``straight``: it gives
+    both as they are. False where the driver cannot subtract: leave the draw out."""
     fns, one, less = functions(view), view.GL_ONE, view.GL_ONE_MINUS_SRC_ALPHA
-    subtracted = effect["blend"] == 2
+    subtracted, source = blend == 2, view.GL_SRC_ALPHA if straight else one
+    colour = one if subtracted or (cover or straight) and blend else less
     if fns is None:
-        view._gl.glBlendFunc(one, less)
+        view._gl.glBlendFunc(source, colour)
         return not subtracted
     fns["glBlendEquation"](GL_FUNC_REVERSE_SUBTRACT if subtracted else GL_FUNC_ADD)
-    colour = one if subtracted or cover and effect["blend"] else less
-    fns["glBlendFuncSeparate"](one, colour, one, colour if subtracted else less)
+    fns["glBlendFuncSeparate"](source, colour, source, colour if subtracted or straight else less)
     return True
 
 
@@ -399,7 +401,7 @@ def draw_model(view, index_array, batches, skin, level):
                     gl.glDepthMask(1)
                 else:
                     gl.glEnable(view.GL_BLEND)
-                    if not set_blend(view, effect, cover):
+                    if not set_blend(view, effect["blend"], cover):
                         continue
                     gl.glDepthMask(0 if effect["sorted"] else 1)
                 if effect["sorted"] and not solid:
@@ -422,22 +424,20 @@ LEVEL_FRAGMENT = """
 #version 130
 in vec2 vUV; in vec4 vColour; in float vDepth; flat in vec2 vFade; in vec3 vNormal;
 uniform sampler2D uTex; uniform int uHasTex; uniform float uSphere;
-uniform vec4 uFogColour;   // w: fog on
-uniform vec4 uFogRange;    // near, far, share kept near, share kept far
-uniform int uFogReciprocal;
+FOG
 """ + RULE + """
 void main() {
     vec4 texel = uHasTex != 0 ? texture(uTex, uSphere > 0.0 ? 0.5 + 0.5 * normalize(vNormal).xy : vUV) : vec4(1.0);
-    vec3 colour = min(texel.rgb * vColour.rgb, vec3(1.0));
-    if (uFogColour.w > 0.0) {
-        float t = clamp((vDepth - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0);
-        if (uFogReciprocal != 0) t = max(1.0 / uFogRange.x - 1.0 / max(vDepth, 1e-3), 0.0) / (1.0 / uFogRange.x - 1.0 / uFogRange.y);
-        colour = mix(uFogColour.rgb, colour, clamp(mix(uFogRange.z, uFogRange.w, t), 0.0, 1.0));
-    }
+    vec3 colour = fogged(min(texel.rgb * vColour.rgb, vec3(1.0)), vDepth, false);
     effectOutput(colour, (uSphere > 0.0 ? uSphere : clamp(texel.a * vColour.a, 0.0, 1.0)) * vFade.x);
 }
 """
 PLAIN = dict(blend=0, test=0, stage=1, sorted=False, soft=False, unlit=False, glow=False, sphere=0, psp=False)
+
+
+def level_fragment():
+    from nwo.levels.vertex_lit import FOG
+    return _swap(LEVEL_FRAGMENT, "FOG\n", FOG)
 
 
 def level_vertex():
@@ -510,7 +510,7 @@ def draw_level(view):
     effects = {item[0]: _effect_of(view, item[0]) for item in view._draw_list}
     glows = view.glow_enabled and any(e["glow"] for e in effects.values())
     frame = Frame(view, any(e["psp"] for e in effects.values())) if glows and functions(view) else None
-    program, u = linked(view, "effect_level", level_vertex(), LEVEL_FRAGMENT, {f"aInst{i}": at for i, at in enumerate(rows_at)},
+    program, u = linked(view, "effect_level", level_vertex(), level_fragment(), {f"aInst{i}": at for i, at in enumerate(rows_at)},
                         (*vertex_lit.UNIFORMS, *RULE_UNIFORMS))
     sh.glUseProgram(program)
     sh.glUniform1i(u["uTex"], 0)
@@ -550,7 +550,7 @@ def draw_level(view):
             if state != (effect["blend"], effect["sorted"]):
                 state = effect["blend"], effect["sorted"]
                 gl.glDepthMask(0 if effect["sorted"] else 1)
-                if not set_blend(view, effect):
+                if not set_blend(view, effect["blend"]):
                     state = None
                     continue
             vao = _own_vao(view, model)

@@ -71,13 +71,17 @@ def shells(part, materials, texture):
     for slot, tris in part['faces'].items():
         away = far[tris].mean(axis=1)
         rows.append((materials[slot]['test'] > 1, -away.mean(), slot, tris[np.argsort(-away)]))
-    return [dict(positions=part['positions'], uvs=part['uvs'], colours=part['colours'], faces={texture(slot): tris})
+    return [dict(positions=part['positions'], uvs=part['uvs'], colours=part['colours'], faces={texture(slot): tris},
+                 blend=hooks.blend_mode(materials[slot]))
             for _soft, _away, slot, tris in sorted(rows, key=lambda row: row[:3])]
 
 
 # -- the loader ----------------------------------------------------------------------------------------------
 
 class _Loader:
+    material_textures = staticmethod(material_textures)
+    sorts = True   # the viewer orders the see-through triangles, so it keeps their places
+
     def __init__(self, source, path, out, cancel, zone_filter):
         self.source, self.path, self.out, self.cancel, self.zone_filter = source, path, out, cancel, zone_filter
         self.started, self.level = time.perf_counter(), find_level(source, path)
@@ -121,14 +125,18 @@ class _Loader:
             return dict(path=self.source.material_path(row, slot), name=safe(row['materials'][slot]['name'].rsplit(':', 1)[-1]))
         return name
 
+    def blending(self, info, texture, material):
+        """What the viewer blends a material by, for its entry."""
+        return dict(hig_effect=hooks.effect(info, texture, material.get('least_alpha', 1.0)))
+
     def post_materials(self, shape):
         todo = [m for m in shape['materials'] if m['path'] not in self.materials]
         self.materials.update(m['path'] for m in todo)
-        found, entries = {}, material_textures(self.source, todo, self.cache)
+        found, entries = {}, self.material_textures(self.source, todo, self.cache)
         for material in todo:
             entry = entries[material['index']]
             info, texture = self.source.entries[self.source.resolve(material['path'])[0]]['ps2'], entry.get('_c')
-            entry['hig_effect'] = hooks.effect(info, texture, material.get('least_alpha', 1.0))
+            entry.update(self.blending(info, texture, material))
             if texture is not None:
                 entry['_c'] = dict(texture, sampler=dict(address=[WRAP, WRAP]))
             found[material['path']] = entry
@@ -141,7 +149,7 @@ class _Loader:
         instance; ``actors``: {instance: its actor record}, for those that are mobys."""
         part, head = self.read(row)
         shape = geometry([part], self.namer(row))
-        shape['keep_shape'] = True
+        shape['keep_shape'] = self.sorts
         for slot, material in ((s, m) for s in part['faces'] for m in shape['materials'] if m['path'] == self.source.material_path(row, s)):
             material['least_alpha'] = gde.least_alpha(part, slot)
         shape['instance_colours'] = np.stack([light(part, head, i) for i in range(len(matrices))])

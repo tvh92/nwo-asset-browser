@@ -11,7 +11,7 @@ from nwo.common import extended
 from nwo.games.ps2.disc import IMAGE_SUFFIXES, SECTOR, Image
 
 SIZE_MATTERS_PS2, SIZE_MATTERS_PSP, SECRET_AGENT_PSP = 'sm_ps2', 'sm_psp', 'sac_psp'
-SECRET_AGENT_PS2 = 'sac_ps2'   # another engine's files; recognised to say so
+SECRET_AGENT_PS2 = 'sac_ps2'   # another engine's files, read by ``san_source``
 # The boot executable (PS2) and the DISC_ID of PARAM.SFO (PSP). Only the American discs were checked.
 SERIALS = {'SCUS_976.15': SIZE_MATTERS_PS2, 'SCUS_976.23': SECRET_AGENT_PS2, 'UCUS98633': SIZE_MATTERS_PSP,
            'UCUS98697': SECRET_AGENT_PSP}

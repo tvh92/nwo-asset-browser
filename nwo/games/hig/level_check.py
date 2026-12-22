@@ -2,19 +2,21 @@
 from __future__ import annotations
 
 from collections import Counter
+from importlib import import_module
 import queue
 import threading
 
 import numpy as np
 
-from nwo.games.hig import bog, scene
+from nwo.games.hig import bog
 
 SHEAR = 1e-3      # the cosine two axes of a placement may keep
 MARGIN = 0.25     # of the level geometry's size, around it
 
 
-def placements(gameplay):
-    """{zone: (n, 4, 4) matrices} of a gameplay file."""
+def placements(source, level):
+    """{zone: (n, 4, 4) matrices} of a level's gameplay file."""
+    gameplay = bog.Bog(source._data(level['gameplay']))
     found = {zone: [thing.matrix for thing in gameplay.statics(kind)] for zone, kind in (('ties', 'tie'), ('shrubs', 'shrub'))}
     found['mobys'] = [moby.matrix for moby in gameplay.mobys() if moby.placed]
     return {zone: np.array(rows).reshape(-1, 4, 4) for zone, rows in found.items()}
@@ -30,6 +32,7 @@ def sheared(matrices):
 
 def check(source, path):
     """(counts, notes) of a level; raises where it does not load."""
+    scene = import_module(source.LEVELS)
     out, shapes, row, notes = queue.Queue(), {}, Counter(), []
     scene.load_level(source, path, out, threading.Event())
     while not out.empty():
@@ -55,7 +58,7 @@ def check(source, path):
         if shape['instance_colours'].shape[1:] != (len(shape['positions']) // 3, 4):
             raise ValueError('a model has no colour for each vertex of each instance')
     level = scene.find_level(source, path)
-    found, bounds = placements(bog.Bog(source._data(level['gameplay']))), None
+    found, bounds = getattr(scene, 'placements', placements)(source, level), None
     every = np.concatenate(list(found.values()))
     ground = [entry for entry in source.index['models'] if any(r in entry['references'] for r in level['geometry'])]
     if ground and ground[0]['path'] in shapes:

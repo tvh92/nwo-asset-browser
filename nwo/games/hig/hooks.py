@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 
 from nwo.games.hig import gde
-from nwo.games.hig.clips import HigRig, clip_rows
+from nwo.games.hig.clips import HigRig
 from nwo.games.ps2 import hooks as ps2
 from nwo.games.ps2 import mesh
 
@@ -23,11 +23,16 @@ export_textures = ps2.export_textures
 model_texture_list, effect_preview, list_models = ps2.model_texture_list, ps2.effect_preview, ps2.list_models
 
 
+def blend_mode(info):
+    """0 alpha, 1 added, 2 subtracted (``nwo.viewer.hig_effects.set_blend``)."""
+    return info['blend'] if info['blend'] in (1, 2) else 0
+
+
 def effect(info, texture, least_alpha=1.0):
     """How the games draw a material, for ``nwo.viewer.hig_effects``: ``stage`` 1 are the materials with an alpha test, 2 those
     without, 3 the sorted triangles; ``soft``: some of it lets the picture behind through. ``least_alpha``: of its vertices."""
     texels = 255 if texture is None else int(np.frombuffer(texture['pixels'], np.uint8)[3::4].min())
-    blend, test = info['blend'] if info['blend'] in (1, 2) else 0, min(info['test'], 2)
+    blend, test = blend_mode(info), min(info['test'], 2)
     sphere, ordered = info.get('sphere', 0), bool(info.get('sorted'))
     soft = blend > 0 or (sphere < 255 if sphere else texels / 255 * least_alpha < SOLID)
     return dict(blend=blend, test=test, sorted=ordered, stage=3 if ordered else 1 if test < 2 else 2, soft=soft,
@@ -149,4 +154,4 @@ def animation_library(source, model_bytes, model_path, clips=True):
     skeleton = gde.skeleton(data)
     if skeleton is None:
         raise ValueError(f'{model_path} has no skeleton')
-    return HigRig(source, skeleton, data, clip_rows(source.index, source.model(keys[0]), source.label) if clips else ())
+    return HigRig(source, skeleton, data, source.clip_rows(source.model(keys[0])) if clips else ())
