@@ -203,6 +203,13 @@ class ModelTests(unittest.TestCase):
         self.assertIn('vec3 fogged(', hig_effects.level_fragment())
         self.assertIn('gl_FragDepth', hig_effects.quad_fragment('show'))
 
+    def test_the_ps2_glow_in_whole_numbers(self):
+        from nwo.viewer.hig_effects import ps2_copy, ps2_frame_alpha
+        self.assertEqual([hex(ps2_frame_alpha(*pair)) for pair in ((255, 128), (254, 128), (255, 25), (162, 127), (0, 128), (255, 1))],
+                         ['0xfe', '0xfe', '0x98', '0xcf', '0x80', '0x80'])
+        self.assertEqual([ps2_copy(100, alpha) for alpha in (0x7F, 0x80, 0x81, 0x82, 0x98, 0xFE)], [0, 0, 0, 99, 116, 194])
+        self.assertEqual(ps2_copy(200, 0xFE), 255)
+
     def test_one_blend_state_serves_every_level(self):
         from types import SimpleNamespace
         from nwo.viewer import hig_effects

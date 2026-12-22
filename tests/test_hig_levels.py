@@ -127,6 +127,13 @@ class SkyTests(unittest.TestCase):
         self.assertIn('uFogReciprocal', vertex_lit.FRAGMENT)
 
 
+class GlowTests(unittest.TestCase):
+    def test_which_levels_have_a_bloom(self):
+        names = ('level10', 'level04_Giantclank', 'levelMP03_Coop', 'lobby', 'level03_airboard_race')
+        self.assertEqual([scene.glows(name, False) for name in names], [True, False, False, False, True])
+        self.assertEqual([scene.glows(name, True) for name in names], [True, False, True, True, True])
+
+
 class IndexTests(unittest.TestCase):
     def test_a_level_held_twice_is_read_from_the_file_named_after_it(self):
         scan = lambda name: dict(file=f'ART/LEVELS/{name}/DATA/X.WAD', models=[], textures=[], clips=[], errors=[],

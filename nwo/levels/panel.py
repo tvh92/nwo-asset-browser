@@ -604,10 +604,11 @@ class LevelPanel:
         scene_tips.append((haze_check, "Distance haze: the level atmosphere's, or a PS2 level's own fog. Only used by the Level atmosphere and Game vertex light lightings."))
         self.haze_check = haze_check
         self.glow_var = kept(remember, tk.BooleanVar(value=True), "level.glow")
+        self.ps2_glow_var = kept(remember, tk.BooleanVar(value=False), "level.ps2_glow")   # off: see docs/hig.md, Glow
         self.glow_check = ttk.Checkbutton(scene_options, text="Glow", variable=self.glow_var,
-                                          command=lambda: self.view.set_glow(self.glow_var.get()))
+                                          command=lambda: self.view.set_glow(self._glow_choice().get()))
         self.glow_check.grid(row=2, column=0, sticky="w", padx=(0, 8))
-        scene_tips.append((self.glow_check, "The glow around bright materials in Size Matters and Secret Agent Clank levels, as strong as the console draws it: on PS2 it can wash out what is near. Only used by the Game vertex light lighting."))
+        scene_tips.append((self.glow_check, "The glow around bright materials in Size Matters and Secret Agent Clank (PSP) levels. PS2 levels keep their own choice, off at first: the glow read from the PS2 game turns large bright surfaces white and has not been compared with a console. Only used by the Game vertex light lighting."))
         self.lightgrid_var = kept(remember, tk.BooleanVar(value=True), "level.light_grid")
         grid_check = ttk.Checkbutton(scene_options, text="Light grid", variable=self.lightgrid_var,
                                      command=lambda: self.view.set_lightgrid(self.lightgrid_var.get()))
@@ -770,7 +771,7 @@ class LevelPanel:
         self.view.set_scene_effects(ao=self.scene_ao_var.get(), shadows=self.scene_shadows_var.get(),
                                     authored=self.scene_authored_var.get())
         self.view.set_fog(self.fog_var.get())
-        self.view.set_glow(self.glow_var.get())
+        self.view.set_glow(self._glow_choice().get())
         self.view.set_lightgrid(self.lightgrid_var.get())
         self.view.set_material_overrides(self.overrides_var.get())
         self.view.set_show_hidden(self.hidden_var.get())
@@ -938,9 +939,15 @@ class LevelPanel:
         """The Tk variable of the lighting box: a level lit per vertex keeps a choice of its own."""
         return self.world_lighting_var if getattr(self, "world", False) else self.lighting_var
 
+    def _glow_choice(self):
+        """The Tk variable of the Glow box: a PS2 level keeps a choice of its own."""
+        return self.ps2_glow_var if (self.view.world or {}).get("glow") == "PS2" else self.glow_var
+
     def _use_world(self, world):
         """Switch the lighting box between the levels lit per vertex (``world`` set) and the others."""
         self.view.set_world(world)
+        self.glow_check.configure(variable=self._glow_choice())
+        self.view.set_glow(self._glow_choice().get())
         if bool(world) != self.world:
             self.world = bool(world)
             self.lighting_box.configure(textvariable=self._lighting_choice(),

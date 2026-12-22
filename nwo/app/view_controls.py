@@ -133,9 +133,11 @@ class ViewControls:
         self.vertex_motion_check=ttk.Checkbutton(materials,text='Vertex animation',variable=self.vertex_motion_var,
                                                  command=self._vertex_motion_changed)
         self.effects_var=remember_var(self.tk.BooleanVar(value=True),'model.visual_effects')
+        self.ps2_glow_var=remember_var(self.tk.BooleanVar(value=False),'model.ps2_glow')   # see _choose_glow
         self.effects_check=ttk.Checkbutton(materials,text='Visual effects',variable=self.effects_var,command=self._reload_source)
         tip('Draw the effects the model starts by itself: glows, thrusters, holograms (Rift Apart), and the glow around materials (Size Matters, Secret Agent Clank). They are still frames and can '
             'cover a small model. Off shows, and frames, the model alone. Exports have their own choice in Options…\n'
+            'PS2 models with a glow keep their own choice, off at first: that glow turns large bright surfaces white and has not been compared with a console.\n'
             'Shown only for models with such effects.',self.effects_check)
         self.paint_row=ttk.Frame(materials)
         ttk.Label(self.paint_row,text='Paint').pack(side='left')
@@ -283,6 +285,12 @@ class ViewControls:
         if self.tonemap_var.get() in self.GAME_TONEMAPS and self.tonemap_var.get()!=tonemap:
             self.tonemap_var.set(tonemap)
             self.viewport.set_lighting(tonemap=tonemap)
+
+    def _choose_glow(self,payload):
+        """A PS2 model with glowing materials keeps a choice of its own in the Visual effects box, off at first (docs/hig.md, Glow)."""
+        own=payload.get('glow') is not None and payload.get('platform')=='PS2'
+        self.effects_check.configure(variable=self.ps2_glow_var if own else self.effects_var)
+        if own:payload['glow']=bool(self.ps2_glow_var.get())
 
     def _update_source_controls(self,payload):
         """Show the LOD, look and material toggles only where they change something for this model."""

@@ -87,13 +87,24 @@ The viewers draw what is opaque first, then the rest: materials with an alpha te
 | | PS2 (`RENDEREFFECT_Bloom`) | PSP |
 | --- | --- | --- |
 | Buffer | 256 x 208, from a frame of 512 x 416 | 64 x 64, from 480 x 272 |
+| Which pixels | Frame alpha 0x82 and up | Stencil 0xFF, which glowing materials write; all others write 0 |
 | Copy | The colour, up to twice as bright with its alpha | The colour |
 | Blur | Three times: half the size and brightness, then each pixel plus 0.33 of the four beside it, across and down | The buffer drawn over itself 1 to 4 pixels to either side at 28, 21, 14 and 7%, across and down |
 | Added | The copy plus 0.375 of the three | Once |
 
 All these numbers are in the games' code or data. Two things are approximated: the games blur a buffer in place, so a later tap can read what an earlier one wrote, and the smaller copy is averaged from the window's pixels. The buffers keep their size against the height of the picture.
 
-The PS2's glow comes out very strong: a bright surface turns white. It follows from the numbers above but has not been compared with a running console. **Glow** in the level viewer's lighting options and **Visual effects** in the model view turn it off; thumbnails have none.
+On PS2 a draw leaves its own alpha in the frame, 0x80 for an opaque one, and a glowing material sets the top bit of it too (`FBA`). The game takes 1% off a glowing material's vertex alpha first (0xFC of 0xFF, or 0.99), so an opaque glowing pixel holds 126 + 128 = 0xFE, one a fifth opaque about 0x98, and only those with next to no alpha stay under the test. A copied pixel is its colour times (alpha × 0x7F >> 7) / 0x80: 1.97 and 1.17 times for those two. Whatever is drawn over a glowing pixel later replaces its alpha, so it no longer glows. The PSP has no such test, and its copy is as strong for a see-through pixel as for a solid one.
+
+The level modules call the bloom with 0x80 as that test; the global named after its intensity (0xFF) is only read as on or off. No module changes it over time or by place, but not every level glows:
+
+- The two Giant Clank levels switch it off on both consoles; on PS2 they bloom the whole picture instead (`RENDEREFFECT_HDR`), which is not drawn here. No other level calls that.
+- On PS2 the multiplayer arenas and the lobby never call it.
+- The bloom comes before the screen's other effects (swirl, vignette, colour).
+
+**The PS2's glow is too strong to trust, so it starts off.** With the numbers above, small lights look right, but a surface that fills much of the picture gains more than ten times its colour in the blurred copies: the red lava of level 10 turns yellow and the machines in it white, where the PSP keeps it red. No step in the code read so far weakens it, and it has not been compared with a running console. **Glow** in the level viewer's lighting options and **Visual effects** in the model view turn it on, and keep the choice for PS2 apart from the PSP's; thumbnails have none.
+
+Secret Agent Clank on PSP marks its pixels in the same way but has a bloom of its own, which is not decoded: its glow is drawn with Size Matters' numbers.
 
 In the model view, vertex colours are drawn on blended, unlit and glowing materials only. The light, and the light background, are the viewer's: what a material adds shows less than in the game. Scrolling textures stand still (the level viewer scrolls them). The PS2 levels store no normals; they are derived from the triangles.
 

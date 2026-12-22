@@ -9,8 +9,11 @@ module's display list builder and bloom, which have no names.
   write depth. The games draw materials with an alpha test first, then those without one, then the sorted triangles from far to near.
   Here the texels that hide what is behind them come first, for all materials, and the rest is drawn from far to near within each of
   the three groups. The games order objects by the parts of the level instead, which is not decoded.
-- PS2: the glow marks its pixels in the frame's alpha. The bloom copies them to 256 x 208 (the frame is 512 x 416), halves and
-  blurs that three times, adds the three to the copy and the copy to the frame. PSP: 64 x 64 pixels, five steps of blur, added once.
+- PS2: a draw leaves its alpha in the frame, and a glowing material sets the top bit of it as well. The bloom copies the pixels of
+  0x82 and up (``ps2_copy``) to 256 x 208 (the frame is 512 x 416), halves and blurs that three times, adds the three to the copy
+  and the copy to the frame. PSP: a glowing material writes 0xFF into the frame's stencil and any other 0, and the copy is the
+  colour times that: 64 x 64 pixels, five steps of blur, added once. Secret Agent Clank has a bloom of its own on PSP, which is not
+  decoded; it is drawn with these numbers. Levels without a bloom: ``nwo.games.hig.scene.glows``.
   The buffers here have the games' size against the picture's height. The games blur a buffer in place, so a tap can read what an
   earlier one wrote; here a pass reads the buffer as it was, which is an approximation.
 """
@@ -25,26 +28,48 @@ PSP_LEAST = 8 / 255   # the PSP's alpha test on materials that have the open one
 PS2_LINES, PSP_LINES = 208, 64
 PS2_ACROSS, PSP_ACROSS = 256 * 3 / 4, 64 * 272 / 480   # buffer pixels across a square picture
 PS2_BLUR = 0x2A / 0x80
-PS2_ADD, PS2_OUT = 0x30 / 0x80, 0x7D / 0x80
+PS2_ADD, PS2_OUT = 0x30 / 0x80, 0x7D / 0x80   # the last: the buffer's alpha is 0xFF, times the vertices' 0x3F
 PSP_STEPS = [(i, (5 - i) * 18 / 255) for i in range(1, 5)]
 COLOUR_ATTRIBUTE = 10   # shading.RCRA_COLOUR_ATTRIBUTE: the payload's vertex colours, 128 a whole
 
-# The rule of one pixel. In: texel, alpha and the lit colour. Out: the colour times its alpha, and the glow mask.
+
+
+def ps2_frame_alpha(texel, vertex):
+    """The byte a glowing material leaves in the frame's alpha, from a texture file's alpha byte and a vertex's (0x80 a whole)."""
+    texel = 0x80 if texel >= 0xFE else texel >> 1      # TEXMGR_LoadTextureFromMemory
+    return texel * (vertex * 0xFC // 0xFF) >> 7 | 0x80   # the colour of a glowing draw, the texture unit, FBA
+
+
+def ps2_copy(colour, alpha):
+    """What the bloom copies of a frame's colour byte: nothing below 0x80 after the vertices' 0x7F, else that much brighter."""
+    alpha = alpha * 0x7F >> 7
+    return min(255, (colour * 0x7F >> 7) * alpha >> 7) if alpha >= 0x80 else 0
+
+
+# The rule of one pixel. In: the lit colour, and the alpha of texel and vertex. Out: the colour times its alpha, and the glow mask:
+# the frame's alpha on PS2 (``ps2_frame_alpha``) and the stencil on PSP, 0 for what does not glow.
 RULE = """
 uniform int uBlend;        // 0 alpha, 1 added, 2 subtracted
 uniform int uSolid;        // 1: only what hides the picture behind it, 0: only the rest
 uniform float uLeast;      // the alpha test
 uniform int uCut;          // the PSP draws a material tested at one half without blending
 uniform int uCover;        // a target whose alpha is kept: what is added counts as cover
-uniform vec2 uGlow;        // mask, and its rise with alpha
-void effectOutput(vec3 colour, float alpha) {
+uniform int uGlow;         // 0 no, 1 PS2, 2 PSP
+float glowMask(float texel, float vertex) {
+    if (uGlow != 1) return uGlow == 0 ? 0.0 : 1.0;
+    texel = floor(texel * 255.0 + 0.5);
+    texel = texel >= 254.0 ? 128.0 : floor(texel / 2.0);
+    return (128.0 + floor(texel * floor(vertex * 128.0 * 252.0 / 255.0 + 0.001) / 128.0)) / 255.0;
+}
+void effectOutput(vec3 colour, float texel, float vertex) {
+    float alpha = clamp(texel * vertex, 0.0, 1.0);
     if (alpha < max(uLeast, 0.002)) discard;
     if (uCut != 0) alpha = 1.0;
     bool solid = uBlend == 0 && alpha >= 0.996;
     if (solid != (uSolid != 0)) discard;
     vec3 lit = colour * alpha;
     gl_FragData[0] = vec4(lit, uBlend == 0 ? alpha : uCover != 0 ? max(lit.r, max(lit.g, lit.b)) : 0.0);
-    gl_FragData[1] = vec4(uBlend == 2 ? 1.0 : uGlow.x + uGlow.y * alpha, 0.0, 0.0, 1.0);
+    gl_FragData[1] = vec4(uBlend == 2 ? 1.0 : glowMask(texel, min(vertex, 1.0)), 0.0, 0.0, 1.0);
 }
 """
 RULE_UNIFORMS = ("uBlend", "uSolid", "uLeast", "uCut", "uCover", "uGlow", "uSphere")
@@ -55,11 +80,13 @@ void main() { vUV = gl_Vertex.xy * 0.5 + 0.5; gl_Position = vec4(gl_Vertex.xy, 0
 """
 # uSize: one pixel of the target; uStep: the distance of a blur tap.
 QUADS = {
-    # the marked pixels, averaged over the smaller buffer's pixel; the mask is stored halved
+    # the marked pixels, averaged over the smaller buffer's pixel (``ps2_copy``)
     # behind a model alone stands the viewport's own colour (uBack), which must not glow: the frame's alpha says how much is covered
-    "mark": ("uA uB uSize uBack", "vec3 s = vec3(0.0); for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { vec2 at = vUV +"
+    "mark": ("uA uB uSize uBack uStencil", "vec3 s = vec3(0.0); for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { vec2 at = vUV +"
              " (vec2(float(x), float(y)) - 1.5) * 0.25 * uSize; vec4 c = texture2D(uA, at);"
-             " s += max(c.rgb - uBack * (1.0 - c.a), vec3(0.0)) * texture2D(uB, at).r * 2.0; }"
+             " vec3 k = max(c.rgb - uBack * (1.0 - c.a), vec3(0.0)); float m = texture2D(uB, at).r;"
+             " if (uStencil != 0) { s += k * m; continue; } m = floor(floor(m * 255.0 + 0.5) * 127.0 / 128.0);"
+             " if (m >= 128.0) s += min(floor(floor(floor(k * 255.0 + 0.5) * 127.0 / 128.0) * m / 128.0), 255.0) / 255.0; }"
              " gl_FragColor = vec4(s / 16.0, 1.0);"),
     "cover": ("uA", "gl_FragColor = vec4(texture2D(uA, vUV).r < 1.0 ? 1.0 : 0.0);"),
     "half": ("uA", "gl_FragColor = texture2D(uA, vUV) * 0.5;"),
@@ -73,7 +100,8 @@ QUADS = {
              " if (uCover != 0) { c.a = max(c.a, max(g.r, max(g.g, g.b))); c.rgb = (c.rgb + g) / max(c.a, 0.001); } else c.rgb += g;"
              " gl_FragColor = c; gl_FragDepth = texture2D(uC, vUV).r;"),
 }
-_TYPES = dict(uA="sampler2D", uB="sampler2D", uC="sampler2D", uD="sampler2D", uSize="vec2", uStep="vec2", uBack="vec3", uGain="float", uCover="int")
+_TYPES = dict(uA="sampler2D", uB="sampler2D", uC="sampler2D", uD="sampler2D", uSize="vec2", uStep="vec2", uBack="vec3", uGain="float", uCover="int",
+              uStencil="int")
 GL_FUNC_ADD, GL_FUNC_REVERSE_SUBTRACT, GL_ALWAYS, GL_LESS = 0x8006, 0x800B, 0x0207, 0x0201
 
 
@@ -224,7 +252,8 @@ class Frame:
         def steps(size):
             return (1 / size[0], 0.0), (0.0, 1 / size[1])
         across, down = steps(self.small)
-        self._quad("mark", "a0", ("colour", "mask"), uSize=(across[0], down[1]), uBack=self.background or (0.0, 0.0, 0.0))
+        self._quad("mark", "a0", ("colour", "mask"), uSize=(across[0], down[1]), uBack=self.background or (0.0, 0.0, 0.0),
+                   uStencil=int(self.psp))
         if self.psp:
             source, other = "a0", "b0"
             for step in (across, down):
@@ -279,8 +308,7 @@ def set_rule(view, u, effect, solid, cover=False):
     sh.glUniform1f(u["uLeast"], 0.5 if test == 1 else PSP_LEAST + 1e-4 if effect["psp"] and test == 0 else 0.0)
     sh.glUniform1i(u["uCut"], int(effect["psp"] and test == 1))
     sh.glUniform1f(u["uSphere"], effect["sphere"] / 255)
-    glow = (0.5, 0.0 if effect["psp"] else 0.5 * 0.99) if effect["glow"] else (0.0, 0.0)
-    sh.glUniform2f(u["uGlow"], *glow)
+    sh.glUniform1i(u["uGlow"], 0 if not effect["glow"] else 2 if effect["psp"] else 1)
 
 
 def set_blend(view, blend, cover=False, straight=False):
@@ -333,7 +361,7 @@ vec2 effectUV() { return uSphere > 0.0 ? 0.5 + 0.5 * normalize(vNrm).xy : vUV; }
 void materialOutput(vec3 lit) {
     vec4 texel = uHasC ? texture2D(uTexC, effectUV()) : vec4(uColor, 1.0);
     vec3 colour = min((uUnlit != 0 ? texel.rgb : lit) * vEffectColour.rgb, vec3(1.0));
-    effectOutput(colour, uSphere > 0.0 ? uSphere : clamp(texel.a * vEffectColour.a, 0.0, 1.0));
+    effectOutput(colour, uSphere > 0.0 ? uSphere : texel.a, uSphere > 0.0 ? 1.0 : vEffectColour.a);
 }
 void sceneOutput(vec4 color){""")
     fragment = _swap(fragment, "gl_FragColor=color;", "materialOutput(color.rgb);")
@@ -429,7 +457,7 @@ FOG
 void main() {
     vec4 texel = uHasTex != 0 ? texture(uTex, uSphere > 0.0 ? 0.5 + 0.5 * normalize(vNormal).xy : vUV) : vec4(1.0);
     vec3 colour = fogged(min(texel.rgb * vColour.rgb, vec3(1.0)), vDepth, false);
-    effectOutput(colour, (uSphere > 0.0 ? uSphere : clamp(texel.a * vColour.a, 0.0, 1.0)) * vFade.x);
+    effectOutput(colour, uSphere > 0.0 ? uSphere : texel.a, (uSphere > 0.0 ? 1.0 : min(vColour.a, 1.0)) * vFade.x);
 }
 """
 PLAIN = dict(blend=0, test=0, stage=1, sorted=False, soft=False, unlit=False, glow=False, sphere=0, psp=False)

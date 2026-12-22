@@ -82,6 +82,14 @@ def shells(part, materials, texture, speeds=()):
             for _soft, _away, slot, tris in sorted(rows, key=lambda row: row[:3])]
 
 
+def glows(level, psp):
+    """Whether a level of Size Matters draws the bloom of its materials. The modules of the two Giant Clank levels switch it off (on
+    PS2 for ``RENDEREFFECT_HDR``, a bloom of the whole picture, which is not drawn here), and on PS2 those of the arenas and the
+    lobby never call it."""
+    level = level.lower()
+    return 'giantclank' not in level and (psp or not level.startswith(('levelmp', 'lobby')))
+
+
 # -- the loader ----------------------------------------------------------------------------------------------
 
 class _Loader:
@@ -136,7 +144,8 @@ class _Loader:
 
     def blending(self, info, texture, material):
         """What the viewer blends a material by, for its entry."""
-        return dict(hig_effect=hooks.effect(info, texture, material.get('least_alpha', 1.0)))
+        found = hooks.effect(info, texture, material.get('least_alpha', 1.0))
+        return dict(hig_effect=dict(found, glow=found['glow'] and (self.agent or glows(self.path.rsplit('/', 1)[-1], self.psp))))
 
     def post_materials(self, shape, slides):
         """``slides``: {material path: the clock -> how far its texture has slid}."""
@@ -352,7 +361,7 @@ class _Loader:
             sky = self.sky()
         except _ERRORS as error:
             self.error('sky', error)
-        out.put(('world', dict(background=(0.0, 0.0, 0.0), effects='hig', fog=fog(self.gameplay, self.psp), sky=sky)))
+        out.put(('world', dict(background=(0.0, 0.0, 0.0), effects='hig', glow='PSP' if self.psp else 'PS2', fog=fog(self.gameplay, self.psp), sky=sky)))
         placed = [(zone, thing) for zone, kind in (('ties', 'tie'), ('shrubs', 'shrub')) if self.wanted(zone)
                   for thing in self.gameplay.statics(kind)]
         if self.wanted('mobys'):

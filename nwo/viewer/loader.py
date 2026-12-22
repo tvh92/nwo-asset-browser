@@ -896,7 +896,7 @@ class SourcePreviewLoader:
         from nwo.formats.native_model import _selected_meshes
         shown=set(_selected_meshes(current['looks'],current['mesh_record_count'],lod,look))
         result['effect_meshes']=len(effect_meshes(current,[m for m in current['meshes'] if m['index'] in shown]))
-        if current.get('glowing'):result['glow']=bool(effects)   # nwo.viewer.hig_effects
+        if current.get('glowing'):result.update(glow=bool(effects),platform=current['platform'])   # nwo.viewer.hig_effects
         result.update(info,textures=current['textures'],texture_list=current['texture_list'],
             effect_preview=current.get('effect_preview'),materials=self._material_rows(current),
             materials_pending=current['materials_pending'],paint=current['paint'],

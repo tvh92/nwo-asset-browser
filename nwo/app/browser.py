@@ -492,6 +492,7 @@ class AssetBrowser(ViewControls, AnimationControls, SavedReview):
                     elif kind=='details':self._show_details(payload)
                     elif kind=='source':
                         self.source_payload=payload
+                        self._choose_glow(payload)
                         self.viewport.set_mesh(payload)
                         self.model_info.set('')
                         self._update_source_controls(payload)
