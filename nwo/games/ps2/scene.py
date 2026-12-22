@@ -18,7 +18,7 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import anim, hooks, level as level_mod, live, moby, static, world
+from nwo.games.ps2 import anim, effects, hooks, level as level_mod, live, moby, static, world
 from nwo.games.ps2.mesh import AXES, oriented
 
 PREFIX = 'levels/'
@@ -296,6 +296,7 @@ class _Loader:
     def effects(self, recorder):
         """Pass a recording on to the viewer, with the objects of its loop once it is complete."""
         text = lambda name, words: self.out.put(('zone_text', self.zone(name), words))
+        pools, rain = 0, ''
         for message in recorder.messages(self.cancel):
             if self.cancel.is_set():
                 return
@@ -307,6 +308,12 @@ class _Loader:
             if message[0] == 'frame':
                 for name in EFFECT_ZONES:
                     text(name, f'recording {message[3]:.0%}')
+            if message[0] == 'own':
+                made = effects.made(message[1], self.world.level)
+                pools = sum(len(m.vertices) // 3 for m in made if isinstance(m, effects.Water))
+                rain = ', and rain' if any(isinstance(m, effects.Rain) for m in made) else ''
+                self.out.put(('effects', ('made', made, message[2])))
+                continue
             self.out.put(('effects', message))
             if message[0] != 'done':
                 continue
@@ -315,8 +322,8 @@ class _Loader:
                 self.out.put(('note', 'effects', note))
             drawn = self.spawned(frames)
             most = lambda count: max(map(count, frames), default=0)
-            text('effects', f"{most(lambda f: len(f['positions']) // 3):,} triangles")
-            text('particles', f"up to {most(lambda f: 0 if f['particles'] is None else len(f['particles']['kind'])):,}")
+            text('effects', f"{most(lambda f: len(f['positions']) // 3) + pools:,} triangles")
+            text('particles', f"up to {most(lambda f: 0 if f['particles'] is None else len(f['particles']['kind'])):,}{rain}")
             text('point_lights', f"up to {most(lambda f: len(f['lights']))}")
             text('mobys_spawned', f'up to {drawn:,} drawn')
 

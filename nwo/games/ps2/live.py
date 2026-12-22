@@ -1,5 +1,6 @@
 """Records what a running level makes (``runtime``) for the level viewer: a few seconds of its water and other drawn effects,
-its particles, the point lights and the objects its code creates, played as a loop.
+its particles, the point lights and the objects its code creates, played as a loop. Its pools and rain are left out: they are
+written out by hand (``effects``), and only what they need to know is taken from the running level.
 
 A level program runs at a fraction of the console's speed here, so it runs in a process of its own (``Recorder``) that sends
 each frame as it is made, and the finished loop is kept in the cache. Everything is in the viewer's Y-up axes.
@@ -38,6 +39,18 @@ def supported(game):
 
 # -- frames ----------------------------------------------------------------------------------------------
 
+def picture_key(program, texture, textures, notes):
+    """The name of a ``runtime.Batch``'s texture, '' for one that does not decode; ``textures`` gains its picture."""
+    try:
+        picture = program.picture(texture)
+    except (ValueError, KeyError, IndexError) as error:
+        notes.add(f'an effect texture does not decode: {error}')
+        return ''
+    key = f'{picture.shape[1]}x{picture.shape[0]}_{hashlib.md5(picture.tobytes()).hexdigest()[:16]}'
+    textures.setdefault(key, picture)
+    return key
+
+
 def pack(program, frame, textures):
     """The viewer's form of a ``runtime.Frame``; ``textures`` {key: RGBA bytes} gains the ones it names first."""
     runs, first, keys = [], 0, {}
@@ -46,15 +59,7 @@ def pack(program, frame, textures):
         if batch.texture is not None:
             key = keys.get(batch.texture)
             if key is None:
-                try:
-                    picture = program.picture(batch.texture)
-                except (ValueError, KeyError, IndexError) as error:
-                    frame.notes.add(f'an effect texture does not decode: {error}')
-                    picture = None
-                key = '' if picture is None else f'{picture.shape[1]}x{picture.shape[0]}_{hashlib.md5(picture.tobytes()).hexdigest()[:16]}'
-                keys[batch.texture] = key
-                if key:
-                    textures.setdefault(key, picture)
+                key = keys[batch.texture] = picture_key(program, batch.texture, textures, frame.notes)
             if not key:
                 continue
         count, state = len(batch.positions), (key, batch.blend, batch.clamp, batch.keep)
@@ -78,6 +83,15 @@ def pack(program, frame, textures):
                         for at, radius, colour, back in frame.lights],
                 objects=[{k: v for k, v in item.items() if k != 'rows'} for item in frame.spawned
                          if item['number'] not in CARRIED])
+
+
+def own_effects(program):
+    """``runtime.Program.own_effects`` with its textures named, and {name: RGBA bytes} of them."""
+    found, textures = program.own_effects(), {}
+    for tile in found['water']['tiles'] if found['water'] else ():
+        tile['layers'] = [(picture_key(program, texture, textures, set()) or None if texture else None, blend)
+                          for texture, blend in tile['layers']]
+    return found, textures
 
 
 def _toward(frame, other, share):
@@ -110,18 +124,20 @@ def loop(frames, blended=BLENDED):
 
 def record(image, number, send):
     """Run level ``number`` of a disc image and ``send`` ('frame', packed frame, new textures, share done) as it goes, then
-    ('done', the loop, notes); ('failed', why) when it does not start."""
+    ('done', the loop, notes); ('failed', why) when it does not start. ('own', settings, textures) comes before the frames."""
     from nwo.games.ps2 import disc, ee, level as level_mod, runtime
     opened = disc.Disc(image)
     try:
         level = level_mod.Level(opened, number)
         program = runtime.Program(level)
         particles = runtime.particle_pictures(level)
+        own = own_effects(program)
     except (ee.Stop, ValueError, IndexError, KeyError, StopIteration) as error:
         return send(('failed', f'{type(error).__name__}: {error}'))
     finally:
         opened.close()
     send(('particle_textures', particles))
+    send(('own', *own))
     frames, notes, known, started, wanted = [], set(), {}, time.monotonic(), BLENDED + FRAMES
     if program.asleep:
         notes.add('some objects far from the start are asleep, as in the game')
@@ -206,9 +222,10 @@ class Recorder:
         """Yield ``record``'s messages, all textures with the last one, until ``cancel`` is set."""
         if self.saved is not None:
             yield ('particle_textures', self.saved['particles'])
+            yield ('own', *self.saved['own'])
             yield ('done', self.saved['frames'], self.saved['notes'], self.saved['textures'])
             return
-        textures, particles = {}, {}
+        textures, particles, own = {}, {}, ({}, {})
         try:
             while not cancel.is_set():
                 if not self.pipe.poll(0.2):
@@ -221,8 +238,10 @@ class Recorder:
                     textures.update(message[2])
                 elif message[0] == 'particle_textures':
                     particles = message[1]
+                elif message[0] == 'own':
+                    own = message[1:]
                 elif message[0] == 'done':
-                    self._store(dict(frames=message[1], notes=message[2], textures=textures, particles=particles))
+                    self._store(dict(frames=message[1], notes=message[2], textures=textures, particles=particles, own=own))
                     message = (*message, textures)
                 yield message
                 if message[0] in ('done', 'failed'):

@@ -94,15 +94,23 @@ Water, most effects, particles, point lights and many objects are in no file: th
 - `ee.py` translates the Emotion Engine's and VU0's instructions to Python, a block at a time. The console's devices are left out.
 - `runtime.py` loads the level as the game does, runs its ticks and reads what they leave in memory: the draw callbacks' quads and strips, the particle pool, the eight point lights and the mobys past the placed ones. Each level is a separate build, so functions are found by a hash of their instructions (`SIGNATURES`).
 - `live.py` records about 3.5 seconds (30 frames a second) in a separate process and closes them to a loop. This takes one to two and a half minutes the first time a level is opened, while the level itself is already usable. The loop is then kept in `.cache/ps2_rac1/level_effects/`.
-- `nwo/levels/live_effects.py` draws it with the console's blending, under **Game vertex light** only. **Animate** holds it.
+- `effects.py` holds what is written out by hand instead of recorded (below).
+- `nwo/levels/live_effects.py` draws both with the console's blending, under **Game vertex light** only. **Animate** holds them.
+
+**Written out by hand.** Pools and rain are computed while the level is shown, so they have no loop and follow the viewer's camera. They are there as soon as the level's program has started, before the recording is done. `runtime.Program.own_effects` takes what differs a level from the running program (tiles, textures, strengths, the height map) and leaves both out of the recording.
+
+- **Pool water** (Novalis, Rilgar, Umbris, Pokitaru, Hoven and Oltanis Orbit): tiles of 16 x 16 cells whose heights follow a wave equation, stirred by random drops, with a scrolling surface and a reflection picture placed by the view. The game shows a tile only near the camera; here all are shown. Umbris' water is shown although its objects are switched off when the level starts. Rilgar's flood is not: it is absent until the flood begins.
+- **Rain** (Batalia and Oltanis): drops and splashes around the camera, over the level's own height map and collision grid. Drops go through objects, which the game lets some splash on. The game's particle list, which is full in Batalia, does not limit them. Hoven's snow is another particle and stays recorded.
+
+Both were checked against the game's code in the emulator. From the same heights and drops, the waves of all six levels stay within 0.0000001 unit over 400 ticks. The drawn corners lie within 0.0005 unit, and brightness within 1 of 255. Rain hits the same ground as the game's.
 
 How it differs from play:
 
 - Ratchet stands at the level's start and nobody touches the controller. Every object is awake at once, however far away, up to what the game's update list holds; so enemies fight, and emitters run, that would wait for Ratchet.
-- Effects that depend on the camera or appear only near Ratchet are drawn for the start. What the code draws in screen space is left out, and so are Ratchet's wrench, Clank and his packs.
+- Recorded effects that depend on the camera or appear only near Ratchet are drawn for the start. What the code draws in screen space is left out, and so are Ratchet's wrench, Clank and his packs.
 - Created objects are shown in the first frame of their first clip, with the light of the moment they appear.
 - Point lights are added per vertex to everything, as the game does for terrain. Its ties, shrubs and mobys take one merged light an object. The point lights stored in the level files are not drawn: the game only tints Ratchet with them.
-- Water and other steady surfaces run on over the loop's seam; particles and objects jump there.
+- Recorded water (seas, falls) and other steady surfaces run on over the loop's seam; particles and objects jump there.
 
 ## Limits
 
@@ -120,7 +128,7 @@ How it differs from play:
 python -m nwo.games.ps2.inspect --game <disc image> --output-root <folder> --summary --verify
 ```
 
-This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py` and `tests/test_ps2_live.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
+This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_live.py` and `tests/test_ps2_effects.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
 
 ## Credits
 
@@ -128,4 +136,5 @@ This decodes every model and texture and poses every clip. `tests/test_ps2_game.
 - [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT, Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets, bangles, gadget banks, ships, scene classes and animation frames, and the terrain, light, fog and sky of levels. They credit ReRAC (ISC).
 - [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames, as its `port/uyafmt` describes them.
 - [Replanetizer](https://github.com/RatchetModding/Replanetizer) by the RatchetModding contributors, GPL-3.0: further class names.
+- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's pools and rain, which `effects.py` follows.
 - [Map-O-Matic](https://github.com/badger41/ratchet-map-o-matic): its documented findings on Deadlocked's light scales and 5-bit colours. No code of it is used.

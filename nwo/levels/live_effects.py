@@ -4,6 +4,8 @@ the objects its code creates, for the "Game vertex light" lighting.
 Triangles and particles are blended as the console's ALPHA register says: colour = (A - B) x C + D of the source, the picture
 drawn so far, or 0, with C the source's alpha, the picture's (1 here) or a fixed factor. Particles are sorted by depth and
 turned to the camera at each draw. ``Effects`` holds one level's frames; until its loop is complete it shows the newest one.
+Beside them it steps and draws the effects that are computed as the level is shown (``made``): objects with
+``step(ticks, eye, forward)`` and ``frame(eye, forward)``, which gives a frame's arrays, with the camera in the games' axes.
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ SURFACES, PARTICLES, LIGHTS, OBJECTS = "effects", "particles", "point_lights", "
 ZONES = (SURFACES, PARTICLES, LIGHTS, OBJECTS)
 SPAWNED = "#spawned"      # ends the path of a model drawn for the objects a level creates
 FRAME_RATE = 30.0         # frames recorded a second of the game
+TICK_RATE, MAX_TICKS = 60.0, 6   # steps a second of the effects that are computed, and the most made up for in one draw
 MAX_LIGHTS = 8
 CELL, ATLAS = 32, 16      # particle textures lie in one picture, ATLAS x ATLAS cells
 SPRITE_HEIGHT = 1.0625    # a sprite is this much taller than wide
@@ -152,12 +155,16 @@ class Effects:
     def __init__(self):
         self.frames, self.looped, self.pictures, self.places, self.sheet = [], False, {}, {}, None
         self.names, self.sheet_name, self.buffers, self.at = {}, 0, {}, 0
+        self.made, self.stepped = [], None    # the computed effects, and the level time they stand at
         self.objects = {}        # model path -> [per frame: the instances' (n, 16) rows]
 
     def add(self, message):
         kind = message[0]
         if kind == "particle_textures":
             self.sheet, self.places = atlas(message[1])
+        elif kind == "made":
+            self.made, self.stepped = message[1], None
+            self.pictures.update(message[2])
         elif kind == "frame":
             self.pictures.update(message[2])
             self.frames = [in_rows(message[1])]
@@ -170,6 +177,27 @@ class Effects:
             return None
         self.at = int(view.game_time() * FRAME_RATE) % len(self.frames) if self.looped and len(self.frames) > 1 else 0
         return self.frames[self.at]
+
+    def compute(self, view):
+        """The frames of the computed effects that are shown, moved on to the level's time: ([with surfaces], [with particles])."""
+        from nwo.levels.viewport import look_vectors
+        if not self.made:
+            return [], []
+        now = view.game_time()
+        ticks = 0 if self.stepped is None else round((now - self.stepped) * TICK_RATE)
+        if self.stepped is None or not 0 <= ticks <= MAX_TICKS:   # the first draw, a slow one, or a clock that was set
+            ticks, self.stepped = min(max(ticks, 0), MAX_TICKS), now
+        else:
+            self.stepped += ticks / TICK_RATE
+        game = lambda v: np.array([-v[1], v[0], v[2]], np.float64)
+        eye, forward = game(view._eye), game(look_vectors(view._yaw, view._pitch)[0])
+        surfaces, particles = [], []
+        for effect in self.made:
+            weather = getattr(effect, "weather", False)
+            if not hidden(view, PARTICLES if weather else SURFACES):
+                effect.step(ticks, eye, forward)
+                (particles if weather else surfaces).append(in_rows(effect.frame(eye, forward)))
+        return surfaces, particles
 
     def set_objects(self, view, path, rows):
         """``rows``: per frame the matrices of the instances of model ``path``, their fourth number the row of their light, their
@@ -211,7 +239,11 @@ class Effects:
     def draw(self, view):
         from nwo.levels.vertex_lit import _program
         frame = self.frame(view)
-        if frame is None:
+        surfaces, particles = self.compute(view)
+        if frame is not None:
+            surfaces += [frame] if frame["runs"] and not hidden(view, SURFACES) else []
+            particles += [frame] if frame["particles"] is not None and not hidden(view, PARTICLES) else []
+        if not surfaces and not particles:
             return
         gl, sh = view._gl, view._shading
         view._ext["glBindVertexArray"](0)
@@ -233,13 +265,15 @@ class Effects:
         for name in arrays:
             gl.glEnableClientState(name)
         try:
-            if not hidden(view, SURFACES) and frame["runs"]:
+            if surfaces:
                 program, u = _program(view, "level_effects", VERTEX, FRAGMENT, {},
                                       ("uTex", "uHasTex", "uShares", "uFixed", "uKeep"))
-                self._surfaces(view, frame, program, u)
-            if not hidden(view, PARTICLES) and frame["particles"] is not None and self.sheet is not None:
+                for shown in surfaces:
+                    self._surfaces(view, shown, program, u)
+            if particles and self.sheet is not None:
                 program, u = _program(view, "level_particles", VERTEX, PARTICLE_FRAGMENT, {}, ("uTex",))
-                self._particles(view, frame["particles"], program, u)
+                parts = [shown["particles"] for shown in particles]
+                self._particles(view, {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}, program, u)   # sorted together
         finally:
             for name in arrays:
                 gl.glDisableClientState(name)

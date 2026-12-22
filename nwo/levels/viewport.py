@@ -1434,7 +1434,7 @@ class LevelViewport(ModelViewport):
                             self.effects.draw(self)
                         except Exception as exc:   # the level stays; its effects are dropped
                             print(f"level viewer: effects failed: {type(exc).__name__}: {exc}", file=sys.stderr)
-                            self.effects.frames = []
+                            self.effects.frames, self.effects.made = [], []
                 else:
                     self._draw_level()
                 if self.decals_enabled:

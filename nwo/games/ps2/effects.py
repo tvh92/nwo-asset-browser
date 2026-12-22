@@ -1,0 +1,383 @@
+"""Effects of Ratchet & Clank's levels written out by hand, so that they run on without end and follow the viewer's camera where a
+recording (``live``) repeats and shows what the start of the level shows: the water of its pools, and its rain.
+
+The rules follow Lombyte's decompilation (https://github.com/lombyte-project/Lombyte, GPL-3.0): ``props/pool_set_scale.c``,
+``rendering/render_water_grids.c``, ``rendering/effects/ground_particle_scatter.c``, ``spawn_span_particle.c`` and
+``register_part_types.c``, and the disassembly of the parts it leaves as such. The collision grid follows OpenRAC's notes
+(https://github.com/OpenRAC/OpenRAC, ``docs/engine/formats/COLLISION.md``, MIT), which credit ReRAC and Wrench. What differs a
+level (the tiles, their textures and strengths, the height map) is read from the running level: ``runtime.Program.own_effects``.
+
+Everything is in the games' axes (Z up) and steps in ticks of 1/60 s; ``frame`` gives what ``live_effects`` draws, in the
+viewer's.
+"""
+from __future__ import annotations
+
+import math
+import struct
+
+import numpy as np
+
+from nwo.games.ps2.mesh import AXES
+
+TICK = 1 / 60
+_ORDER = list(AXES)
+SIDE, CELLS = 17, 16       # a tile's vertices and cells a side; a cell is one unit
+
+# -- pool water ------------------------------------------------------------------------------------------
+
+DAMPED, DAMPING = 0.16, 15 / 16   # heights from here on lose a part each step, lower ones none
+AMBIENT, CONTRAST = 0.573, 4.25
+WARM_UP = 30 * 60          # ticks run before the first frame: a level's water starts out flat
+
+
+def _borders(neighbours):
+    """(tiles, 19, 19) places in the flattened heights, with one 0 after them, of each tile's rows and columns -1 to 17.
+    ``neighbours``: the tile at y - 1, x - 1, y + 1, x + 1, then (-x, -y), (+x, -y), (-x, +y), (+x, +y), or -1."""
+    count = len(neighbours)
+    out = np.full((count, 19, 19), count * CELLS * CELLS)
+    side = {-1: slice(0, 1), 0: slice(1, 17), 1: slice(17, 19)}
+    own = {-1: np.array([15]), 0: np.arange(16), 1: np.array([0, 1])}
+    order = ((0, -1), (-1, 0), (0, 1), (1, 0), (-1, -1), (1, -1), (-1, 1), (1, 1))
+    for tile in range(count):
+        for (x, y), other in (((0, 0), tile), *zip(order, neighbours[tile])):
+            if other >= 0:
+                out[tile, side[y], side[x]] = other * CELLS * CELLS + own[y][:, None] * CELLS + own[x]
+    return out
+
+
+def _triangles(mask):
+    """The vertices (row * SIDE + column) of the triangles of a tile's shown 4 x 4 parts, in the order of the game's strips."""
+    out = []
+    for part in range(16):
+        if mask >> part & 1:
+            top, left = part // 4 * 4, part % 4 * 4
+            for row in range(top, top + 4):
+                for column in range(left, left + 4):
+                    a = row * SIDE + column
+                    out += [a, a + SIDE, a + 1, a + SIDE, a + 1, a + SIDE + 1]
+    return np.array(out, np.int64)
+
+
+def wave_step(now, before, borders):
+    """The next heights of all tiles (n, 16, 16) from the last two."""
+    h = np.append(now.ravel(), 0.0)[borders]
+    total = sum(h[:, 1 + a:17 + a, 1 + b:17 + b] for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b)
+    new = total * 0.25 - before
+    return np.where(np.abs(new) < DAMPED, new, new * DAMPING)
+
+
+def splash(heights, shown, tile, x, y, radius, amount):
+    """Add a drop at (x, y) cells from the tile's corner to its ``heights``; the game starts from the ``shown`` ones."""
+    rows, columns = (np.arange(max(0, int(v - radius)), min(15, int(v + radius)) + 1) for v in (y, x))
+    square = (columns - x) ** 2 + (rows[:, None] - y) ** 2
+    at = np.ix_([tile], rows, columns)
+    heights[at] = shown[at] + amount / np.sqrt(np.maximum(square, 1.0))
+
+
+def water_look(heights, corners, eye, light, scale):
+    """The place in the reflection's picture (n, 17, 17, 2) and the brightness (1 as full) of the tiles' vertices, seen from
+    ``eye``. ``heights``: (n, 19, 19) with borders; ``corners``: the world places of the first vertices."""
+    middle = heights[:, 1:18, 1:18]
+    n = np.stack([heights[:, 1:18, 2:19] - heights[:, 1:18, 0:17], heights[:, 2:19, 1:18] - heights[:, 0:17, 1:18],
+                  np.full_like(middle, -2.0)], -1)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    away = np.empty_like(n)
+    away[..., 0] = corners[:, None, None, 0] + np.arange(SIDE) - eye[0]
+    away[..., 1] = corners[:, None, None, 1] + np.arange(SIDE)[:, None] - eye[1]
+    away[..., 2] = corners[:, None, None, 2] + middle - eye[2]
+    away /= np.maximum(np.linalg.norm(away, axis=-1, keepdims=True), 1e-9)
+    facing = (away * n).sum(-1, keepdims=True)
+    seen = np.where(facing < 0, -away, 2 * facing * n - away)
+    bright = np.clip((n @ light - AMBIENT) * CONTRAST + AMBIENT, 0, 1) + 0.5
+    return seen[..., :2] * scale * 0.5 + 0.5, bright
+
+
+class Water:
+    """The pools of a level. ``settings``: ``light`` (3), ``scale`` of the reflection, ``clock`` (the share of a wave's step a tick
+    makes) and ``tiles``: dict(position, neighbours, mask, flat, scroll, layers [(texture key, blend)] * 2, odds, radius, amount,
+    heights (2, 16, 16): the last and the ones before)."""
+
+    def __init__(self, settings, seed=1):
+        tiles = [t for t in settings['tiles'] if t['mask']]
+        places = {t['index']: i for i, t in enumerate(tiles)}
+        self.random = np.random.default_rng(seed)
+        self.light, self.scale, self.clock = np.array(settings['light']), settings['scale'], settings['clock']
+        self.corners = np.array([t['position'] for t in tiles], np.float64) - (8, 8, 0)
+        self.borders = _borders([[places.get(k, -1) for k in t['neighbours']] for t in tiles])
+        self.now, self.before = (np.array([t['heights'][k] for t in tiles], np.float64) for k in (0, 1))
+        self.scroll = np.array([t['scroll'] for t in tiles], np.float64)
+        self.odds, self.radius, self.amount = (np.array([t[k] for t in tiles], np.float64) for k in ('odds', 'radius', 'amount'))
+        self.time = 1.0 - self.clock   # the first tick makes a step
+        self.shown = self.now
+        self.flat = np.zeros((len(tiles), SIDE, SIDE), bool)
+        for i, t in enumerate(tiles):
+            for bit, edge in enumerate((np.s_[i, 0], np.s_[i, :, 16], np.s_[i, 16], np.s_[i, :, 0])):
+                if t['flat'] >> bit & 1:
+                    self.flat[edge] = True
+        row, column = np.divmod(np.arange(SIDE * SIDE), SIDE)
+        self.grid, self.second = np.stack([column, row], -1) / 4.0, (row + column) % 2 == 1
+        groups = {}
+        for i, t in enumerate(tiles):
+            groups.setdefault(tuple(t['layers']), []).append(_triangles(t['mask']) + i * SIDE * SIDE)
+        self.vertices, self.runs, first = [], [], 0
+        for layers, parts in groups.items():
+            part = np.concatenate(parts)
+            self.vertices.append(part)
+            for layer, (key, blend) in enumerate(layers):
+                self.runs.append((layer, (key, blend, (0, 0), 0x60, first, len(part))))
+            first += len(part)
+        self.vertices = np.concatenate(self.vertices)
+        for _ in range(WARM_UP):
+            self.tick()
+
+    def tick(self):
+        for tile in np.flatnonzero(self.random.random(len(self.odds)) * self.odds < 1):
+            x, y = self.random.uniform(4, 12, 2)
+            splash(self.now, self.shown, tile, x, y, self.radius[tile], self.amount[tile])
+        if self.time >= 1.0 - self.clock - 1e-6:
+            self.time = self.clock
+            self.now, self.before = wave_step(self.now, self.before, self.borders), self.now
+            self.shown = self.before
+        else:
+            self.shown = self.before + (self.now - self.before) * self.time
+        self.time += self.clock
+        s = self.scroll   # u, v, their steps, two turns, their steps, the size of the turns
+        s[:, 0:2] = (s[:, 0:2] + s[:, 2:4]) % 1.0
+        s[:, 4:6] = (s[:, 4:6] + s[:, 6:8]) % (2 * math.pi)
+
+    def step(self, ticks, _eye, _forward):
+        for _ in range(ticks):
+            self.tick()
+
+    def surface(self, eye):
+        """(positions, the surface's uvs, the reflection's uvs, brightness bytes) of the tiles' vertices, seen from ``eye``."""
+        h = np.append(self.shown.ravel(), 0.0)[self.borders]
+        place, bright = water_look(h, self.corners, np.asarray(eye, np.float64), self.light, self.scale)
+        positions = np.empty((len(h), SIDE, SIDE, 3))
+        positions[..., 0] = self.corners[:, None, None, 0] + np.arange(SIDE)
+        positions[..., 1] = self.corners[:, None, None, 1] + np.arange(SIDE)[:, None]
+        positions[..., 2] = self.corners[:, None, None, 2] + np.where(self.flat, 0.0, h[:, 1:18, 1:18])
+        s = self.scroll
+        turns = [s[:, None, 0:2] + np.stack([np.cos(s[:, k]), np.sin(s[:, k])], -1)[:, None] * s[:, None, 8:9] for k in (4, 5)]
+        uvs = self.grid + np.where(self.second[None, :, None], turns[1], turns[0])
+        return positions.reshape(-1, 3), uvs.reshape(-1, 2), place.reshape(-1, 2), np.floor(bright * 128).ravel().astype(np.uint8)
+
+    def frame(self, eye, _forward):
+        positions, *uvs, bright = self.surface(eye)
+        at, count = self.vertices, len(self.vertices)
+        colours = np.zeros((count, 4), np.uint8)
+        colours[:, :3] = bright[at, None]
+        positions = positions[at][:, _ORDER].astype(np.float32)
+        return dict(positions=np.concatenate([positions, positions]), uvs=np.concatenate([uv[at] for uv in uvs]).astype(np.float32),
+                    colours=np.concatenate([colours, colours]),
+                    runs=[(*state[:4], state[4] + layer * count, state[5]) for layer, state in self.runs], particles=None)
+
+
+# -- the ground ------------------------------------------------------------------------------------------
+
+class Collision:
+    """A level's collision grid: cells of 4 units, found by z, then y, then x."""
+
+    def __init__(self, data):
+        self.data, self.cells = data, {}
+        self.base = struct.unpack_from('<i', data)[0]
+
+    def _node(self, at, index, item):
+        """The entry for cell ``index`` of a table (first cell, count, entries), 0 for none."""
+        first, count = struct.unpack_from('<hH', self.data, at)
+        if not 0 <= index - first < count:
+            return 0
+        return struct.unpack_from(item, self.data, at + 4 + (index - first) * struct.calcsize(item))[0]
+
+    def cell(self, x, y, z):
+        """The triangles (n, 3, 3) of a cell, or None."""
+        key = x, y, z
+        if key not in self.cells:
+            at = self._node(self.base, z, '<H') * 4
+            for index in (y, x):
+                at = at and self._node(self.base + at, index, '<I')
+            self.cells[key] = self._leaf(self.base + (at >> 8), key) if at else None
+        return self.cells[key]
+
+    def _leaf(self, at, key):
+        faces, vertices, quads = struct.unpack_from('<HBB', self.data, at)
+        words = np.frombuffer(self.data, '<i4', vertices, at + 4)
+        points = np.stack([words << 22 >> 22, words << 12 >> 22, words >> 20], -1) / (16, 16, 64) + np.array(key) * 4 + 2
+        rows = np.frombuffer(self.data, np.uint8, faces * 4, at + 4 + vertices * 4).reshape(-1, 4)[:, :3]
+        last = np.frombuffer(self.data, np.uint8, quads, at + 4 + vertices * 4 + faces * 4)
+        tris = np.concatenate([rows, np.stack([rows[:quads, 0], rows[:quads, 2], last], -1)])
+        return points[tris] if len(tris) else None
+
+    def highest(self, x, y, top, bottom):
+        """The height of the first face a line down from ``top`` to ``bottom`` meets, or None."""
+        for z in range(int(top // 4), int(bottom // 4) - 1, -1):
+            tris = self.cell(int(x // 4), int(y // 4), z)
+            if tris is None:
+                continue
+            a, u, v = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+            area = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+            with np.errstate(divide='ignore', invalid='ignore'):
+                s = ((x - a[:, 0]) * v[:, 1] - (y - a[:, 1]) * v[:, 0]) / area
+                t = (u[:, 0] * (y - a[:, 1]) - u[:, 1] * (x - a[:, 0])) / area
+                height = a[:, 2] + s * u[:, 2] + t * v[:, 2]
+                hit = (area < 0) & (s >= 0) & (t >= 0) & (s + t <= 1) & (height <= top) & (height >= bottom)
+            if hit.any():
+                return float(height[hit].max())
+        return None
+
+
+class Ground:
+    """The height map a level keeps for its weather: a byte a unit, 0 the highest."""
+
+    def __init__(self, stride, low, high, rows):
+        self.low, self.high = low, high
+        self.map = np.frombuffer(rows, np.uint8).reshape(-1, stride)
+        self.step = (high - low) / 256
+
+    def __call__(self, points):
+        x, y = (np.clip(points[:, k].astype(np.int64), 0, self.map.shape[1 - k] - 1) for k in (0, 1))
+        return self.low + (self.high - self.low) * (1 - self.map[y, x] / 255.0)
+
+
+# -- rain --------------------------------------------------------------------------------------------------
+
+GRAVITY = 9.8 * TICK * TICK
+ABOVE, BELOW = 10.0, 5.0   # drops start this far above the camera, and are followed to this far below it
+FALL, SPREAD, WIND = 18.0, 2 * TICK, 5 * TICK
+LIFE = 27                  # ticks a splash lasts
+SPLASH_SIZE = 31500 / 210000
+LEAP = 4.0                 # a camera that moves further in a tick was put there: the drops do not go with it
+FILL = 90                  # ticks until as many drops fall as will
+
+
+class Rain:
+    """Rain around the camera. ``settings``: ``stride``, ``low``, ``high`` and ``rows`` of the height map, ``streaks`` and
+    ``splashes``: the numbers of their particle textures."""
+
+    weather = True   # drawn with the particles
+
+    def __init__(self, settings, collision=None, seed=1):
+        self.random, self.collision = np.random.default_rng(seed), collision
+        self.ground = Ground(*(settings[k] for k in ('stride', 'low', 'high', 'rows')))
+        self.streaks, self.pictures = (np.array(settings[k], np.uint8) for k in ('streaks', 'splashes'))
+        self.eye, self.wait = None, 0.0
+        self.drops = dict(position=np.zeros((0, 3)), end=np.zeros((0, 3)), speed=np.zeros((0, 3)), ground=np.zeros(0),
+                          far=np.zeros(0, bool))
+        self.splashes = dict(position=np.zeros((0, 3)), life=np.zeros(0, np.int64), alpha=np.zeros(0, np.int64))
+
+    def _weather(self):
+        """Another wind, and an amount that goes with it."""
+        self.wind, self.wait = self.random.uniform(-WIND, WIND, 2), self.random.uniform(2, 10)
+        self.count = int(math.hypot(*self.wind) / math.hypot(WIND, WIND) * 4 + 4)
+
+    def _around(self, eye, forward, ahead, radius, count):
+        """Places above the camera; both coordinates are drawn on their own, as the game does."""
+        turns, sizes = self.random.uniform(0, 2 * math.pi, (count, 2)), self.random.uniform(0, radius, (count, 2))
+        out = np.empty((count, 3))
+        out[:, 0] = eye[0] + forward[0] * ahead + np.cos(turns[:, 0]) * sizes[:, 0]
+        out[:, 1] = eye[1] + forward[1] * ahead + np.sin(turns[:, 1]) * sizes[:, 1]
+        out[:, 2] = eye[2] + ABOVE
+        return out
+
+    def _drops(self, eye, places, fall, far):
+        ground = self.ground(places)
+        good = ground < eye[2] + ABOVE
+        places, ground, fall, far = places[good], ground[good], fall[good], far[good]
+        speed = np.empty_like(places)
+        speed[:, :2] = self.wind + self.random.uniform(-SPREAD, SPREAD, (len(places), 2))
+        speed[:, 2] = -fall * TICK
+        size = np.where(far, self.random.uniform(1.0, 5.0, len(far)), self.random.uniform(0.01, 1.0, len(far)))
+        end = places + speed * (size / np.linalg.norm(speed, axis=1))[:, None]
+        new = dict(position=places, end=end, speed=speed, ground=np.maximum(ground, eye[2] - BELOW), far=far)
+        self.drops = {k: np.concatenate([v, new[k]]) for k, v in self.drops.items()}
+
+    def _splashes(self, eye, places):
+        top = self.ground(places) + self.ground.step
+        hits = []
+        for (x, y, _z), start in zip(places, top):
+            if start < eye[2] + BELOW and self.collision is not None:
+                height = self.collision.highest(x, y, start, start - 2 * self.ground.step)
+                if height is not None:
+                    hits.append((x, y, height))
+        if hits:
+            hits = np.array(hits)
+            alpha = (np.hypot(hits[:, 0] - eye[0], hits[:, 1] - eye[1]) / 60 * 191 + 64).astype(np.int64) & 255
+            new = dict(position=hits + (0, 0, 0.1), life=np.full(len(hits), LIFE), alpha=alpha)
+            self.splashes = {k: np.concatenate([v, new[k]]) for k, v in self.splashes.items()}
+
+    def _fall(self, eye, drift):
+        d = self.drops
+        x, y, z = d['position'].T
+        alive = (z >= d['ground']) & (np.minimum(x, y) >= 0) & (np.maximum(x, y) <= 512)
+        d = {k: v[alive] for k, v in d.items()}
+        cell = d['end'][:, :2].astype(np.int64)
+        step = d['speed'] + drift
+        d['end'], d['position'] = d['end'] + step, d['position'] + step
+        moved = (cell != d['end'][:, :2].astype(np.int64)).any(axis=1)
+        d['ground'][moved] = np.maximum(self.ground(d['end'][moved]), eye[2] - BELOW)
+        d['speed'][:, 2] -= GRAVITY
+        alive = ~moved | (d['end'][:, 2] >= d['ground'])
+        self.drops = {k: v[alive] for k, v in d.items()}
+        self.splashes['life'] = self.splashes['life'] - 1
+        alive = self.splashes['life'] > 0
+        self.splashes = {k: v[alive] for k, v in self.splashes.items()}
+
+    def tick(self, eye, forward):
+        eye = np.asarray(eye, np.float64)
+        drift = eye - self.eye if self.eye is not None else np.zeros(3)
+        if np.linalg.norm(drift) > LEAP:
+            drift = np.zeros(3)
+        self.eye = eye
+        self.wait -= TICK
+        if self.wait <= 0:
+            self._weather()
+        more = int(self.count * 1.4)
+        places = self._around(eye, forward, 16, 18, self.count)
+        away = np.hypot(places[:, 0] - eye[0], places[:, 1] - eye[1])
+        self._drops(eye, places, np.maximum(0.5, FALL - np.maximum(away - 8, 0) * 0.15), away > 8)
+        self._drops(eye, self._around(eye, forward, 0, 8, more), np.full(more, FALL), np.zeros(more, bool))
+        self._splashes(eye, self._around(eye, forward, 30, 30, more))
+        self._splashes(eye, self._around(eye, forward, 4, 8, more // 2))
+        self._fall(eye, drift)
+
+    def step(self, ticks, eye, forward):
+        """``ticks`` more, the camera moving evenly to ``eye``; it looks along ``forward``."""
+        if self.eye is None or np.linalg.norm(np.asarray(eye) - self.eye) > LEAP * max(ticks, 1):
+            self.eye, ticks = None, max(ticks, FILL)
+            self.drops, self.splashes = ({k: v[:0] for k, v in d.items()} for d in (self.drops, self.splashes))
+        start = np.asarray(eye, np.float64) if self.eye is None else self.eye
+        for i in range(ticks):
+            self.tick(start + (np.asarray(eye) - start) * ((i + 1) / ticks), forward)
+
+    def frame(self, _eye, _forward):
+        d, s = self.drops, self.splashes
+        drops, splashes = len(d['far']), len(s['life'])
+        both = lambda a, b, kind: np.concatenate([np.broadcast_to(np.asarray(a, kind), (drops, *np.shape(a)[1:])),
+                                                  np.broadcast_to(np.asarray(b, kind), (splashes, *np.shape(b)[1:]))])
+        each = lambda a, b, kind=np.float32: both(np.reshape(a, (-1, 1))[:, 0], np.reshape(b, (-1, 1))[:, 0], kind)
+        alpha = np.where(d['far'], 0xD, 0x14)
+        colour, colour_end = np.empty((drops + splashes, 4), np.uint8), np.zeros((drops + splashes, 4), np.uint8)
+        colour[:drops, :3], colour[:drops, 3] = 0x60, alpha >> 2
+        colour_end[:drops, :3], colour_end[:drops, 3] = (0x70, 0x70, 0x90), alpha
+        colour[drops:, :3], colour[drops:, 3] = (0x70, 0x70, 0x90), s['life'] * s['alpha'] // LIFE
+        picture = np.minimum((LIFE - s['life']) * 9 // LIFE, len(self.pictures) - 1)
+        particles = dict(kind=each(3, 0, np.uint8), texture=each(self.streaks[d['far'].astype(int)], self.pictures[picture], np.uint8),
+                         blend=each(0x44, 0x48, np.uint8), colour=colour, turn=each(0, 0xA0 / 256), near=each(1.0, 0.5),
+                         far=each(192.0, 128.0), size=each(0, SPLASH_SIZE), colour_end=colour_end,
+                         position=both(d['position'], s['position'], np.float32)[:, _ORDER], width=each(np.where(d['far'], 0.5, 0.015), 0),
+                         end=both(d['end'], s['position'], np.float32)[:, _ORDER], width_end=each(1.0, 0))
+        return dict(positions=np.zeros((0, 3), np.float32), uvs=np.zeros((0, 2), np.float32), colours=np.zeros((0, 4), np.uint8),
+                    runs=[], particles=particles)
+
+
+def made(settings, level=None):
+    """The effects of a level's ``settings`` (``runtime.Program.own_effects``); ``level``: its files, for the collision grid."""
+    found = []
+    if settings.get('water') and any(t['mask'] for t in settings['water']['tiles']):
+        found.append(Water(settings['water']))
+    if settings.get('rain'):
+        collision = None
+        if level is not None:
+            collision = Collision(level.block(struct.unpack_from('<i', level.index, 0x14)[0]))
+        found.append(Rain(settings['rain'], collision))
+    return found
