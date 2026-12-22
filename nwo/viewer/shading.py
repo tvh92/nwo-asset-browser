@@ -3108,6 +3108,9 @@ class Shading:
         if translation.get('kind') == 'rcra' and not instanced:
             from nwo.viewer.rcra_glsl import vertex_source
             return vertex_source()
+        if translation.get('vertex_light') and not instanced:      # a Tools of Destruction tie
+            from nwo.viewer.luna_tod import vertex_source
+            return vertex_source()
         return INSTANCED_VERTEX if instanced else VERTEX
 
     def native_program(self, translation, srgb, instanced=False, scene=False, experimental=False, rule_preview=False, alpha_api=None,
@@ -3132,6 +3135,7 @@ class Shading:
                 from nwo.viewer import luna_glsl, rcra_glsl
                 surface = luna_glsl.fragment_source(translation)
                 names = (*OPAQUE_UNIFORMS, *surface['samplers'], rcra_glsl.PASS_UNIFORM, *rcra_glsl.SCENE_UNIFORMS)
+                extra = {'aRcraColour': RCRA_COLOUR_ATTRIBUTE} if translation.get('vertex_light') and not instanced else {}
             else:
                 surface = fragment_source(translation, srgb, experimental=experimental, rule_preview=rule_preview,
                                           alpha_api=alpha_api, alpha_discard=alpha_discard, alpha_opacity=alpha_opacity)

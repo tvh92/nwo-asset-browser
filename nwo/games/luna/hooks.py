@@ -272,12 +272,12 @@ def _cached(source, cache, path, srgb=False, hd=True, binding=None):
 
 def _program_receipt(source, path, moby=True):
     """The viewer receipt of a material whose fragment program can be read (nwo.viewer.luna_glsl): one it carries itself, or
-    a Tools of Destruction moby's from the decrypted executable. None for any other material. Raises
+    a Tools of Destruction one from the decrypted executable. None for any other material. Raises
     programs.ProgramError when a program cannot be read or translated."""
     from nwo.games.luna import newlevel, programs
     from nwo.viewer import luna_glsl
     if source.engine != 'new':
-        return _executable_receipt(source, path) if moby else None
+        return _executable_receipt(source, path, 'moby' if moby else 'tie')
     level_name, index = parse_path(path, 'materials')
     payload = source.new_level(level_name).asset(newlevel.MATERIALS, index)
     program = programs.probe_program(payload)
@@ -296,25 +296,25 @@ def _program_receipt(source, path, moby=True):
     return luna_glsl.receipt(translated, programs.constants(payload), layouts, moby)
 
 
-def _executable_receipt(source, path):
+def _executable_receipt(source, path, kind):
     from nwo.games.luna import programs
     from nwo.viewer import luna_tod
-    table = source.moby_programs()
+    table = source.executable_programs()
     if table is None:
         return None
     level_name, index = parse_path(path, 'materials')
     main = source.level(level_name).main
     constants = materials_mod.shader_constants(main, index)
-    program = table.program(constants['features'], constants['mode'] != 0)
+    program = table.program(constants['features'], constants['mode'] != 0, kind)
     if program is None:
         return None
     translated = programs.translate(program)
     refs, layouts = materials_mod.record(main, index)['textures'], {}
     for unit, slot in luna_tod.SLOT_OF_UNIT.items():
-        if unit in translated['units'] and refs[slot] and not (unit == 2 and luna_tod.default_mask(constants)):
+        if unit in translated['units'] and refs[slot] and not (unit == 2 and luna_tod.default_mask(constants, kind)):
             address, = main.unpack('I', refs[slot] + 8)
             layouts[unit] = dict(biased=(address >> 12) & 0xF == 1, gamma=[bool(address >> (20 + k) & 1) for k in range(3)])
-    return luna_tod.receipt(translated, constants, layouts)
+    return luna_tod.receipt(translated, constants, layouts, kind)
 
 
 def _program_textures(source, receipt, info, cache, hd):
@@ -422,13 +422,13 @@ def material_rules(source, materials, translations=None):
                                native_limitations=[' '.join(receipt['limitations']) + detail])
             continue
         rules[path] = dict(graphs=[], rule_kind=materials_mod.RULE_KIND, rule=None,
-                           native_limitations=[materials_mod.LIMITATION + gamma + _executable_note(source, material) + detail])
+                           native_limitations=[materials_mod.LIMITATION + gamma + _executable_note(source) + detail])
     return rules
 
 
-def _executable_note(source, material):
-    """How to get the game's own shaders for a Tools of Destruction moby whose executable is still encrypted."""
-    if source.game_id != 'rcf_tod' or material.get('model_kind') != 'moby' or source.moby_programs() is not None:
+def _executable_note(source):
+    """How to get the game's own shaders for Tools of Destruction while its executable is still encrypted."""
+    if source.game_id != 'rcf_tod' or source.executable_programs() is not None:
         return ''
     return (' The 3D view can draw the game\'s own shader once the executable is decrypted: in RPCS3, Utilities > Decrypt '
             'PS3 Binaries on USRDIR/EBOOT.BIN, which writes EBOOT.elf beside it.')

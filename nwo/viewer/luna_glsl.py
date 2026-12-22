@@ -31,6 +31,7 @@ UNBOUND = {0: 'vec4(1.0)', 1: 'vec4(0.0, 0.0, 1.0, 1.0)', 2: 'vec4(0.0, 0.5, 0.0
            13: 'vec4(1.0)'}
 BLENDS = {1: 'blended', 2: 'additive', 3: 'blended', 6: 'blended'}
 CUTOUT_MODES, CUTOFF = (4, 5), 128 / 255
+SOFT_CUTOFF = 4 / 255
 FORWARD_KIND = 'rcra_translated'   # viewport.TRANSLATED_FORWARD: the two-pass forward path this program shares
 LIMITATION = ('The game\'s own fragment program (translated from the material\'s RSX microcode; ReLunacy, GPL-3.0). The '
               'light probe, key light and reflections are the viewer\'s review lighting, not the level\'s; sun shadow, fog, '
@@ -57,7 +58,7 @@ def forward_rule(row):
     if row['blend'] == 'opaque':
         return None
     return dict(kind=FORWARD_KIND, blend=row['blend'], two_sided=row['constants']['two_sided'], reads_scene=row['scene'],
-                covers=row['blend'] == 'additive')
+                covers=row['blend'] == 'additive', solid_first=bool(row.get('soft_edge')))
 
 
 HELPERS = """
@@ -107,6 +108,10 @@ def _textures(row):
             body = ' '.join(text) + ' return t;'
         elif unit == 4:     # the probe: ambient light, and in alpha how much of the sun the direction sees
             body = 'return vec4(lunaAmbient(c.xyz), 1.0 - clamp(-0.8 * normalize(c.xyz).y, 0.0, 1.0));'
+        elif unit == 7 and row.get('profile') == 'tod':
+            from nwo.viewer.luna_tod import REFLECTION
+            lines.append('vec3 todEncode(vec3 c);')
+            body = REFLECTION
         elif unit == 7:     # the reflection cube; the program adds its bias to alpha itself in A Crack in Time only
             roughness = (0.15, 0.3, 0.6, 1.0)[c['filter']]
             body = 'return vec4(lunaReflection(c.xyz, %s), %s);' % (_f(roughness), _f(1.0 - c['reflection_bias']))
@@ -229,7 +234,10 @@ def fragment_source(row):
     main = ['sceneCaptureNormal = normalize(vNrm);', 'lunaSetup();', 'vec4 o = rsxShader();',
             'o = mix(o, vec4(0.0), vec4(notEqual(o, o)));']
     mode = row['constants']['mode']
-    if mode in CUTOUT_MODES:    # A Crack in Time's opaque programs write a glow mask to alpha: its cut reads the albedo
+    soft = row.get('soft_edge')
+    if soft:        # viewport._draw_translated_forward: pass 0 is the solid part, pass 1 blends
+        main.append(f'if (o.a < ({PASS_UNIFORM} == 0 ? {_f(CUTOFF)} : {_f(SOFT_CUTOFF)})) discard;')
+    elif mode in CUTOUT_MODES:    # A Crack in Time's opaque programs write a glow mask to alpha: its cut reads the albedo
         alpha = 'texture2D(uNativeTex0, vUV).a' if row['constants']['early'] and 0 in row['layouts'] else 'o.a'
         main.append(f'if ({alpha} < {_f(CUTOFF)}) discard;')
     if row['blend'] == 'opaque':
@@ -237,7 +245,8 @@ def fragment_source(row):
     else:
         if row['blend'] == 'additive':      # the shared forward path's first pass multiplies what is behind: by 1
             main.append(f'if ({PASS_UNIFORM} == 0) {{ sceneOutput(vec4(1.0)); return; }}')
-        main += ['float a = %s;' % ('clamp(o.a, 0.0, 1.0)' if mode in BLENDS else '1.0'),
+        main += ['float a = %s;' % (f'{PASS_UNIFORM} == 0 ? 1.0 : clamp(o.a, 0.0, 1.0)' if soft else
+                                  'clamp(o.a, 0.0, 1.0)' if mode in BLENDS else '1.0'),
                  f'sceneOutput(vec4(display({colour} * a), a));']
     source = (prefix + declarations + FRAME_HELPERS + HELPERS + _textures(row) + setup(row) + row['program']['body']
               + 'void main() {\n    ' + '\n    '.join(main) + '\n}\n')

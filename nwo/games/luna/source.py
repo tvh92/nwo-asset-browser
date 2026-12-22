@@ -194,12 +194,12 @@ class LunaSource:
             self._store_index(index)
         self._apply(index)
 
-    def moby_programs(self):
-        """The moby shaders of Tools of Destruction's decrypted executable (nwo.games.luna.executable), or None."""
-        if not hasattr(self, '_moby_programs'):
+    def executable_programs(self):
+        """The moby and tie shaders of Tools of Destruction's decrypted executable (nwo.games.luna.executable), or None."""
+        if not hasattr(self, '_executable_programs'):
             from nwo.games.luna import executable
-            self._moby_programs = executable.find(self.title.usrdir) if self.game_id == 'rcf_tod' else None
-        return self._moby_programs
+            self._executable_programs = executable.find(self.title.usrdir) if self.game_id == 'rcf_tod' else None
+        return self._executable_programs
 
     # -- index -------------------------------------------------------------------------------------
 

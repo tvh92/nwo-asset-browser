@@ -58,6 +58,10 @@ def _vertex_colours(decoded, meshes):
     """{'vertex_colours': (n, 4) uint8 RGBA} for a Rift Apart model with a colour section, else {}: the stored bytes, which
     the translated materials (rcra_glsl) read as TEXCOORD4. Meshes without colours read 255 (1.0), the engine's value for a
     subset without a colour stream. R&C 2016 rules read the colour alpha only (rock_alpha)."""
+    if decoded.get('game')=='luna' and meshes and all(_present(mesh.get('vertex_light')) for mesh in meshes):
+        # A PS3 tie's baked light multiplier and alpha (nwo.games.luna.tie.vertex_light), read by nwo.viewer.luna_tod.
+        light=np.concatenate([np.asarray(mesh['vertex_light'],np.float64) for mesh in meshes])
+        return dict(vertex_colours=np.rint(np.clip(light,0.0,1.0)*255.0).astype(np.uint8))
     if decoded.get('game')!='rcra' or not any(_present(mesh.get('colors')) for mesh in meshes):return {}
     parts=[np.rint(np.asarray(mesh['colors'],dtype=np.float64).reshape(-1,4)*255.0) if _present(mesh.get('colors'))
            else np.full((len(mesh['positions']),4),255.0) for mesh in meshes]

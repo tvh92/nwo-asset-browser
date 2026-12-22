@@ -120,6 +120,16 @@ def decode(level, index, materials, as_arrays=True, label=None):
     return decoded
 
 
+def vertex_light(records):
+    """(n, 4) float32 per vertex of an old-engine tie: half the baked light multiplier (0 to 2) and the vertex alpha, both
+    packed in the int16 after the position, then ones. ReLunacy's ``VertexFormat0.cs``, from the retail vertex programs:
+    fract(|w| / 32768) x 2 and fract(|w| / 128)."""
+    packed = np.abs(records['attr'].astype(np.int32))
+    out = np.ones((len(packed), 4), np.float32)
+    out[:, 0], out[:, 1] = packed % 32768 / 32768.0, packed % 128 / 128.0
+    return out
+
+
 def _assemble(rec, label, materials, as_arrays, old, vertices, indices):
     scale = np.array(rec['scale'], np.float64)
     if not np.all(np.isfinite(scale)) or np.any(scale == 0):
@@ -141,7 +151,8 @@ def _assemble(rec, label, materials, as_arrays, old, vertices, indices):
             notes.append(f'Mesh {number}: two-layer mesh; its second material ({m["second_material"]}) and blend mask '
                          'are not drawn')
         out.append(mesh_dict(number, positions, normals, tangents, uvs_of(records), tris, material,
-                             as_arrays=as_arrays, raw_record_hex=m['raw'].hex()))
+                             as_arrays=as_arrays, raw_record_hex=m['raw'].hex(),
+                             **(dict(vertex_light=vertex_light(records)) if old else {})))
     if not out:
         raise ValueError(f'{label} has no drawable meshes')
     from nwo.games.luna.geometry import looks

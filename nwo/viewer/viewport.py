@@ -3012,8 +3012,13 @@ class ModelViewport(_TkFrame):
         gl.glDepthMask(0); gl.glEnable(self.GL_BLEND)
         (gl.glDisable if forward.get('two_sided') else gl.glEnable)(self.GL_CULL_FACE)
         if mode == 'blended' and plain_lerp(entry.get('native_translation')):
-            sh.glUniform1i(u[PASS_UNIFORM], 1)
             blend((one, one_minus_src_alpha), (one, one_minus_src_alpha))
+            if forward.get('solid_first'):      # a Tools of Destruction soft edge (luna_tod): its solid part writes depth
+                sh.glUniform1i(u[PASS_UNIFORM], 0)
+                gl.glDepthMask(1)
+                self._draw_range(index_array, first, count)
+                gl.glDepthMask(0)
+            sh.glUniform1i(u[PASS_UNIFORM], 1)
             self._draw_range(index_array, first, count)
             self._blend_over()
             return

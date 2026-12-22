@@ -1,4 +1,4 @@
-"""The fragment programs of Tools of Destruction's mobys, in the game's decrypted executable (``EBOOT.elf``).
+"""The fragment programs of Tools of Destruction's mobys and ties, in the game's decrypted executable (``EBOOT.elf``).
 
 A PS3 executable is encrypted (``EBOOT.BIN``); RPCS3 decrypts one on request and writes the ELF beside it. The program
 wrapper and its translation are nwo.games.luna.programs. The table array is found by the shape ReLunacy
@@ -7,6 +7,9 @@ wrapper and its translation are nwo.games.luna.programs. The table array is foun
 (NPUA80965): the selector at 0x00558F7C takes entry ``key + 32 * row`` from the seventh table (0x100C3B18), with the row 0
 in the opaque pass (0x0055D190) and 1 in the blended and alpha-tested ones (0x0055DB0C, 0x0055F14C, 0x0055FC80), and writes
 the moby's light block to the patch groups from 6 on.
+
+Ties without a lightmap read the sixth table by the same key (ReLunacy's reading: the tie shell adds 0x20 to the key, in the
+family 0x200 past the lightmapped one). A tie on its own has no lightmap, so the lightmapped programs are not read here.
 """
 from __future__ import annotations
 
@@ -17,16 +20,16 @@ import numpy as np
 from nwo.games.luna import programs
 
 KEY_BITS = 0x1D             # parallax, reflection, normal map, detail map: the feature bits a table is indexed by
-MOBY_TABLE = 6
+TIE_TABLE, MOBY_TABLE = 5, 6
 TABLES, TABLE_SIZE = 15, 0x80
 
 
-class MobyPrograms:
-    """The two rows of a decrypted executable's moby table. Raises ProgramError when it holds none."""
+class ExecutablePrograms:
+    """The moby and tie tables of a decrypted executable. Raises ProgramError when it holds none."""
 
     def __init__(self, data):
         self.data, self.segments = data, _segments(data)
-        self.table = self._find()
+        self.tables = self._find()
 
     def _offset(self, address):
         for start, offset, size in self.segments:
@@ -49,13 +52,13 @@ class MobyPrograms:
             for k in range(1, TABLES):
                 hit &= words[2 * k:len(words) - span + 2 * k] == first + TABLE_SIZE * k
             for at in np.nonzero(hit)[0]:
-                table = int(first[at]) + MOBY_TABLE * TABLE_SIZE
+                tables = {'moby': int(first[at]) + MOBY_TABLE * TABLE_SIZE, 'tie': int(first[at]) + TIE_TABLE * TABLE_SIZE}
                 try:
-                    if self._read(table, 0, 0) and self._read(table, 0x0C, 1):
-                        return table
+                    if self._read(tables['moby'], 0, 0) and self._read(tables['moby'], 0x0C, 1):
+                        return tables
                 except programs.ProgramError:
                     continue
-        raise programs.ProgramError('no moby shader table in the executable')
+        raise programs.ProgramError('no shader tables in the executable')
 
     def _read(self, table, key, row):
         at = self._offset(self._word(table + 4 * (key + 32 * row)))
@@ -65,9 +68,10 @@ class MobyPrograms:
         wrapper[0:2] = b'\0\0'      # the size's high half is a register count here
         return programs.parse_program(bytes(wrapper))
 
-    def program(self, features, blended):
-        """The parsed program of a material's feature byte, or None when the table has none for it."""
-        return self._read(self.table, features & KEY_BITS, int(blended))
+    def program(self, features, blended, kind='moby'):
+        """The parsed program of a material's feature byte, or None when the table has none for it. ``blended`` picks a moby's
+        second row; the tie programs all keep the albedo's alpha."""
+        return self._read(self.tables[kind], features & KEY_BITS, int(blended and kind == 'moby'))
 
 
 def _segments(data):
@@ -86,10 +90,10 @@ def _segments(data):
 
 
 def find(usrdir):
-    """The MobyPrograms of the first ``*.elf`` in USRDIR that holds the table, or None."""
+    """The ExecutablePrograms of the first ``*.elf`` in USRDIR that holds the tables, or None."""
     for path in sorted(usrdir.glob('*.elf')):
         try:
-            return MobyPrograms(path.read_bytes())
+            return ExecutablePrograms(path.read_bytes())
         except (programs.ProgramError, OSError, struct.error):
             continue
     return None

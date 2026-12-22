@@ -47,7 +47,7 @@ def record(features=0x0C, mode=0, flags=0):
 
 class ExecutableTests(unittest.TestCase):
     def test_the_moby_table_and_its_rows(self):
-        table = executable.MobyPrograms(build_elf())
+        table = executable.ExecutablePrograms(build_elf())
         self.assertEqual(table.program(0x0C, False)['microcode'], MICROCODE)
         self.assertEqual(table.program(0x0E, False)['microcode'], MICROCODE)     # gloss is not part of the key
         self.assertNotEqual(table.program(0x0C, True)['microcode'], MICROCODE)
@@ -55,7 +55,7 @@ class ExecutableTests(unittest.TestCase):
 
     def test_an_encrypted_or_foreign_file_is_passed_over(self):
         with self.assertRaises(programs.ProgramError):
-            executable.MobyPrograms(b'SCE\0' + bytes(0x100))
+            executable.ExecutablePrograms(b'SCE\0' + bytes(0x100))
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'A.elf').write_bytes(b'nothing')
             self.assertIsNone(executable.find(Path(tmp)))
@@ -68,10 +68,10 @@ class InputTests(unittest.TestCase):
         from nwo.games.luna.ighw import Ighw
         return material.shader_constants(Ighw(record(**row)), 0)
 
-    def receipt(self, **row):
-        table = executable.MobyPrograms(build_elf())
+    def receipt(self, kind='moby', **row):
+        table = executable.ExecutablePrograms(build_elf())
         translated = programs.translate(table.program(12, row.get('mode', 0) != 0))
-        return luna_tod.receipt(translated, self.constants(**row), {0: dict(biased=False, gamma=[False] * 3)})
+        return luna_tod.receipt(translated, self.constants(**row), {0: dict(biased=False, gamma=[False] * 3)}, kind)
 
     def test_constants(self):
         values = self.constants(flags=0x0A)
@@ -89,10 +89,29 @@ class InputTests(unittest.TestCase):
         self.assertEqual(luna_glsl.forward_rule(self.receipt(mode=6))['blend'], 'blended')
         self.assertIn('discard;', luna_glsl.fragment_source(self.receipt(mode=4))['source'])
 
+    def test_a_soft_edge_is_drawn_solid_then_blended(self):
+        soft, cutout = luna_glsl.forward_rule(self.receipt(mode=5)), luna_glsl.forward_rule(self.receipt(mode=4))
+        self.assertEqual((soft['blend'], soft['solid_first'], cutout), ('blended', True, None))
+        self.assertFalse(luna_glsl.forward_rule(self.receipt(mode=6))['solid_first'])
+
+    def test_a_tie_reads_its_baked_vertex_light(self):
+        import numpy as np
+        from nwo.games.luna import tie
+        light = tie.vertex_light(np.array([(16511,), (-16511,), (0,)], [('attr', '<i2')]))
+        self.assertEqual(light[0].tolist(), light[1].tolist())      # the sign is not part of it
+        self.assertAlmostEqual(float(light[0, 0]) * 2, 1.0077515, 6)
+        self.assertAlmostEqual(float(light[0, 1]), 127 / 128, 6)
+        self.assertEqual(light[2, :2].tolist(), [0.0, 0.0])
+        row = self.receipt(kind='tie')
+        self.assertTrue(row['vertex_light'])
+        self.assertIn(luna_tod.LIGHT_VARYING + '.x * 2.0', luna_glsl.fragment_source(row)['source'])
+        self.assertIn(luna_tod.LIGHT_VARYING + ' = aRcraColour', luna_tod.vertex_source())
+        self.assertFalse(luna_tod.default_mask(self.constants(features=0x08, flags=0x08), 'tie'))
+
 
 @unittest.skipUnless(GAME_FOLDER and any(Path(GAME_FOLDER).glob('USRDIR/*.elf')), 'no decrypted Tools of Destruction')
 class RealExecutableTests(unittest.TestCase):
-    def test_ratchet_draws_with_the_games_programs_and_a_tie_does_not(self):
+    def test_ratchet_and_a_tie_draw_with_the_games_programs(self):
         with tempfile.TemporaryDirectory() as tmp:
             _game, source = games.open_source(GAME_FOLDER, Path(tmp) / 'out', None)
             try:
@@ -102,14 +121,14 @@ class RealExecutableTests(unittest.TestCase):
                 rules = RCF_TOD.material_rules(source, decoded['materials'], translations)
                 path = next(e['path'] for e in source.entries.values() if e['path'].startswith('ties/'))
                 tie, _ = RCF_TOD.decode_model(source, source.resolve(path)[0], path, True)
-                plain = RCF_TOD.material_textures(source, tie['materials'], {}, {}, hd=False)
+                scenery = RCF_TOD.material_textures(source, tie['materials'], {}, {}, hd=False)
             finally:
                 source.close()
         self.assertTrue(all(e['native_translation']['profile'] == 'tod' for e in entries.values()))
         self.assertEqual({r['rule_kind'] for r in rules.values()}, {'ps3 program'})
         normals = [e['native_translation']['layouts'][1] for e in entries.values() if 1 in e['native_translation']['layouts']]
         self.assertTrue(normals and all(n['biased'] for n in normals))
-        self.assertTrue(all('native_translation' not in e for e in plain.values()))
+        self.assertTrue(scenery and all(e['native_translation']['vertex_light'] for e in scenery.values()))
 
 
 if __name__ == '__main__':
