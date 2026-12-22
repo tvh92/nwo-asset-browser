@@ -54,9 +54,9 @@ class _Mesh:
     """Vertices and triangles of one level of detail as they are decoded."""
 
     def __init__(self):
-        self.rows, self.faces, self.count = [], {}, 0
+        self.rows, self.colours, self.faces, self.count = [], [], {}, 0
 
-    def add(self, material, positions, normals, uvs, joints=None, weights=None, kind=4):
+    def add(self, material, positions, normals, uvs, joints=None, weights=None, kind=4, colours=None):
         n, base = len(positions), self.count
         if kind == 4:
             i = np.arange(max(n - 2, 0))
@@ -67,6 +67,7 @@ class _Mesh:
         else:
             raise ValueError(f'primitive {kind} is not a triangle list or strip')
         self.rows.append((positions, normals, uvs, joints, weights))
+        self.colours.append(np.ones((n, 4)) if colours is None else colours)
         self.faces.setdefault(material, []).append(tris + base)
         self.count += n
 
@@ -80,7 +81,7 @@ class _Mesh:
         if bare.any():
             joined[1] = np.where(bare[:, None], _derived_normals(joined[0], np.concatenate(list(faces.values()))), joined[1])
         return dict(name=name, role=role, positions=joined[0], normals=joined[1], uvs=joined[2], joints=joined[3],
-                    weights=joined[4], faces=faces, derived_normals=bool(bare.any()))
+                    weights=joined[4], colours=np.concatenate(self.colours), faces=faces, derived_normals=bool(bare.any()))
 
 
 def _derived_normals(positions, tris):
@@ -137,13 +138,22 @@ def _unit(values):
     return values.astype(np.float64) / scale
 
 
+def psp_colours(words, form, gain=1.0):
+    """(V, 4) of 16-bit vertex colours, with 1 leaving a texture as it is. The games set the format when they draw, whatever the
+    file's vertex type says: 4444, but 5551 for the level geometry's materials with an alpha test."""
+    v = words.reshape(-1).astype(np.uint32)
+    if form == 5551:
+        return np.stack([(v & 31) / 31 * gain, (v >> 5 & 31) / 31 * gain, (v >> 10 & 31) / 31 * gain, np.ones(len(v))], axis=1)
+    return np.stack([(v & 15) / 15 * gain, (v >> 4 & 15) / 15 * gain, (v >> 8 & 15) / 15 * gain, (v >> 12) / 15], axis=1)
+
+
 def _vertices(data, at, count, layout):
     if at < 0 or at + count * layout.itemsize > len(data):
         raise ValueError('a vertex batch passes the end of the file')
     return np.frombuffer(data, layout, count, at)
 
 
-def _psp_static(data, mesh, material, vtype, scale, uv_scale, commands, size, vertices):
+def _psp_static(data, mesh, material, vtype, scale, uv_scale, commands, size, vertices, colour=(4444, 1.0)):
     """Draw a command list over a vertex array; the vertex address runs on from one primitive to the next. Returns it."""
     layout, _weights = psp_layout(vtype)
     for word, in struct.iter_unpack('<I', data[commands:commands + size]):
@@ -155,7 +165,9 @@ def _psp_static(data, mesh, material, vtype, scale, uv_scale, commands, size, ve
         rows = _vertices(data, vertices, count, layout)
         vertices += count * layout.itemsize
         normals = _unit(rows['normal']) if 'normal' in layout.names else np.zeros((count, 3))
-        mesh.add(material, _unit(rows['position']) * scale, normals, _unit(rows['uv']) * uv_scale, kind=word >> 16 & 7)
+        colours = psp_colours(rows['colour'], *colour) if 'colour' in layout.names else None
+        mesh.add(material, _unit(rows['position']) * scale, normals, _unit(rows['uv']) * uv_scale, kind=word >> 16 & 7,
+                 colours=colours)
     return vertices
 
 
@@ -194,7 +206,7 @@ def strips(data, at, size):
 def _ps2_static(data, mesh, material, scale, uv_scale, at, size):
     for strip in strips(data, at, size):
         count = strip.pop('count')
-        uvs = positions = normals = None
+        uvs = positions = normals = colours = None
         for address, (operation, unsigned, raw) in sorted(strip.items()):
             if address == 0:
                 continue
@@ -202,11 +214,14 @@ def _ps2_static(data, mesh, material, scale, uv_scale, at, size):
                 uvs = np.frombuffer(raw, '<i2').reshape(-1, 2) / 1024.0
             elif operation in (0x69, 0x6D):
                 positions = np.frombuffer(raw, '<i2').reshape(-1, 3 if operation == 0x69 else 4)[:, :3] / 32768.0
-            elif operation == 0x6E and not unsigned:
+            elif operation == 0x6E and unsigned:
+                colours = np.frombuffer(raw, np.uint8).reshape(-1, 4) / 128.0
+            elif operation == 0x6E:
                 normals = np.frombuffer(raw, np.int8).reshape(-1, 4)[:, :3] / 127.0
         if uvs is None or positions is None or not len(uvs) == len(positions) == count:
             raise ValueError('a static strip has no positions or texture coordinates')
-        mesh.add(material, positions * scale, np.zeros((count, 3)) if normals is None else normals, uvs * uv_scale)
+        mesh.add(material, positions * scale, np.zeros((count, 3)) if normals is None else normals, uvs * uv_scale,
+                 colours=colours)
 
 
 # -- transparent triangles -------------------------------------------------------------------------------------
@@ -218,10 +233,11 @@ SORTED = {PSP: np.dtype(dict(names=['uv', 'colour', 'normal', 'position'], forma
 # The texture scale of a kind's solid vertices, on top of the console's own. Measured: the same meshes on both platforms, and
 # neighbouring batches, whose coordinates differ by whole repeats only with these.
 STORED_UV = {(PSP, TIE): 16, (PSP, LEVEL): 16, (PSP, SHRUB): 1, (PS2, TIE): 1, (PS2, LEVEL): 4, (PS2, SHRUB): 1}
+LEVEL_GAIN = 2.0     # the PSP draws level geometry with its texture unit's colour doubling on
 SORTED_UV = 2048.0   # the PSP vertices' texture coordinates a whole
 
 
-def _transparent(data, mesh, version, count, table):
+def _transparent(data, mesh, version, count, table, gain=1.0):
     """The triangles the game sorts back to front: loose ones with float positions, and a table of their centres."""
     layout = SORTED[version]
     for i in range(count):
@@ -229,7 +245,8 @@ def _transparent(data, mesh, version, count, table):
         rows = _vertices(data, vertices, triangles * 3, layout)
         uvs = rows['uv'] / SORTED_UV if version == PSP else rows['uv'].astype(np.float64)
         normals = _unit(rows['normal']) if version == PSP else np.zeros((len(rows), 3))
-        mesh.add(material, rows['position'].astype(np.float64) * CENTIMETRE, normals, uvs, kind=3)
+        colours = psp_colours(rows['colour'], 4444, gain) if version == PSP else rows['colour'] / 128.0
+        mesh.add(material, rows['position'].astype(np.float64) * CENTIMETRE, normals, uvs, kind=3, colours=colours)
 
 
 # -- mesh kinds ----------------------------------------------------------------------------------------------
@@ -342,16 +359,18 @@ def _level(data, head):
     scale, uv_scale = scale * 32768 * CENTIMETRE, uv_scale * STORED_UV[head['version'], LEVEL]
     for i in range(count):
         material, groups, group_table = struct.unpack_from('<2HI', data, table + 8 * i)
+        tested = material < len(head['materials']) and head['materials'][material]['test'] < 2
+        colour = 5551 if tested else 4444, LEVEL_GAIN
         for g in range(groups):
             _mask, batches, batch_table, clear, clear_table = struct.unpack_from('<2H3I', data, group_table + 16 * g)
             for b in range(batches):
                 if psp:
                     size, _length, offset, _z, vertices = struct.unpack_from('<2H3I', data, batch_table + 40 * b + 4)
-                    _psp_static(data, mesh, material, vtype, scale, uv_scale, offset, size, vertices)
+                    _psp_static(data, mesh, material, vtype, scale, uv_scale, offset, size, vertices, colour)
                 else:
                     _flags, size, offset = struct.unpack_from('<2HI', data, batch_table + 24 * b)
                     _ps2_static(data, mesh, material, scale, uv_scale, offset, size)
-            _transparent(data, mesh, head['version'], clear, clear_table)
+            _transparent(data, mesh, head['version'], clear, clear_table, LEVEL_GAIN)
     return [mesh.part('lod_0', 'body')]
 
 

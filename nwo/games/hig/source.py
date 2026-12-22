@@ -19,16 +19,16 @@ import threading
 
 from nwo.common import extended, read, sha, write
 from nwo.games.hig import disc as disc_mod
-from nwo.games.hig import gde, gim, wad
+from nwo.games.hig import bog, gde, gim, wad
 from nwo.games.ps2.disc import Image
 from nwo.games.ps2.source import key_of, safe
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 WADS_KEPT = 4
 WORKERS = 6
 GLOBAL_FILES = ('GLOBAL', 'SINGLEPLAYER', 'MULTIPLAYER', 'SP', 'MP', 'TR')
 _ERRORS = (ValueError, IndexError, KeyError, struct.error)
-_PARSER_FILES = ('source.py', 'disc.py', 'wad.py', 'gde.py', 'gim.py')
+_PARSER_FILES = ('source.py', 'disc.py', 'wad.py', 'gde.py', 'gim.py', 'bog.py')
 try:
     _PARSER_SHA = sha(b''.join((Path(__file__).resolve().parent / name).read_bytes() for name in _PARSER_FILES))
 except OSError:   # frozen executable without .py sources
@@ -94,6 +94,16 @@ def items_of(path, data):
     return [((path, None), 'ART\\' + name, wad.signature(name), None, data)]
 
 
+def level_of(path, items):
+    """[dict(path, file, gameplay, geometry [reference], skies [reference])] of a file with a gameplay file: its level."""
+    gameplay = [reference for reference, _name, _hash, _type, data in items if data[:4] == bog.MAGIC]
+    geometry = [(reference, name) for reference, name, _hash, kind, data in items if kind == bog.GEOMETRY and is_model(data)]
+    if not gameplay or not geometry:
+        return []
+    return [dict(path=clean(geometry[0][1]).rsplit('/', 1)[0], file=path, gameplay=gameplay[0], geometry=[r for r, _name in geometry],
+                 skies=[reference for reference, _name, _hash, kind, data in items if kind == bog.SKY and is_model(data)])]
+
+
 def is_model(data):
     return len(data) >= 0x40 and struct.unpack_from('<I', data)[0] in (gde.PS2, gde.PSP) and \
         struct.unpack_from('<I', data, 4)[0] in gde.KINDS
@@ -101,10 +111,11 @@ def is_model(data):
 
 def scan_file(image_path, path, offset, size):
     """What the index needs of one disc file: dict(models, textures, errors)."""
-    out = dict(file=path, models=[], textures=[], errors=[])
+    out = dict(file=path, models=[], textures=[], levels=[], errors=[])
     image = Image(image_path)
     try:
         items = items_of(path, image.read(offset, size))
+        out['levels'] = level_of(path, items)
         skins = PurePosixPath(path).stem.upper() == SKIN_PACK and len(items) == SKIN_PACK_FILES
         for reference, name, signature, _type, data in items:
             number = reference[1]
@@ -124,11 +135,13 @@ def scan_file(image_path, path, offset, size):
                     if name is None:
                         tail = SKIN_MODELS.get(number) if skins else None
                         target = f'characters/{tail}' if tail else f'packs/{file_label(path)}/{number:03d}'
+                        if tail:   # the name the levels ask for (RatchetSP; the PSP disc has the skins as files so named)
+                            signature = wad.signature(f'CHARACTERS\\{tail}\\DATA\\{tail}Master.mb.ps2.gde')
                     else:
                         target = clean(name)
                     drawn = head['kind'] != gde.DEFORM and any(len(t) for part in gde.parts(data, joints)[0]
                                                                for t in part['faces'].values())
-                    out['models'].append(dict(path=target, reference=reference, digest=sha(data), kind=gde.KINDS[head['kind']],
+                    out['models'].append(dict(path=target, reference=reference, hash=signature, digest=sha(data), kind=gde.KINDS[head['kind']],
                                               joints=joints, drawn=drawn, signatures=head['textures'],
                                               materials=head['materials']))
             except _ERRORS as error:
@@ -377,8 +390,16 @@ def build_index(scans):
             members = groups.setdefault(found['path'].casefold(), [found['path'], []])[1]
             row = next((m for m in members if m['digest'] == found['digest'] and m['textures'] == paths), None)
             if row is None:
-                row = dict({k: found[k] for k in ('digest', 'kind', 'joints', 'drawn', 'materials')}, textures=paths, references=[])
+                row = dict({k: found[k] for k in ('digest', 'kind', 'joints', 'drawn', 'materials')}, textures=paths, references=[],
+                           hashes=[])
                 members.append(row)
             row['references'].append(found['reference'])
-    return dict(version=INDEX_VERSION, models=_named(groups.values()), textures=textures,
+            if found.get('hash') is not None and found['hash'] not in row['hashes']:
+                row['hashes'].append(found['hash'])
+    levels = OrderedDict()   # Secret Agent Clank holds one level five times; the file named after it is read
+    for level in (level for scan in scans for level in scan.get('levels', ())):
+        key = level['path'].casefold()
+        if key not in levels or key.endswith('/' + file_label(level['file'])):
+            levels[key] = level
+    return dict(version=INDEX_VERSION, models=_named(groups.values()), textures=textures, levels=list(levels.values()),
                 errors=[e for scan in scans for e in scan['errors']])

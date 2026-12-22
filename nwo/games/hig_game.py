@@ -43,6 +43,14 @@ HOOKS = ('decode_model', 'material_textures', 'model_texture_list', 'material_ru
          'texture_paths', 'load_texture', 'export_textures', 'material_maps', 'animation_library')
 
 
+def _level_hook(name):
+    def call(*args, **kwargs):
+        from nwo.games.hig import scene
+        return getattr(scene, name)(*args, **kwargs)
+    call.__name__ = name
+    return call
+
+
 def _record(game):
     holder = {}
 
@@ -60,10 +68,11 @@ def _record(game):
         finally:
             source.close()
 
-    # Models, textures and export. The lighting is a preview; the clips and the levels' placements are not decoded.
+    # Models, textures, export and levels in the level viewer. The Model tab's lighting is a preview; the clips are not decoded.
     holder['game'] = Game(id=f'hig_{game}', title=TITLES[game], detect=lambda folder: _image(game, folder) is not None,
-                          open_source=open_source, capabilities=frozenset({'models', 'textures', 'export'}),
-                          hooks=dict(list_models=list_models, **{name: _hook(name) for name in HOOKS}),
+                          open_source=open_source, capabilities=frozenset({'models', 'textures', 'export', 'levels'}),
+                          hooks=dict(list_models=list_models, **{name: _hook(name) for name in HOOKS},
+                                     **{name: _level_hook(name) for name in ('level_paths', 'load_level')}),
                           display_tonemap='Khronos PBR Neutral')
     return holder['game']
 
