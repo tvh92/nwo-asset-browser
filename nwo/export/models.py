@@ -1039,7 +1039,7 @@ class ModelExporter:
             if row.get('note') and row['mesh'] in shown:
                 moved.setdefault(row['note'], []).append(Path(row['material']).stem)
         notes += [f"{', '.join(dict.fromkeys(names))}: {note}" for note, names in moved.items()]
-        for row in decoded.get('effects') or ():   # Rift Apart visual effects as meshes (nwo.games.rcra.effects.attach)
+        for row in (decoded.get('effects') or ()) if options.effects else ():   # Rift Apart visual effects as meshes (nwo.games.rcra.effects.attach)
             if row.get('error'):
                 notes.append(f"Visual effects not attached: {row['error']}")
             elif row.get('drawn') or row.get('skipped'):
