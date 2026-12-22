@@ -2995,6 +2995,10 @@ class ModelViewport(_TkFrame):
             sh.glUniform4f(u['uSceneDepthInfo'], *copies[2])
             sh.glActiveTexture(self.GL_TEXTURE0 + self.RCRA_SCENE_UNIT)
             gl.glBindTexture(self.GL_TEXTURE_2D, copies[0])
+            if u.get('uSceneDepth', -1) != -1:   # a PS3 program that fades by the distance to the scene behind (luna_glsl)
+                sh.glUniform1i(u['uSceneDepth'], self.RCRA_SCENE_UNIT - 1)
+                sh.glActiveTexture(self.GL_TEXTURE0 + self.RCRA_SCENE_UNIT - 1)
+                gl.glBindTexture(self.GL_TEXTURE_2D, copies[1])
             sh.glActiveTexture(self.GL_TEXTURE0)
         mode = forward.get('blend')
         separate = self._hdr_fns.get('glBlendFuncSeparate') if getattr(self, '_linear_output', False) else None
@@ -3018,7 +3022,8 @@ class ModelViewport(_TkFrame):
         self._draw_range(index_array, first, count)
         if mode != 'modulate':
             sh.glUniform1i(u[PASS_UNIFORM], 1)
-            blend((one, one), (one, one_minus_src_alpha) if mode == 'blended' else (zero, one))
+            covers = mode == 'blended' or (forward.get('covers') and getattr(self, 'transparent', False))
+            blend((one, one), (one, one_minus_src_alpha) if covers else (zero, one))
             self._draw_range(index_array, first, count)
         self._blend_over()
 

@@ -3128,6 +3128,10 @@ class Shading:
                 names = (*OPAQUE_UNIFORMS, *surface['samplers'], rcra_glsl.PASS_UNIFORM, *rcra_glsl.SCENE_UNIFORMS,
                          *rcra_glsl.AMBIENT_UNIFORMS)
                 extra = {} if instanced else {'aRcraColour': RCRA_COLOUR_ATTRIBUTE, 'aRcraBillboard': RCRA_BILLBOARD_ATTRIBUTE}
+            elif translation.get('kind') == 'luna':   # a PS3 material's own program (nwo.viewer.luna_glsl)
+                from nwo.viewer import luna_glsl, rcra_glsl
+                surface = luna_glsl.fragment_source(translation)
+                names = (*OPAQUE_UNIFORMS, *surface['samplers'], rcra_glsl.PASS_UNIFORM, *rcra_glsl.SCENE_UNIFORMS)
             else:
                 surface = fragment_source(translation, srgb, experimental=experimental, rule_preview=rule_preview,
                                           alpha_api=alpha_api, alpha_discard=alpha_discard, alpha_opacity=alpha_opacity)

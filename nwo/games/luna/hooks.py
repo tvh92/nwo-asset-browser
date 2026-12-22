@@ -6,6 +6,7 @@ contributors, for the skeleton: ``Loading/Readers/MobyReader.cs`` (``ConvertSkel
 """
 from __future__ import annotations
 
+import struct
 from pathlib import Path
 
 import numpy as np
@@ -121,7 +122,7 @@ def _decode_new(source, info, level_name, index, as_arrays, label):
         number = level.index_of(newlevel.MATERIALS, ids[local]) if local < len(ids) else None
         if number is None:
             return dict(path='', name=f'missing material {local}')
-        return namer(number)
+        return dict(namer(number), model_kind=info['kind'])
     decoder = moby_mod.decode_new if info['kind'] == 'moby' else tie_mod.decode_new
     decoded = decoder(payload, material, as_arrays=as_arrays, label=label)
     decoded['level'] = level_name
@@ -267,9 +268,52 @@ def _cached(source, cache, path, srgb=False, hd=True, binding=None):
     return cache[key]
 
 
+def _program_receipt(source, path, moby=True):
+    """The viewer receipt of a material that carries its own fragment programs (nwo.viewer.luna_glsl), None for any other
+    material. Raises programs.ProgramError when they cannot be read or translated."""
+    if source.engine != 'new':
+        return None
+    from nwo.games.luna import newlevel, programs
+    from nwo.viewer import luna_glsl
+    level_name, index = parse_path(path, 'materials')
+    payload = source.new_level(level_name).asset(newlevel.MATERIALS, index)
+    program = programs.probe_program(payload)
+    if program is None:
+        return None
+    translated = programs.translate(program)
+    info = material_info(source, path)
+    layouts = {}
+    for unit, slot in luna_glsl.SLOT_OF_UNIT.items():
+        binding = info['bindings'].get(slot)
+        if unit not in translated['units'] or binding is None or not info['texture_paths'].get(slot):
+            continue
+        gamma = [bool((binding.address >> (20 + k)) & 1) for k in range(3)]    # ADDRESS: gamma-decoded channels
+        layouts[unit] = dict(biased=(binding.address >> 12) & 0xF == 1,        # ADDRESS: texels expanded to [-1, 1]
+                             gamma=[False] * 3 if all(gamma) else gamma)       # all three: the upload is sRGB
+    return luna_glsl.receipt(translated, programs.constants(payload), layouts, moby)
+
+
+def _program_textures(source, receipt, info, cache, hd):
+    """{unit: texture} of a receipt, each read with its own binding (one texture can be bound two ways), or None when one
+    cannot be read."""
+    from nwo.viewer.luna_glsl import SLOT_OF_UNIT
+    textures = {}
+    for unit in receipt['layouts']:
+        path, binding = info['texture_paths'][SLOT_OF_UNIT[unit]], info['bindings'][SLOT_OF_UNIT[unit]]
+        texture = _cached(source, cache, path, hd=hd, binding=binding)
+        if texture is None:
+            return None
+        textures[unit] = dict(texture, path=f'{path}#{binding.key}',
+                              sampler=dict(address=(binding.address & 0xF, (binding.address >> 8) & 0xF)))
+    return textures
+
+
 def material_textures(source, materials, cache, translations=None, hd=False):
     """Material slot -> the viewer entry: '_c' (albedo, read as sRGB) and '_n' (normal map) from the material's record,
-    every other role None, neutral parameters."""
+    every other role None, neutral parameters. A material that carries its own fragment programs also gets them translated
+    (``native_translation``), which the viewer draws instead while its native translation is on."""
+    from nwo.games.luna.programs import ProgramError
+    from nwo.viewer.luna_glsl import forward_rule
     from nwo.viewer.textures import ROLES
     result = {}
     for material in materials:
@@ -286,8 +330,20 @@ def material_textures(source, materials, cache, translations=None, hd=False):
                     if path:
                         entry[role] = _cached(source, cache, path, srgb=(role == '_c'), hd=hd,
                                               binding=info.get('bindings', {}).get(slot))
+            receipt = textures = None
+            if info is not None:
+                try:
+                    receipt = _program_receipt(source, material['path'], material.get('model_kind') != 'tie')
+                    textures = _program_textures(source, receipt, info, cache, hd) if receipt else None
+                except (ProgramError, ValueError, KeyError, IndexError, struct.error) as error:
+                    source.log('warning', message=f'{material["path"]}: own program not drawn: {error}')
+            if textures is not None:
+                entry['native_translation'], entry['native_textures'] = receipt, textures
+                rule = forward_rule(receipt)
+                if rule:
+                    entry['forward'] = rule
             if translations is not None:
-                translations[material['path']] = None
+                translations[material['path']] = receipt if textures is not None else None
         result[material['index']] = entry
     return result
 
@@ -327,6 +383,11 @@ def material_rules(source, materials, translations=None):
                          if info['texture_paths'] else ', no textures') + '.')
         except (KeyError, IndexError, ValueError):
             pass
+        receipt = (translations or {}).get(path)
+        if receipt:
+            rules[path] = dict(graphs=[], rule_kind=materials_mod.PROGRAM_RULE_KIND, rule=None,
+                               native_limitations=[' '.join(receipt['limitations']) + detail])
+            continue
         rules[path] = dict(graphs=[], rule_kind=materials_mod.RULE_KIND, rule=None,
                            native_limitations=[materials_mod.LIMITATION + gamma + detail])
     return rules

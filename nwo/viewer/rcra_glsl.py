@@ -638,7 +638,9 @@ def plain_lerp(receipt):
     """True when a blended receipt's background factor is the constant 0, so its two passes (multiply by
     mix(1, B, alpha), add the premultiplied colour) reduce to the engine's Lerp blend, colour x alpha + scene x (1 - alpha).
     The viewer then draws it in one pass with that blend state, so triangles that overlap within the draw cover each other
-    as in the game instead of adding up."""
+    as in the game instead of adding up. A PS3 receipt (nwo.viewer.luna_glsl) blends that way always."""
+    if (receipt or {}).get('kind') == 'luna':
+        return receipt['blend'] == 'blended'
     forward = (receipt or {}).get('forward')
     if receipt is None or receipt.get('blend') != 'blended' or not forward or 'lit_background.r' in forward['terms']:
         return False

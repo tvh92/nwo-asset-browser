@@ -110,6 +110,11 @@ def rule_text(material):
         return f'shading: Rift Apart preview — base colour and normal from the material slots; graph {graphs} not decoded'
     if kind == 'rift apart glass':
         return f'shading: Rift Apart glass — decoded forward rule of graph {graphs}; light list, probes, fog and exposure are viewer stand-ins'
+    if kind == 'ps3 program':
+        return ("shading: PS3 program — the material's own fragment program, translated; the albedo and normal preview while "
+                'Native translation is off')
+    if kind == 'ps3 preview':
+        return 'shading: PS3 preview — albedo and normal map'
     if kind == 'generic reading':
         return f'shading: generic reading (coloured F0 + gloss alpha) — graph {graphs} has no decoded rule'
     return 'shading: generic reading — the material names no material graph'

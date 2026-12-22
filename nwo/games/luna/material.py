@@ -23,6 +23,7 @@ MODES = {0: 'opaque', 1: 'overlay', 2: 'additive', 3: 'scunge', 4: 'cutout', 5: 
 FEATURES = ((0x01, 'parallax'), (0x02, 'gloss'), (0x04, 'reflection'), (0x08, 'normal map'), (0x10, 'detail map'))
 PREVIEW_ROLES = {'albedo': '_c', 'normal': '_n'}
 RULE_KIND = 'ps3 preview'
+PROGRAM_RULE_KIND = 'ps3 program'   # drawn with the fragment program the material carries (programs.py)
 LIMITATION = ('PS3 preview: albedo and normal map only. The game\'s fragment programs live in its executable, not '
               'the level files, so gloss, reflection, parallax, detail maps, baked lighting and the blend mode are not '
               'drawn; the normal map\'s green direction is not confirmed.')

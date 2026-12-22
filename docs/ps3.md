@@ -26,10 +26,10 @@ All five games have the capabilities `models`, `textures`, `export` and `animati
 
 - **Supported:**
   - Browsing every moby (animated and interactive models) and tie (static scenery) of every level (20 in ToD, 5 in QfB, 22 in ACiT, 10 in A4O, 8 in ItN).
-  - The 3D model view, with the labelled material preview ([Materials](#materials-and-the-preview)) and each moby's own clips ([Animation](#animation)).
+  - The 3D model view, with the labelled material preview ([Materials](#materials-and-the-preview)), or the material's own program where it carries one ([below](#materials-with-their-own-programs)), and each moby's own clips ([Animation](#animation)).
   - The Textures tab.
   - Model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender), with skeletons, skin weights and clips.
-- **Not decoded yet:** root motion, which full clip the game plays a partial clip over, levels (ufrag terrain and placed instances), the game's own shaders, visual effects, sound.
+- **Not decoded yet:** root motion, which full clip the game plays a partial clip over, levels (ufrag terrain and placed instances), the shaders in the games' executables (most materials), visual effects, sound.
 - **Tonemap:** Khronos PBR Neutral, since no display transform of the game has been captured.
 
 ## Install layout
@@ -203,7 +203,7 @@ Over Cobalia's 1,479 textures: 823 DXT1, 618 DXT5, 28 A8R8G8B8, 5 G8B8, 3 B8, 1 
 
 The texture references are `main.dat` offsets of 0x5200 records (0: none). ReLunacy read the blend behind each mode from a new-engine executable; it is not confirmed for ToD.
 
-The game's fragment programs are in its executable, not the level files, so the viewer and the exports draw a labelled preview:
+The old engine's fragment programs are in its executable, not the level files, so the viewer and the exports draw a labelled preview:
 
 - The albedo as base colour and the normal map; no gloss, reflection, parallax, detail map, baked light or blending.
 - The albedo is read as sRGB. ToD lights in gamma space (its samplers decode no sRGB), so this shows the texture as stored. The normal map's green direction is not confirmed.
@@ -275,6 +275,33 @@ The local textures are the parallel sections 0x5A00 (u64 keys, the id in the hig
 descriptors). A binding finds its texture by id, the low 32 bits of the texture's 64-bit id. Failing that, it finds it
 by the game's CRC-32 of the source path (reflected 0xEDB88320, initial 0xFFFFFFFF, no final inversion), which is the
 high 32 bits. Every slot of Axiom City's 861 materials resolves.
+
+### Materials with their own programs
+
+A new-engine material of shader class 0x13 carries its own fragment programs. The viewer translates and draws them. Every other class uses programs in the game's executable and keeps the preview.
+
+| | ACiT | A4O | FFA trial | ItN |
+| --- | --- | --- | --- | --- |
+| Materials with own programs | 1,091 | 840 | 987 | 599 |
+| Distinct programs, as the viewer links them | 17 | 101 | 78 | 97 |
+
+`nwo/games/luna/programs.py` reads and translates them, ported from ReLunacy's `NewEngineShaderBundle.cs` and `RsxFragmentTranslator.cs`:
+
+- **Section 0x33001:** the programs. Each is a wrapper (+0x00 microcode size, +0x08 the RSX control word, +0x10 microcode offset, +0x14 patch group count, +0x18 one offset per group to a u16 count and that many u16 constant slots) and raw RSX (NV47) microcode.
+- **Section 0x33002:** a table of u64 id, u32 size, u32 offset. Three programs are probe-lit, lightmapped and prelit; four put another pass first. The browser draws the probe-lit one, since a model on its own has no lightmap.
+- **Section 0x33003:** selectors, u8 count and pairs of u8 source and u8 patch group: vectors the game takes from the drawn object. A Crack in Time has none.
+
+The constants a patch group names are zero in the file; the engine writes the group's vector there for each draw. `nwo/viewer/luna_glsl.py` supplies those vectors and the vertex program's outputs, following ReLunacy's probe route.
+
+**From the game:** the program, the material's constants, its textures with the binding's remap, gamma mask and wrap modes, the cutout, the blend mode and the one-sided flag. An own-program wall seen from behind is therefore not drawn.
+
+**Stand-ins**, one profile for every material, named in the Details tab:
+
+- The light probe, key light and reflection cube are the viewer's review lighting. Sun shadow is 1, fog is off and time is 0, so scrolling surfaces stand still.
+- A Crack in Time's custom weapon paint (group 13) is mid grey, which its overlay blend leaves unpainted.
+- The selector vectors (groups 19 and 20) are ones: material fully present, team colour untinted. A program that only subtracts the amount, or tests a value to be below it, gets 0 instead, because there the amount is a fade or dissolve (`object_vector`). Both values are inferred from the program, not read from the game.
+
+**Native translation** in the viewer switches the programs off, back to the preview. Exports always use the preview. A program that cannot be read or translated is logged and the material keeps the preview.
 
 ### Animation
 
