@@ -7,6 +7,7 @@ word gives; a PS2 batch is a list of VIF unpacks, one triangle strip per GIF tag
 """
 from __future__ import annotations
 
+import hashlib
 import struct
 
 import numpy as np
@@ -18,7 +19,7 @@ VERSIONS = {(PS2, LEVEL): 3, (PSP, LEVEL): 4, (PS2, SKIN): 2, (PSP, SKIN): 12, (
             (PS2, TIE): 3, (PSP, TIE): (4, 5)}   # 4: the December 2006 build
 MATERIAL = 0xF8
 SKELETON_TAG, NO_PARENT = 0x44444444, 0xFF
-SKIN_LODS = 6
+SKIN_LODS, SKELETONS = 6, 3
 BOX = 12                 # triangles
 CENTIMETRE = 0.01        # the static kinds' unit
 # Material flags (``MATERIAL_Activate``). The byte ``test`` is the alpha test: 0 passes any alpha above 0, 1 from half on, others have
@@ -45,6 +46,7 @@ def header(data):
                               slots=list(struct.unpack_from(f'<{min(used, 8)}H', data, base + 0x74)),
                               blend=data[base + 0xA4], test=data[base + 0xA5]))
     return dict(version=version, kind=kind, materials=materials, mesh=mesh, skeleton=skeleton,
+                skeletons=struct.unpack_from(f'<{SKIN_LODS}I', data, 0x20),
                 textures=[struct.unpack_from('<I', data, references + 20 * i)[0] for i in range(textures)])
 
 
@@ -234,14 +236,41 @@ def _transparent(data, mesh, version, count, table):
 
 # -- mesh kinds ----------------------------------------------------------------------------------------------
 
+def _bone_numbers(data, head, lod, joint_count):
+    """The bone of the main skeleton behind each bone number of a skin's level of detail, or None where they are the same. A
+    hero skin has a smaller skeleton for its lower levels, with a table that gives the smaller one's bone of each main bone;
+    of the main bones that share one, the one with its bind is taken. The six slots are two sets of three levels, and a level
+    uses the skeleton of its place in the set: with it, and only with it, the vertices lie at their bones."""
+    offsets = head['skeletons'][0], head['skeletons'][lod % SKELETONS]
+    if not offsets[1] or offsets[0] == offsets[1]:
+        return None
+    (_t, count, main), (_t, fewer, small, _rest, _w, table) = (struct.unpack_from(form, data, at) for form, at in
+                                                               (('<3I', offsets[0]), ('<6I', offsets[-1])))
+    if not table:
+        return None
+    if not 0 < fewer <= count == joint_count or table + count > len(data) or max(main + 80 * count, small + 80 * fewer) > len(data):
+        raise ValueError('a smaller skeleton is not valid')
+    binds, own = (np.stack([np.frombuffer(data, '<f4', 16, at + 80 * j) for j in range(n)]) for at, n in ((main, count), (small, fewer)))
+    shared, numbers = np.frombuffer(data, np.uint8, count, table), []
+    for bone in range(fewer):
+        members = np.flatnonzero(shared == bone)
+        if not len(members):
+            raise ValueError(f'bone {bone} of a smaller skeleton stands for no bone')
+        numbers.append(int(members[np.abs(binds[members] - own[bone]).max(1).argmin()]))
+    return numbers
+
+
 def _skin(data, head, joint_count):
     at, psp = head['mesh'], head['version'] == PSP
     u_scale, v_scale, scale = struct.unpack_from('<3f', data, at + 8)
     streams = struct.unpack_from(f'<{SKIN_LODS}I', data, at + 0x18)
     base, = struct.unpack_from('<I', data, at + 0x38)
     parts = []
-    for lod, stream in enumerate(s for s in streams if s):
+    for lod, stream in enumerate(streams):
+        if not stream:
+            continue
         mesh, material, slots, layout, weights, vertices = _Mesh(), 0, {}, None, 0, base
+        numbers = _bone_numbers(data, head, lod, joint_count)
         while True:
             word, = struct.unpack_from('<I', data, stream)
             stream += 4
@@ -251,7 +280,10 @@ def _skin(data, head, joint_count):
             if command == 0xFC:
                 material = value & 0xF
             elif command in (0xFA, 0xFB):
-                slots[value >> 16] = value & 0xFFFF
+                bone = value & 0xFFFF
+                if numbers is not None:
+                    bone = numbers[bone] if bone < len(numbers) else joint_count
+                slots[value >> 16] = bone
             elif command == 0x12 and psp:
                 layout, weights = psp_layout(value)
             elif command == 0xFD and psp:
@@ -413,3 +445,11 @@ def skeleton(data):
             raise ValueError(f'bone {j} names parent {parent}')
     return dict(joints=[dict(index=j, parent=p, name=f'joint_{j:03d}') for j, p in enumerate(parents)],
                 inverse_binds=inverse, binds=np.linalg.inv(inverse), helpers={})
+
+
+def skeleton_digests(data, found):
+    """(digest of the parents, digest of the parents and the rest pose) of a ``skeleton``, or None: which models share one."""
+    if found is None:
+        return None
+    parents = bytes(j['parent'] + 1 for j in found['joints'])
+    return hashlib.sha1(parents).hexdigest(), hashlib.sha1(parents + (found['binds'].round(3) + 0.0).tobytes()).hexdigest()
