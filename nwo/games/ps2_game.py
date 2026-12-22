@@ -23,14 +23,18 @@ def discs(path):
 
 def several(path):
     """The names of the disc images in a folder that holds more than one of them, else []: one source is one disc."""
-    images = [image.name for images in discs(path).values() for image in images]
+    from nwo.games import hig_game
+    images = [image.name for found in (discs(path), hig_game.discs(path)) for images in found.values() for image in images]
     return images if len(images) > 1 else []
 
 
 def _image(game, folder):
     found = discs(folder)
     images = [image for rows in found.values() for image in rows]
-    return images[0] if len(images) == 1 and game in found else None
+    if len(images) != 1 or game not in found:
+        return None
+    from nwo.games import hig_game
+    return images[0] if images[0] == Path(folder) or not hig_game.discs(folder) else None
 
 
 def _hook(name):

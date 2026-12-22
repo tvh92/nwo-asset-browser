@@ -38,8 +38,8 @@ HELP = {
         "R&C 2016: the folder you unpacked from the PS4 .pkg file, named after the game ID, for example:\n"
         "...\\Downloads\\Ratchet & Clank (EUR)\\CUSA01073\n\n"
         "Rift Apart: the Steam install folder, the one holding toc, dag and the d folder.\n\n"
-        "PS2 games: a disc image (.iso) of Ratchet & Clank, Going Commando, Up Your Arsenal or Deadlocked, picked with "
-        "Disc image….\n\n"
+        "PS2 and PSP games: a disc image (.iso) of Ratchet & Clank, Going Commando, Up Your Arsenal, Deadlocked, Size "
+        "Matters (PS2 or PSP) or Secret Agent Clank (PSP), picked with Disc image….\n\n"
         "Click Browse… and pick that folder. The model list fills in automatically."),
     "saved_games": (
         "Switch to a game you opened before. The browser remembers where each game was last opened, and its output folder.\n\n"
@@ -361,7 +361,8 @@ class AssetBrowserApp:
         self._path_row(sources, 0, "Game folder (source)", self.source_text_var, self._browse_source, HELP["source"])
         disc_button = ttk.Button(sources, text="Disc image…", command=self._browse_disc)
         disc_button.grid(row=0, column=3, padx=(0, 6), pady=4)
-        self._tip("Pick a PS2 disc image (.iso) of Ratchet & Clank, Going Commando, Up Your Arsenal or Deadlocked.", disc_button)
+        self._tip("Pick a PS2 or PSP disc image (.iso): Ratchet & Clank, Going Commando, Up Your Arsenal, Deadlocked, Size "
+                  "Matters or Secret Agent Clank (PSP).", disc_button)
         self.saved_games_button = ttk.Menubutton(sources, text="Saved games")
         self.saved_games_button.grid(row=0, column=4, padx=(0, 6), pady=4)
         self.saved_games_menu = track(tk.Menu(self.saved_games_button, tearoff=False, postcommand=self._fill_saved_games),
@@ -1101,8 +1102,8 @@ class AssetBrowserApp:
     def _browse_disc(self) -> None:
         if self._scan_blocked():
             return
-        chosen = self.filedialog.askopenfilename(title="Choose a PS2 disc image",
-                                                 filetypes=(("PS2 disc images", "*.iso *.bin *.img"), ("All files", "*.*")))
+        chosen = self.filedialog.askopenfilename(title="Choose a disc image",
+                                                 filetypes=(("Disc images", "*.iso *.bin *.img"), ("All files", "*.*")))
         if chosen:
             self.source_text_var.set(chosen)
             self.scan()

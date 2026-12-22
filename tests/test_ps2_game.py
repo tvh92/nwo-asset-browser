@@ -135,7 +135,7 @@ class SeamTests(unittest.TestCase):
     def test_a_folder_of_several_discs_asks_for_one(self):
         build_iso(self.root / 'one.iso', 'SCUS_971.99')
         build_iso(self.root / 'three.iso', 'SCUS_973.53')
-        with self.assertRaisesRegex(ValueError, 'more than one PS2 disc image'):
+        with self.assertRaisesRegex(ValueError, 'more than one disc image'):
             games.detect(self.root)
         self.assertIs(games.detect(self.root / 'three.iso'), games.RAC3)
 

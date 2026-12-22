@@ -125,7 +125,7 @@ def export_textures(source, paths, folder, formats, flip=False, progress=None):
         try:
             texture = load_texture(source, path)
             if 'texture' in formats:
-                target = folder / f'{name}.ps2tex'
+                target = folder / f'{name}.{getattr(source, "TEXTURE_SUFFIX", "ps2tex")}'
                 target.write_bytes(source.asset_data(source.resolve(path)[0]))
                 row['files'].append(str(target))
             if 'dds' in formats:
@@ -160,14 +160,14 @@ def _cached(source, cache, path):
     return cache[path]
 
 
-def cut_out(texture, opaque=False):
-    """Whether the preview cuts a texture's see-through texels: at least a tenth of its texels are solid, and others
+def cut_out(texture, opaque=False, share=SOLID_SHARE):
+    """Whether the preview cuts a texture's see-through texels: at least ``share`` of its texels are solid, and others
     are not."""
     if texture is None or opaque:
         return False
     alpha = np.frombuffer(texture['pixels'], np.uint8)[3::4]
     solid = alpha >= 255 * ALPHA_CUT
-    return bool(solid.mean() >= SOLID_SHARE and not solid.all())
+    return bool(solid.any() and solid.mean() >= share and not solid.all())
 
 
 def material_textures(source, materials, cache, translations=None, hd=False):
@@ -182,7 +182,7 @@ def material_textures(source, materials, cache, translations=None, hd=False):
             info = None
         if info is not None and info['texture']:
             entry['_c'] = _cached(source, cache, info['texture'])
-            if cut_out(entry['_c'], info['opaque']):
+            if cut_out(entry['_c'], info['opaque'], info.get('solid_share', SOLID_SHARE)):
                 entry['alpha_cut'] = ALPHA_CUT
         if translations is not None and material.get('path'):
             translations[material['path']] = None
@@ -229,7 +229,7 @@ def material_maps(source, material, cache, map_cache=None):
         out['notes'].append('no texture; neutral grey')
         out['base_factor'] = [0.5, 0.5, 0.5]
         return out
-    cut = cut_out(texture, info['opaque'])
+    cut = cut_out(texture, info['opaque'], info.get('solid_share', SOLID_SHARE))
     key = (info['texture'], cut, 'ps2')
     entry = map_cache.get(key) if map_cache is not None else None
     if entry is None:

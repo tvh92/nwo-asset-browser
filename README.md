@@ -1,6 +1,6 @@
 # NWO Asset Browser
 
-A Windows desktop tool for browsing, viewing, rendering and exporting game assets, made by New Wiki Order (NWO) for wiki renders. It reads **Ratchet & Clank (PS4, 2016)** straight from the game's own archive, **Ratchet & Clank: Rift Apart** (the PS5 game, from its PC release) for models, textures, animation and model export, and **Ratchet & Clank Future: Tools of Destruction**, **Quest for Booty**, **A Crack in Time**, **All 4 One**, **Full Frontal Assault** and **Into the Nexus** (PS3, from an RPCS3 install or disc copy) for models, textures, animation and model export. It also reads the four PS2 games, **Ratchet & Clank**, **Going Commando**, **Up Your Arsenal** and **Deadlocked**, from disc images, for models, textures, animation and model export. See [Rift Apart](#rift-apart), [PS3 games](#ps3-games) and [PS2 games](#ps2-games).
+A Windows desktop tool for browsing, viewing, rendering and exporting game assets, made by New Wiki Order (NWO) for wiki renders. It reads **Ratchet & Clank (PS4, 2016)** straight from the game's own archive, **Ratchet & Clank: Rift Apart** (the PS5 game, from its PC release) for models, textures, animation and model export, and **Ratchet & Clank Future: Tools of Destruction**, **Quest for Booty**, **A Crack in Time**, **All 4 One**, **Full Frontal Assault** and **Into the Nexus** (PS3, from an RPCS3 install or disc copy) for models, textures, animation and model export. It also reads the four PS2 games, **Ratchet & Clank**, **Going Commando**, **Up Your Arsenal** and **Deadlocked**, from disc images, for models, textures, animation and model export, and **Size Matters** (PS2, PSP) and **Secret Agent Clank** (PSP) for models, textures and model export. See [Rift Apart](#rift-apart), [PS3 games](#ps3-games) [PS2 games](#ps2-games) and [Size Matters and Secret Agent Clank](#size-matters-and-secret-agent-clank).
 
 The features below are for R&C 2016, which is now in maintenance only; active development is on Rift Apart.
 
@@ -18,6 +18,7 @@ The features below are for R&C 2016, which is now in maintenance only; active de
 - **Rift Apart:** the Steam PC install, the folder that holds `toc`, `dag` and `d\`. It is read in place, and nothing is written to it. Its GDeflate archives are decompressed with the install's own `dstoragecore.dll`.
 - **Tools of Destruction, Quest for Booty, A Crack in Time, All 4 One, Full Frontal Assault, Into the Nexus (PS3):** the game's title folder in an RPCS3 install (`dev_hdd0\game\NPUA80965`, `NPUA80145`, `NPUA80966`, `NPUA80695`, `NPUA80642` and `NPUA80908`, or your region's), or a disc copy's `PS3_GAME`. It is read in place, and nothing is written to it.
 - **Ratchet & Clank, Going Commando, Up Your Arsenal, Deadlocked (PS2):** a disc image (`.iso`). It is read in place, and nothing is written to it.
+- **Size Matters (PS2 or PSP), Secret Agent Clank (PSP):** a disc image, the same way.
 
 ## Rift Apart
 
@@ -30,6 +31,10 @@ Pick a PS3 title folder as **Source**. Tools of Destruction, Quest for Booty, A 
 ## PS2 games
 
 Click **Disc image…** and pick the `.iso`. The first open indexes the disc, which takes up to half a minute. Supported: characters, enemies, weapons, armours, level pieces and scenery in the 3D view with each character's own animation clips, the Textures tab, and model export to GLB, glTF and OBJ (FBX, USD and `.blend` through Blender) with skeletons, skin weights and clips. The shading is a labelled texture preview. The level viewer shows whole levels with the terrain, scenery and placed objects in the game's own vertex light, fog and sky. Details: [docs/ps2.md](docs/ps2.md).
+
+## Size Matters and Secret Agent Clank
+
+Click **Disc image…** and pick the `.iso` of Size Matters (PS2 or PSP) or Secret Agent Clank (PSP only). Supported: characters, weapons, skins, level pieces, level ground and skies in the 3D view, the Textures tab, and model export with skeletons and skin weights. The shading is a labelled texture preview. Animation clips and the level viewer are not available yet. Details: [docs/hig.md](docs/hig.md).
 
 ## Requirements
 
@@ -59,7 +64,7 @@ From the repository folder:
 py -m nwo
 ```
 
-1. Set **Source** to the extracted R&C 2016 game folder, the Rift Apart install, a PS3 title folder or a PS2 disc image, and **Output** to an empty folder for exports and the asset index. The folder decides the game, and each game remembers its own Source and Output. **Saved games** lists every game opened before with its last location; pick one to switch to it.
+1. Set **Source** to the extracted R&C 2016 game folder, the Rift Apart install, a PS3 title folder or a PS2 or PSP disc image, and **Output** to an empty folder for exports and the asset index. The folder decides the game, and each game remembers its own Source and Output. **Saved games** lists every game opened before with its last location; pick one to switch to it.
 2. Click **Scan**. The first scan indexes the archive, which takes a few seconds. Later scans are reused while nothing changes.
 3. Pick an asset type (Model, Level or Flash UI) and select an item to view it.
 4. **Extract selected** exports the selected models. Formats and Blender's path are under **Options…**.
@@ -92,7 +97,7 @@ Use `pyw` instead of `py` to launch the windows without a console. Settings are 
 | `nwo/flash/` | Flash UI renderer and planet-map export |
 | `nwo/export/` | glTF/GLB/OBJ export and Blender conversion |
 | `nwo/formats/` | Decoders for the archive, asset index, models, skeletons, textures, materials and animation |
-| `nwo/games/` | Game detection and per-game support, including the Rift Apart reader (`rcra/`), the PS3 reader (`luna/`) and the PS2 reader (`ps2/`) |
+| `nwo/games/` | Game detection and per-game support, including the Rift Apart reader (`rcra/`), the PS3 reader (`luna/`), the PS2 reader (`ps2/`) and the Size Matters and Secret Agent Clank reader (`hig/`) |
 | `nwo/shaders/` | Materialgraph shader analysis (GCN decoding, translation, shader families) |
 | `nwo/pipeline/` | Research Blender pipeline, the game's deferred BRDF for Blender, scene defaults, per-weapon assemblies |
 | `assets/` | Shared review lighting (settings and HDRI) and the captured game-view tables |
@@ -111,6 +116,7 @@ Documentation:
 - [Rift Apart](docs/rift-apart.md)
 - [PS3 games](docs/ps3.md)
 - [PS2 games](docs/ps2.md)
+- [Size Matters and Secret Agent Clank](docs/hig.md)
 
 ## Tests
 
@@ -118,7 +124,7 @@ Documentation:
 py -m unittest discover -s tests -t .
 ```
 
-Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` at the other PS3 games', or `RAC1_ISO` / `RAC2_ISO` / `RAC3_ISO` / `RAC4_ISO` at the PS2 disc images.
+Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` at the other PS3 games', or `RAC1_ISO` / `RAC2_ISO` / `RAC3_ISO` / `RAC4_ISO` at the PS2 disc images, or `RACSM_PS2_ISO` / `RACSM_PSP_ISO` / `SAC_PSP_ISO` at those of Size Matters and Secret Agent Clank.
 
 ## Packaging
 
