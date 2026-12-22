@@ -100,7 +100,12 @@ if args.materials:
                     users.setdefault(slot.material.name, obj.data)
     for name, entry in entries.items():
         material = bpy.data.materials.get(name)
-        if material is None or not (entry.get('recipe') or entry.get('forward')):
+        if material is None:
+            continue
+        if entry.get('effect'):
+            from nwo.pipeline.scene_defaults import EFFECT_PROPERTY
+            material[EFFECT_PROPERTY] = True
+        if not (entry.get('recipe') or entry.get('forward')):
             continue
         mesh = users.get(name)
         uv_maps = [layer.name for layer in mesh.uv_layers] if mesh is not None else []
@@ -123,10 +128,10 @@ if args.blend:
     # Plain scene/render defaults only, unless --scene: then the shared-lighting world and the OptiX device setup too.
     scene_defaults.apply_new_scene_defaults(scene, configure_world=args.scene, configure_gpu=args.scene)
     # Fur shells go into the .blend only, after FBX and USD are written: those formats keep no coverage alpha.
-    shell_layers = build_fur_shells(entries) if entries else 0
-    cycles = getattr(bpy.context.scene, 'cycles', None)
-    if shell_layers and cycles is not None:   # a ray crosses every fur shell twice (front and back of the strand layer)
-        cycles.transparent_max_bounces = max(cycles.transparent_max_bounces, 2 * shell_layers + 8)
+    if entries:
+        from nwo.export.rcra_blender import raise_transparent_bounces
+        build_fur_shells(entries)
+        raise_transparent_bounces(scene, bpy.data.materials)
     for obj in bpy.data.objects:   # rigs stay in the file (they drive the clips) but start hidden, as the pipeline's skeletons do
         if obj.type == 'ARMATURE':
             obj.hide_set(True)

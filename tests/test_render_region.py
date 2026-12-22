@@ -124,3 +124,13 @@ class PaddedRegionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FramedBoundsTests(unittest.TestCase):
+    def test_effects_widen_the_region_only_inside_the_frame(self):
+        import numpy as np
+        from nwo.pipeline.scene_defaults import framed_bounds
+        frame = np.array([[0.4, 0.4], [0.6, 0.6], [0.7, -3.0], [9.0, 9.0]])
+        effect = np.array([False, False, True, True])
+        depth = np.array([1.0, 1.0, 1.0, -1.0])   # the last effect point is behind the camera
+        self.assertEqual(tuple(framed_bounds(frame, depth, effect)), (0.4, 0.0, 0.7, 0.6))

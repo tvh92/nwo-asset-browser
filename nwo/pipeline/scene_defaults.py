@@ -490,6 +490,47 @@ def padded_region(bounds: Any, pixel_size: Any, long_padding: float = REGION_PAD
     return (max(0.0, cx - half_w), max(0.0, cy - half_h), min(1.0, cx + half_w), min(1.0, cy + half_h))
 
 
+# Marks a material of a visual effect the export added to the model (Rift Apart thrusters, holograms): scenes are framed on
+# the model without it, since an effect can be many times the model's size.
+EFFECT_PROPERTY = "rc_visual_effect"
+
+
+def effect_vertices(obj: Any, mesh: Any) -> Any:
+    """Which vertices of the evaluated ``mesh`` only visual-effect faces use (EFFECT_PROPERTY), as booleans; None when the
+    object has no effect material."""
+    import numpy as np  # type: ignore
+
+    marked = [slot.material is not None and bool(slot.material.get(EFFECT_PROPERTY)) for slot in obj.material_slots]
+    if not any(marked) or not len(mesh.polygons):
+        return None
+    slots, sizes = np.empty(len(mesh.polygons), np.int32), np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("material_index", slots)
+    mesh.polygons.foreach_get("loop_total", sizes)
+    corners = np.empty(len(mesh.loops), np.int32)
+    mesh.loops.foreach_get("vertex_index", corners)
+    effect = np.repeat(np.array(marked)[np.clip(slots, 0, len(marked) - 1)], sizes)
+    used = np.zeros(len(mesh.vertices), bool)
+    used[corners[~effect]] = True
+    out = np.zeros(len(mesh.vertices), bool)
+    out[corners[effect]] = True
+    return out & ~used
+
+
+def framed_bounds(frame: Any, depth: Any, effect: Any) -> Any:
+    """(left, bottom, right, top) of the Render Region's contents: the model's points, and the visual effects' as far as
+    the frame shows them. ``frame``: N x 2 frame coordinates, ``depth``: their clip w, ``effect``: which are effects."""
+    import numpy as np  # type: ignore
+
+    model = frame[~effect]
+    shown = frame[effect & (depth > 0)]
+    parts = [model] if len(model) else []
+    if len(shown):
+        parts.append(np.clip(shown, 0.0, 1.0))
+    points = np.vstack(parts)
+    lo, hi = points.min(axis=0), points.max(axis=0)
+    return lo[0], lo[1], hi[0], hi[1]
+
+
 def fit_render_region(scene: Any, long_padding: float = REGION_PADDING_LONG,
                       short_padding: float = REGION_PADDING_SHORT) -> Dict[str, Any]:
     """Set the Render Region (with Crop to Render Region on) around the visible meshes as seen
@@ -509,7 +550,7 @@ def fit_render_region(scene: Any, long_padding: float = REGION_PADDING_LONG,
     depsgraph = bpy.context.evaluated_depsgraph_get()
     projection = camera.calc_matrix_camera(depsgraph, x=render.resolution_x, y=render.resolution_y)
     to_clip = np.array(projection @ camera.matrix_world.inverted())
-    clip_points = []
+    clip_points, effects = [], []
     for obj in scene.objects:
         if obj.type != "MESH" or obj.hide_render:
             continue
@@ -518,12 +559,14 @@ def fit_render_region(scene: Any, long_padding: float = REGION_PADDING_LONG,
         try:
             co = np.empty(len(mesh.vertices) * 3, dtype=np.float64)
             mesh.vertices.foreach_get("co", co)
+            effect = effect_vertices(obj, mesh)
         finally:
             evaluated.to_mesh_clear()
         if co.size == 0:
             continue
         co = np.c_[co.reshape(-1, 3), np.ones(co.size // 3)]
         clip_points.append(co @ (to_clip @ np.array(evaluated.matrix_world)).T)
+        effects.append(np.zeros(len(co), bool) if effect is None else effect)
     if not clip_points:
         # Mesh-less diagnostic rigs keep the joint-fitted camera from the builder.
         render.use_border = True
@@ -535,12 +578,14 @@ def fit_render_region(scene: Any, long_padding: float = REGION_PADDING_LONG,
                 "padding_short": short_padding,
                 "reason": "No visible mesh; preserving the diagnostic rig camera and full frame"}
     clip = np.vstack(clip_points)
-    if np.any(clip[:, 3] <= 0):
+    effect = np.concatenate(effects)
+    if effect.all():   # nothing but effects: they are the model
+        effect[:] = False
+    if np.any(clip[~effect, 3] <= 0):
         raise RuntimeError("Model vertices lie behind the scene camera; set the Render Region by hand")
-    ndc = clip[:, :2] / clip[:, 3:4]
-    frame = (ndc + 1) / 2  # normalised, origin bottom-left, as Blender's border
-    lo, hi = frame.min(axis=0), frame.max(axis=0)
-    bounds = (lo[0], lo[1], hi[0], hi[1])
+    depth = np.where(clip[:, 3] > 0, clip[:, 3], 1.0)
+    frame = (clip[:, :2] / depth[:, None] + 1) / 2  # normalised, origin bottom-left, as Blender's border
+    bounds = framed_bounds(frame, clip[:, 3], effect)
     region = padded_region(bounds, (render.resolution_x, render.resolution_y), long_padding, short_padding)
     render.use_border = True
     render.use_crop_to_border = True
@@ -666,13 +711,14 @@ def camera_distance_for_fill(points: Any, centre: Any, rotation: Any, projection
 
 
 def visible_mesh_points(scene: Any) -> Any:
-    """World-space vertices of the visible meshes at the scene's current frame, as an N x 3 array."""
+    """World-space vertices of the visible meshes at the scene's current frame, as an N x 3 array, without a model's visual
+    effects (EFFECT_PROPERTY) unless it has nothing else."""
     import bpy  # type: ignore
     import numpy as np  # type: ignore
 
     bpy.context.view_layer.update()
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    chunks = []
+    chunks, effects = [], []
     for obj in scene.objects:
         if obj.type != "MESH" or obj.hide_render:
             continue
@@ -681,12 +727,17 @@ def visible_mesh_points(scene: Any) -> Any:
         try:
             co = np.empty(len(mesh.vertices) * 3, dtype=np.float64)
             mesh.vertices.foreach_get("co", co)
+            effect = effect_vertices(obj, mesh)
         finally:
             evaluated.to_mesh_clear()
         if co.size:
             world = np.c_[co.reshape(-1, 3), np.ones(co.size // 3)] @ np.array(evaluated.matrix_world).T
             chunks.append(world[:, :3])
-    return np.vstack(chunks) if chunks else np.empty((0, 3))
+            effects.append(np.zeros(len(world), bool) if effect is None else effect)
+    if not chunks:
+        return np.empty((0, 3))
+    points, effect = np.vstack(chunks), np.concatenate(effects)
+    return points if effect.all() else points[~effect]
 
 
 def frame_camera_zoom(scene: Any, points: Any = None) -> Dict[str, Any]:

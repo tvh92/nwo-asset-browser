@@ -195,6 +195,7 @@ def _append_member(scene, member):
 def assemble(job):
     import bpy  # type: ignore
     import numpy as np  # type: ignore
+    from nwo.export.rcra_blender import raise_transparent_bounces
     from nwo.pipeline import scene_defaults
     members = job['members']
     bpy.ops.wm.open_mainfile(filepath=members[0]['blend'])
@@ -213,6 +214,7 @@ def assemble(job):
              if not any(obj.type == 'MESH' and not obj.hide_render for obj in objects)]
     if empty:
         raise RuntimeError('No visible mesh in ' + ', '.join(empty))
+    raise_transparent_bounces(scene, bpy.data.materials)   # a member behind the first may have fur or effects
     # Members stay where their exports put them (layered). The one camera, at the reference angle, is dollied to fit
     # every member; then the Render Region around them all.
     points = scene_defaults.visible_mesh_points(scene)

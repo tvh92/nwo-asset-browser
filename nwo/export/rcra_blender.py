@@ -1609,6 +1609,23 @@ def _fur_mesh(obj, material):
     return mesh
 
 
+EFFECT_TRANSPARENT_BOUNCES = 64
+
+
+def raise_transparent_bounces(scene, materials):
+    """Let Cycles rays through what the exported ``materials`` stack: every fur shell twice (front and back of the strand
+    layer), and a visual effect's transparent quads. A ray that runs out of transparent bounces returns black."""
+    from nwo.pipeline.scene_defaults import EFFECT_PROPERTY
+    cycles = getattr(scene, 'cycles', None)
+    if cycles is None:
+        return
+    shells = max([int(m.get(SHELL_LAYER_PROPERTY, 0)) for m in materials] + [0])
+    needed = 2 * shells + 8 if shells else 0
+    if any(m.get(EFFECT_PROPERTY) for m in materials):
+        needed += EFFECT_TRANSPARENT_BOUNCES
+    cycles.transparent_max_bounces = max(cycles.transparent_max_bounces, needed)
+
+
 def build_fur_shells(entries):
     """Draw the shell layers of every translated fur material (entry ``shells``, nwo.games.rcra.blender_export
     fur_shells). Each object that uses the material gets, per layer, a linked copy of its fur faces that the layer's

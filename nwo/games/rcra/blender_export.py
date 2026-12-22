@@ -958,6 +958,8 @@ def blender_materials(source, materials, folder):
         entry = cached_material_entry(source, path, folder / 'textures' / 'units', texture_cache, graph_cache,
                                       material.get('draw')) if path else dict(error='no material asset')
         entries[name] = dict(entry, material=path)
+        if material.get('draw'):   # a visual effect's mesh (effects.attach): scenes are not framed on it
+            entries[name]['effect'] = True
         if 'error' in entry:
             errors[name] = entry['error']
     target = folder / 'rcra_materials.json'
