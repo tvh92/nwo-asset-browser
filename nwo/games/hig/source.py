@@ -28,7 +28,7 @@ WADS_KEPT = 4
 WORKERS = 6
 GLOBAL_FILES = ('GLOBAL', 'SINGLEPLAYER', 'MULTIPLAYER', 'SP', 'MP', 'TR')
 _ERRORS = (ValueError, IndexError, KeyError, struct.error)
-_PARSER_FILES = ('source.py', 'disc.py', 'wad.py', 'gde.py', 'gim.py', 'anim.py', 'bog.py', 'san.py', 'san_anim.py', 'san_source.py')
+_PARSER_FILES = ('source.py', 'disc.py', 'wad.py', 'gde.py', 'gim.py', 'anim.py', 'bog.py', 'san.py', 'san_anim.py', 'san_level.py', 'san_source.py')
 try:
     _PARSER_SHA = sha(b''.join((Path(__file__).resolve().parent / name).read_bytes() for name in _PARSER_FILES))
 except OSError:   # frozen executable without .py sources

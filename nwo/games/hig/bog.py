@@ -59,6 +59,7 @@ class Moby:
     number: int
     placed: bool
     data: int        # the offset of its properties, 0 for none
+    choice: int = 0  # which of its class's models it shows
 
 
 def _baked(data, at, count):
@@ -134,7 +135,7 @@ class Bog:
                     if choice >= choices:
                         raise ValueError(f'the moby at 0x{at:X} shows model {choice} of {choices}')
                     model, = struct.unpack_from('<I', self.data, models + MODEL * choice + 4)
-                found.append(Moby(words[name], model, self._matrix(at) if placed else None, len(found), placed, tail[5]))
+                found.append(Moby(words[name], model, self._matrix(at) if placed else None, len(found), placed, tail[5], tail[1] & 0xFF))
         if len(found) != self.sections[MOBYS][1]:
             raise ValueError('the moby classes do not add up to the mobys')
         return found

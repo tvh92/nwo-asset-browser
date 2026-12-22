@@ -18,7 +18,7 @@ import numpy as np
 
 from nwo.common import sha
 from nwo.games.hig import disc as disc_mod
-from nwo.games.hig import san, san_anim, source as base
+from nwo.games.hig import bog, san, san_anim, san_level, source as base
 from nwo.games.hig.san_names import clip_names
 from nwo.games.ps2.disc import Image
 from nwo.games.ps2.source import safe
@@ -118,10 +118,11 @@ def _model_row(member, scene, model):
     for number in material_numbers(scene, model):
         material = scene.materials.get(number)
         if material is None:
-            materials.append(dict(name=f'0x{number:08X}', slots=[], flags=0, blend=san.OPAQUE, test=SOLID_TEST, texture=0, tint=None))
+            materials.append(dict(name=f'0x{number:08X}', slots=[], flags=0, blend=san.OPAQUE, test=SOLID_TEST, texture=0, tint=None, shader=''))
         else:
             materials.append(dict(name=material.name, slots=[len(materials)] if material.texture else [], flags=0, blend=material.blend,
-                                  test=SOLID_TEST if material.blend <= san.BLEND else 0, texture=material.texture, tint=_tint(material)))
+                                  test=SOLID_TEST if material.blend <= san.BLEND else 0, texture=material.texture, tint=_tint(material),
+                                  shader=material.shader))
     return dict(path=model_path(member, model), reference=(member, ('model', model.number)), digest=sha(packed(scene, model)),
                 kind='skin' if model.bones else 'static', joints=len(model.bones), drawn=bool(materials), materials=materials,
                 library=model.clips, number=model.number, bones=tuple(bone.number for bone in model.bones))
@@ -214,7 +215,6 @@ def build_index(scans, names):
     for row in libraries.values():
         row['clips'] = _named_clips(row)
     index['clips'] = [row for row in libraries.values() if row['clips']]
-    index['levels'] = _levels(scans)
     first = {found['reference']: found for scan in scans for found in scan['models']}
     _assign([(row, first[row['references'][0]]) for row in index['models']], libraries)
     return index
@@ -265,22 +265,29 @@ def _named_clips(library):
     return rows
 
 
-def _levels(scans):
-    """A level per cooked scene with placed models, with the gameplay file of the WAD that ``Scripts/Levels.xmb`` pairs it with: the one
-    whose folder has the same name (level01_Museum is the inside of Level01_Exterior)."""
-    gameplay = {base.file_label(scan['file']): scan['members'][0][0] for scan in scans if scan['members']}
-    found = []
+def _levels(source, scans, errors):
+    """A level per program ``BIN/LEVELNN.REL``: the scene and fog its script names, the gameplay file of the WAD it loads and the models
+    of its classes."""
+    members, gameplay = {name.casefold(): name for name in source.files}, {}
     for scan in scans:
-        member = scan['file']
-        if not member.endswith('/Level' + SCENE) or not scan['instances']:
+        if scan['members']:
+            gameplay[scan['file'].casefold()] = scan['members'][0][0]
+    found = []
+    for path, place in source.programs.items():
+        number = re.fullmatch(r'BIN/LEVEL(\d+)\.REL', path)
+        if not number:
             continue
-        name = PurePosixPath(member).parts[1]
-        found.append(dict(path=f'levels/{name}', file=member, gameplay=gameplay.get(OTHER_FOLDER.get(name.lower(), name.lower())),
-                          geometry=[], skies=[]))
+        try:
+            rows = san_level.script(source.member(f'Scripts/Level{int(number[1]):02d}.xmb')).all('Level')
+            level, scene = next((row, own.get('name')) for row in rows for own in row.all('SceneFile') if own.get('name', '').endswith('/Level' + SCENE))
+            program, member = source.image.read(*place), members[scene.casefold()]
+            reference = gameplay[san_level.wad_name(program)]
+            kinds = {moby.kind for moby in bog.Bog(source._data(reference)).mobys()}
+            found.append(dict(path=f'levels/{PurePosixPath(member).parts[1]}', file=member, gameplay=reference, geometry=[], skies=[],
+                              fog=san_level.fog(level), forms=san_level.forms(program, kinds)))
+        except (*_ERRORS, StopIteration) as error:
+            errors.append(f'{path}: {type(error).__name__}: {error}')
     return found
-
-
-OTHER_FOLDER = {'level01_exterior': 'level01_museum'}
 
 
 class SanSource(base.HigSource):
@@ -291,7 +298,7 @@ class SanSource(base.HigSource):
         found = disc_mod.walk(self.image)
         if ARCHIVE not in found:
             raise ValueError(f'{self.image_path} has no {ARCHIVE}')
-        self.place, self.scenes = found[ARCHIVE], OrderedDict()
+        self.place, self.programs, self.scenes = found[ARCHIVE], found, OrderedDict()
         self.archive = open_archive(self.image, self.place)
         return {info.filename: self.place for info in self.archive.infolist() if not info.is_dir()}
 
@@ -302,7 +309,10 @@ class SanSource(base.HigSource):
         rows.sort(key=lambda row: (order.index(row[0]) if row[0] in order else len(order), not row[0].endswith(SCENE), row[0]))
         self.log('scan', message=f'Indexing {len(rows)} files')
         names = {san.name_hash(text): text for text in re.findall(r'[\w ]{3,}', self.member(LEVEL_LIST).decode('latin-1'))}
-        return build_index(base._scan(self.image_path, rows, scan_member), names)
+        scans = base._scan(self.image_path, rows, scan_member)
+        index = build_index(scans, names)
+        index['levels'] = _levels(self, scans, index['errors'])
+        return index
 
     # -- reading ---------------------------------------------------------------------------------------------------
 

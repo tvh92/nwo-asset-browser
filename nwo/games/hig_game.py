@@ -45,7 +45,7 @@ HOOKS = ('decode_model', 'material_textures', 'model_texture_list', 'material_ru
 
 def _record(game):
     holder = {}
-    hooks, levels = ('san_hooks', None) if game == 'sac_ps2' else ('hooks', 'scene')
+    hooks, levels = ('san_hooks', 'san_scene') if game == 'sac_ps2' else ('hooks', 'scene')
 
     def open_source(folder, output, log):
         from nwo.games.hig.san_source import open_disc
@@ -63,9 +63,9 @@ def _record(game):
 
     # Models, textures, clips, export and levels in the level viewer. The Model tab's lighting is a preview.
     holder['game'] = Game(id=f'hig_{game}', title=TITLES[game], detect=lambda folder: _image(game, folder) is not None,
-                          open_source=open_source, capabilities=frozenset({'models', 'textures', 'animation', 'export'} | ({'levels'} if levels else set())),
+                          open_source=open_source, capabilities=frozenset({'models', 'textures', 'animation', 'export', 'levels'}),
                           hooks=dict(list_models=list_models, **{name: _hook(name, hooks) for name in HOOKS},
-                                     **{name: _hook(name, levels) for name in ('level_paths', 'load_level') if levels}),
+                                     **{name: _hook(name, levels) for name in ('level_paths', 'load_level')}),
                           display_tonemap='Khronos PBR Neutral')
     return holder['game']
 
