@@ -182,9 +182,9 @@ class IndexTests(unittest.TestCase):
     @staticmethod
     def scan(file, name, signature, digest):
         texture = dict(path=source.texture_path(name), reference=(file, 0), signature=signature, digest=digest, width=8, height=8)
-        model = dict(path='characters/X/X', reference=(file, 1), digest='same', kind='tie', joints=0, drawn=True,
+        model = dict(path='characters/X/X', reference=(file, 1), digest='same', kind='tie', joints=0, drawn=True, skeleton=None,
                      signatures=[signature], materials=[])
-        return dict(file=file, textures=[texture], models=[model], errors=[])
+        return dict(file=file, textures=[texture], models=[model], clips=[], errors=[])
 
     def test_names(self):
         self.assertEqual(source.clean('C:\\HIG\\ART\\CHARACTERS\\Luna\\DATA\\LunaMaster.mb.psp.gd'), 'characters/Luna/LunaMaster')
@@ -231,7 +231,7 @@ class SeamTests(unittest.TestCase):
 
     def test_records(self):
         for game in (games.SM_PS2, games.SM_PSP, games.SAC_PSP):
-            self.assertEqual(game.capabilities, {'models', 'textures', 'export'})
+            self.assertEqual(game.capabilities, {'models', 'textures', 'animation', 'export'})
             self.assertIn('Preview', game.material_rules(None, [dict(path='m')])['m']['native_limitations'][0])
 
 

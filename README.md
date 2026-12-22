@@ -1,6 +1,6 @@
 # NWO Asset Browser
 
-A Windows desktop tool for browsing, viewing, rendering and exporting game assets, made by New Wiki Order (NWO) for wiki renders. It reads **Ratchet & Clank (PS4, 2016)** straight from the game's own archive, **Ratchet & Clank: Rift Apart** (the PS5 game, from its PC release) for models, textures, animation and model export, and **Ratchet & Clank Future: Tools of Destruction**, **Quest for Booty**, **A Crack in Time**, **All 4 One**, **Full Frontal Assault** and **Into the Nexus** (PS3, from an RPCS3 install or disc copy) for models, textures, animation and model export. It also reads the four PS2 games, **Ratchet & Clank**, **Going Commando**, **Up Your Arsenal** and **Deadlocked**, from disc images, for models, textures, animation and model export, and **Size Matters** (PS2, PSP) and **Secret Agent Clank** (PSP) for models, textures and model export. See [Rift Apart](#rift-apart), [PS3 games](#ps3-games) [PS2 games](#ps2-games) and [Size Matters and Secret Agent Clank](#size-matters-and-secret-agent-clank).
+A Windows desktop tool for browsing, viewing, rendering and exporting game assets, made by New Wiki Order (NWO) for wiki renders. It reads **Ratchet & Clank (PS4, 2016)** straight from the game's own archive, **Ratchet & Clank: Rift Apart** (the PS5 game, from its PC release) for models, textures, animation and model export, and **Ratchet & Clank Future: Tools of Destruction**, **Quest for Booty**, **A Crack in Time**, **All 4 One**, **Full Frontal Assault** and **Into the Nexus** (PS3, from an RPCS3 install or disc copy) for models, textures, animation and model export. It also reads the four PS2 games, **Ratchet & Clank**, **Going Commando**, **Up Your Arsenal** and **Deadlocked**, from disc images, for models, textures, animation and model export, and **Size Matters** (PS2, PSP) and **Secret Agent Clank** (PSP) for models, textures, animation and model export. See [Rift Apart](#rift-apart), [PS3 games](#ps3-games) [PS2 games](#ps2-games) and [Size Matters and Secret Agent Clank](#size-matters-and-secret-agent-clank).
 
 The features below are for R&C 2016, which is now in maintenance only; active development is on Rift Apart.
 
@@ -34,7 +34,7 @@ Click **Disc image…** and pick the `.iso`. The first open indexes the disc, wh
 
 ## Size Matters and Secret Agent Clank
 
-Click **Disc image…** and pick the `.iso` of Size Matters (PS2 or PSP) or Secret Agent Clank (PSP only). Supported: characters, weapons, skins, level pieces, level ground and skies in the 3D view, the Textures tab, and model export with skeletons and skin weights. The shading is a labelled texture preview. Animation clips and the level viewer are not available yet. Details: [docs/hig.md](docs/hig.md).
+Click **Disc image…** and pick the `.iso` of Size Matters (PS2 or PSP) or Secret Agent Clank (PSP only). Supported: characters, weapons, skins, level pieces, level ground and skies in the 3D view, their animation clips, the Textures tab, and model export with skeletons, skin weights and clips. The shading is a labelled texture preview. The level viewer is not available yet. Details: [docs/hig.md](docs/hig.md).
 
 ## Requirements
 

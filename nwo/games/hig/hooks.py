@@ -5,6 +5,7 @@ its entries in the same shape."""
 from __future__ import annotations
 
 from nwo.games.hig import gde
+from nwo.games.hig.clips import HigRig, clip_rows
 from nwo.games.ps2 import hooks as ps2
 from nwo.games.ps2 import mesh
 
@@ -72,12 +73,12 @@ def material_maps(source, material, cache, map_cache=None):
 
 
 def animation_library(source, model_bytes, model_path, clips=True):
-    """The rig of a skinned model. Its clips (``.anim`` files) are not decoded."""
+    """The rig of a skinned model and its clips (``clips=False``: the rig only)."""
     keys = source.resolve(model_path)
     if not keys:
         raise KeyError(model_path)
-    skeleton = gde.skeleton(source.asset_data(keys[0]))
+    data = source.asset_data(keys[0])
+    skeleton = gde.skeleton(data)
     if skeleton is None:
         raise ValueError(f'{model_path} has no skeleton')
-    return ps2.Ps2Rig(skeleton)
-
+    return HigRig(source, skeleton, data, clip_rows(source.index, source.model(keys[0]), source.label) if clips else ())

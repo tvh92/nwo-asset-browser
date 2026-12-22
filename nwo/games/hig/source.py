@@ -19,16 +19,16 @@ import threading
 
 from nwo.common import extended, read, sha, write
 from nwo.games.hig import disc as disc_mod
-from nwo.games.hig import gde, gim, wad
+from nwo.games.hig import anim, gde, gim, wad
 from nwo.games.ps2.disc import Image
 from nwo.games.ps2.source import key_of, safe
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 WADS_KEPT = 4
 WORKERS = 6
 GLOBAL_FILES = ('GLOBAL', 'SINGLEPLAYER', 'MULTIPLAYER', 'SP', 'MP', 'TR')
 _ERRORS = (ValueError, IndexError, KeyError, struct.error)
-_PARSER_FILES = ('source.py', 'disc.py', 'wad.py', 'gde.py', 'gim.py')
+_PARSER_FILES = ('source.py', 'disc.py', 'wad.py', 'gde.py', 'gim.py', 'anim.py')
 try:
     _PARSER_SHA = sha(b''.join((Path(__file__).resolve().parent / name).read_bytes() for name in _PARSER_FILES))
 except OSError:   # frozen executable without .py sources
@@ -100,8 +100,8 @@ def is_model(data):
 
 
 def scan_file(image_path, path, offset, size):
-    """What the index needs of one disc file: dict(models, textures, errors)."""
-    out = dict(file=path, models=[], textures=[], errors=[])
+    """What the index needs of one disc file: dict(models, textures, clips, errors)."""
+    out = dict(file=path, models=[], textures=[], clips=[], errors=[])
     image = Image(image_path)
     try:
         items = items_of(path, image.read(offset, size))
@@ -130,7 +130,10 @@ def scan_file(image_path, path, offset, size):
                                                                for t in part['faces'].values())
                     out['models'].append(dict(path=target, reference=reference, digest=sha(data), kind=gde.KINDS[head['kind']],
                                               joints=joints, drawn=drawn, signatures=head['textures'],
+                                              skeleton=gde.skeleton_digests(data, skeleton),
                                               materials=head['materials']))
+                elif name is not None and anim.is_anim(data):
+                    out['clips'].append(dict(path=clean(name), reference=reference, digest=sha(data), clips=anim.listing(data)))
             except _ERRORS as error:
                 out['errors'].append(f'{path} {name or number}: {error}')
     except _ERRORS as error:
@@ -347,7 +350,7 @@ def _named(groups):
 
 
 def build_index(scans):
-    """dict(version, models, textures, errors) of the ``scan_file`` results, global files first."""
+    """dict(version, models, textures, clips, errors) of the ``scan_file`` results, global files first."""
     groups, by_signature = OrderedDict(), {}   # hash: [(file, row)]
     for scan in scans:
         for found in scan['textures']:
@@ -377,8 +380,13 @@ def build_index(scans):
             members = groups.setdefault(found['path'].casefold(), [found['path'], []])[1]
             row = next((m for m in members if m['digest'] == found['digest'] and m['textures'] == paths), None)
             if row is None:
-                row = dict({k: found[k] for k in ('digest', 'kind', 'joints', 'drawn', 'materials')}, textures=paths, references=[])
+                row = dict({k: found[k] for k in ('digest', 'kind', 'joints', 'drawn', 'materials', 'skeleton')}, textures=paths, references=[])
                 members.append(row)
             row['references'].append(found['reference'])
-    return dict(version=INDEX_VERSION, models=_named(groups.values()), textures=textures,
+    clips = {}   # the animation files, one row for copies with the same bytes; a level's file may differ from another's
+    for scan in scans:
+        for found in scan['clips']:
+            row = clips.setdefault((found['path'].casefold(), found['digest']), dict(found, references=[]))
+            row['references'].append(row.pop('reference', found['reference']))
+    return dict(version=INDEX_VERSION, models=_named(groups.values()), textures=textures, clips=list(clips.values()),
                 errors=[e for scan in scans for e in scan['errors']])

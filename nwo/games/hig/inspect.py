@@ -1,4 +1,4 @@
-"""Summaries and a full decode check (models, rigs, textures) of a High Impact Games disc image, as JSON reports.
+"""Summaries and a full decode check (models, rigs, clips, textures) of a High Impact Games disc image, as JSON reports.
 
 ``python -m nwo.games.hig.inspect --game <disc image> --output-root <folder> --summary --verify``
 """
@@ -14,22 +14,38 @@ import time
 import numpy as np
 
 from nwo.common import write
+from nwo.games.hig.clips import clip_rows
 
 
 def summary(source):
     models = source.index['models']
     return dict(game=source.game, serial=source.identity.serial, files=len(source.files), types=source.type_counts(),
                 kinds=dict(Counter(m['kind'] for m in models)), not_drawn=[m['path'] for m in models if not m['drawn']],
-                without_a_texture=[m['path'] for m in models if None in m['textures']], warnings=source.index['errors'])
+                without_a_texture=[m['path'] for m in models if None in m['textures']],
+                clip_files=len(source.index['clips']), clips=sum(len(f['clips']) for f in source.index['clips']),
+                without_clips=[m['path'] for m in models if m['joints'] and not clip_rows(source.index, m)],
+                warnings=source.index['errors'])
 
 
 def _check(job):
     """Decode every model and texture of one share of the disc's files."""
     image, output, cache, part, parts = job
-    from nwo.games.hig import hooks
+    from nwo.games.hig import anim, hooks
     from nwo.games.hig.source import HigSource
     source = HigSource(image, output, cache_dir=cache)
-    row, failures, examples = Counter(), Counter(), {}
+    row, failures, examples, done = Counter(), Counter(), {}, set()
+
+    def clip(library, i):
+        """One clip on one model: finite joints, and whether a loop's last frame meets its first."""
+        sequence, _rate, *local = library._sample(i)
+        places = anim.worlds(*local, [r['parent'] for r in library.rows])[..., :3, 3]
+        if not np.isfinite(places).all() or not np.isfinite(library.pose(i)['frames']).all():
+            raise ValueError('a joint matrix is not finite')
+        row['clips_ok'] += 1
+        row['clip_frames'] += len(places)
+        if sequence.loops and len(places) > 3:   # the step back to the start against the largest one inside
+            steps = np.abs(np.diff(np.concatenate([places, places[:1]]), axis=0)).max((1, 2))
+            row['loops_that_close' if steps[-1] <= 1.5 * steps[:-1].max() + 0.01 else 'loops_that_jump'] += 1
 
     def model(key, path):
         decoded, _data = hooks.decode_model(source, key, path, True)
@@ -37,10 +53,22 @@ def _check(job):
             if not all(np.isfinite(mesh[name]).all() for name in ('positions', 'normals', 'uv0')):
                 raise ValueError('a vertex is not finite')
         if decoded['joints']:
-            library = hooks.animation_library(source, b'', path, clips=False)
+            library = hooks.animation_library(source, b'', path)
             if len(library.rows) != decoded['joint_count']:
                 raise ValueError('the rig does not have the model\'s joints')
             row['skinned'] += 1
+            row['skinned_with_clips'] += bool(library.clips)
+            for i, entry in enumerate(library.clips):
+                key = (entry['reference'], entry['offset'], decoded['joint_count'])
+                if key in done:   # the hero skins share theirs
+                    continue
+                done.add(key)
+                try:
+                    clip(library, i)
+                except Exception as error:   # noqa: BLE001
+                    cause = f'clip: {type(error).__name__}: {str(error)[:100]}'
+                    failures[cause] += 1
+                    examples.setdefault(cause, f'{path} {entry["name"]}')
     try:
         keys = [k for k in source.entries if source.entries[k]['type'] == 'texture' or
                 source.entries[k]['type'] == 'model' and source.model(k)['drawn']]

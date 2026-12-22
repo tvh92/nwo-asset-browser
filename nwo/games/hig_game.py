@@ -60,9 +60,9 @@ def _record(game):
         finally:
             source.close()
 
-    # Models, textures and export. The lighting is a preview; the clips and the levels' placements are not decoded.
+    # Models, textures, clips and export. The lighting is a preview; the levels' placements are not decoded.
     holder['game'] = Game(id=f'hig_{game}', title=TITLES[game], detect=lambda folder: _image(game, folder) is not None,
-                          open_source=open_source, capabilities=frozenset({'models', 'textures', 'export'}),
+                          open_source=open_source, capabilities=frozenset({'models', 'textures', 'animation', 'export'}),
                           hooks=dict(list_models=list_models, **{name: _hook(name) for name in HOOKS}),
                           display_tonemap='Khronos PBR Neutral')
     return holder['game']
