@@ -5,7 +5,7 @@ its entries in the same shape."""
 from __future__ import annotations
 
 from nwo.games.hig import gde
-from nwo.games.hig.clips import HigRig, clip_rows
+from nwo.games.hig.clips import HigRig
 from nwo.games.ps2 import hooks as ps2
 from nwo.games.ps2 import mesh
 
@@ -81,4 +81,4 @@ def animation_library(source, model_bytes, model_path, clips=True):
     skeleton = gde.skeleton(data)
     if skeleton is None:
         raise ValueError(f'{model_path} has no skeleton')
-    return HigRig(source, skeleton, data, clip_rows(source.index, source.model(keys[0]), source.label) if clips else ())
+    return HigRig(source, skeleton, data, source.clip_rows(source.model(keys[0])) if clips else ())

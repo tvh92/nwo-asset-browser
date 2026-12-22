@@ -101,6 +101,9 @@ def _texture(data, at, end, texels):
 
 # -- materials -------------------------------------------------------------------------------------------------
 
+LIT = 1   # material flag
+
+
 @dataclass(frozen=True)
 class Material:
     name: str
@@ -295,6 +298,7 @@ class Bone:
 class Model:
     name: str
     number: int
+    clips: int         # the name hash of its animation library
     low: tuple
     high: tuple
     levels: tuple      # (mesh hash, switch distance), the finest first
@@ -325,14 +329,14 @@ def _model(data, at, end):
     version, *box = struct.unpack_from('<B6f', data, head)
     if version != 4:
         raise ValueError(f'model version {version} is not supported')
-    number, = struct.unpack_from('<I', data, head + 25)
+    number, clips = struct.unpack_from('<2I', data, head + 25)
     levels, bones = [], ()
     for tag, a, b in chunks(data, at, end):
         if tag == 'GLOD':
             levels.append(struct.unpack_from('<If', data, a + 1))
         elif tag == 'SKEL':
             bones = _bones(data, a, b)
-    return Model(text(data[head + 37:head + 37 + NAME]), number, tuple(box[:3]), tuple(box[3:]), tuple(levels), bones)
+    return Model(text(data[head + 37:head + 37 + NAME]), number, clips, tuple(box[:3]), tuple(box[3:]), tuple(levels), bones)
 
 
 # -- placements -----------------------------------------------------------------------------------------------------

@@ -14,7 +14,6 @@ import time
 import numpy as np
 
 from nwo.common import write
-from nwo.games.hig.clips import clip_rows
 
 
 def summary(source):
@@ -23,16 +22,18 @@ def summary(source):
                 kinds=dict(Counter(m['kind'] for m in models)), not_drawn=[m['path'] for m in models if not m['drawn']],
                 without_a_texture=[m['path'] for m in models if None in m['textures']],
                 clip_files=len(source.index['clips']), clips=sum(len(f['clips']) for f in source.index['clips']),
-                without_clips=[m['path'] for m in models if m['joints'] and not clip_rows(source.index, m)],
+                without_clips=[m['path'] for m in models if m['joints'] and not source.clip_rows(m)],
                 warnings=source.index['errors'])
 
 
 def _check(job):
     """Decode every model and texture of one share of the disc's files."""
     image, output, cache, part, parts = job
-    from nwo.games.hig import anim, hooks, level_check, scene
-    from nwo.games.hig.source import HigSource
-    source = HigSource(image, output, cache_dir=cache)
+    from importlib import import_module
+    from nwo.games.hig import anim, level_check
+    from nwo.games.hig.san_source import open_disc
+    source = open_disc(image, output, cache_dir=cache)
+    hooks, scene = import_module(source.HOOKS), import_module(source.LEVELS)
     row, failures, examples, done = Counter(), Counter(), {}, set()
 
     def clip(library, i):
@@ -124,12 +125,12 @@ def main(argv=None):
     parser.add_argument('--verify', action='store_true')
     parser.add_argument('--workers', type=int, default=4)
     args = parser.parse_args(argv)
-    from nwo.games.hig.source import HigSource
+    from nwo.games.hig.san_source import open_disc
     from nwo.games.hig_game import TITLES, discs
     found = [image for game, images in discs(args.game).items() if game in TITLES for image in images]
     if len(found) != 1:
         raise SystemExit(f'{args.game} holds {len(found)} disc images this reader knows; name one')
-    source = HigSource(found[0], args.output_root / 'source', cache_dir=args.output_root / 'index')
+    source = open_disc(found[0], args.output_root / 'source', cache_dir=args.output_root / 'index')
     failed = False
     try:
         reports = [('summary', lambda: summary(source))] if args.summary or not args.verify else []

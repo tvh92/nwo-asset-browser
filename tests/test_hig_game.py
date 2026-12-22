@@ -208,6 +208,8 @@ class SeamTests(unittest.TestCase):
     def test_the_disc_picks_the_game(self):
         build_iso(self.root / 'ps2.iso', 'SCUS_976.15')
         self.assertIs(games.detect(self.root), games.SM_PS2)
+        build_iso(self.root / 'sac.iso', 'SCUS_976.23')
+        self.assertIs(games.detect(self.root / 'sac.iso'), games.SAC_PS2)
         for name, serial, title, game in (('a.iso', 'UCUS98633', 'Ratchet & Clank', games.SM_PSP),
                                           ('b.iso', 'UCJP00083', 'RATCHETANDCLANK5', games.SM_PSP),
                                           ('c.iso', 'UCUS98697', 'Secret Agent Clank', games.SAC_PSP)):
@@ -215,11 +217,6 @@ class SeamTests(unittest.TestCase):
             self.assertIs(games.detect(self.root / name), game)
         build_psp_iso(self.root / 'd.iso', 'ULUS00001', 'Another game')
         self.assertIsNone(disc.identify_path(self.root / 'd.iso'))
-
-    def test_the_unread_disc_is_named(self):
-        build_iso(self.root / 'sac.iso', 'SCUS_976.23')
-        with self.assertRaisesRegex(ValueError, r'Secret Agent Clank \(PS2\), which this build cannot read yet'):
-            games.detect(self.root / 'sac.iso')
 
     def test_a_folder_of_both_kinds_of_disc_asks_for_one(self):
         build_iso(self.root / 'one.iso', 'SCUS_971.99')
