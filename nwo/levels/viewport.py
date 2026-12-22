@@ -16,6 +16,7 @@ import time
 import zlib
 
 from nwo.app.theme import gl_color
+from nwo.levels import level_motion
 from nwo.viewer.viewport import ModelViewport
 
 # Column-major native -> presentation basis: (x, y, z) -> (x, -z, y).
@@ -814,7 +815,7 @@ class LevelViewport(ModelViewport):
             if textures:
                 self._gl.glDeleteTextures(len(textures), (ctypes.c_uint * len(textures))(*textures))
             from nwo.levels.vertex_lit import delete_textures
-            delete_textures(self, [m["rows"]["texture"] for m in self._models.values() if m.get("rows")])
+            delete_textures(self, [m[k]["texture"] for m in self._models.values() for k in ("rows", "motion") if m.get(k)])
         self._release_sky()
         self._release_world()
         self._reset_level_environment()
@@ -883,6 +884,8 @@ class LevelViewport(ModelViewport):
         if geometry.get("instance_colours") is not None:
             from nwo.levels.vertex_lit import rows_texture
             record["rows"] = rows_texture(self, geometry["instance_colours"])
+        if geometry.get("motion") is not None:
+            record["motion"] = level_motion.upload(self, geometry["motion"])
         raw_vectors = geometry.get('raw_vectors')
         record['static_vector_eligible'] = bool(
             geometry.get('static_vector_eligible') and raw_vectors is not None
@@ -2058,6 +2061,10 @@ class LevelViewport(ModelViewport):
             sh.glUseProgram(0)
 
     # Picking -------------------------------------------------------------------------------
+    def _pick_program(self):
+        """The id-colour program, with the models' movement when the frame shows them moving."""
+        return level_motion.pick_program(self) if level_motion.moves(self) else self._shading.pick_program()
+
     def pick(self, x, y):
         """Model path under window pixel (x, y), or None: each visible model is drawn in an id colour
         into the back buffer, one pixel is read, and the frame is redrawn."""
@@ -2075,7 +2082,7 @@ class LevelViewport(ModelViewport):
         gl.glClear(self.GL_COLOR_BUFFER_BIT | self.GL_DEPTH_BUFFER_BIT)
         self._setup_camera(width, height)
         self._cull_frame(width, height)   # the id pass draws the frame's visible set
-        program, u = sh.pick_program()
+        program, u = self._pick_program()
         sh.glUseProgram(program)
         self._begin_attributes()
         gl.glPolygonMode(self.GL_FRONT_AND_BACK, self.GL_FILL)
@@ -2088,6 +2095,8 @@ class LevelViewport(ModelViewport):
             if model["path"] != current:
                 current = model["path"]
                 sh.glUniform3f(u["uPickColour"], *pick_colour(index[current]))
+                if "uMoves" in u:
+                    level_motion.bind(self, u, model)
             # Leaf cut-out: same `_c` alpha test as the drawn frame (no texture is bound in Solid mode).
             entry = self._materials.get(key[0]) or {}
             texture = entry.get("_c") if key[1] else None
@@ -2122,11 +2131,13 @@ class LevelViewport(ModelViewport):
         gl, sh = self._gl, self._shading
         gl.glClear(self.GL_COLOR_BUFFER_BIT | self.GL_DEPTH_BUFFER_BIT)
         self._setup_camera(width, height)
-        program, u = sh.pick_program()
+        program, u = self._pick_program()
         sh.glUseProgram(program)
         self._begin_attributes()
         sh.glUniform1i(u['uTexC'], 0)
         sh.glActiveTexture(self.GL_TEXTURE0)
+        if 'uMoves' in u:
+            level_motion.bind(self, u, model)
         visible = (model['actors'] if self.show_actors else []) + (model['spawns'] if self.show_spawn_preview else [])
         actors = [a for a in visible if a['zone'] not in self._hidden_zones]
         temporary, entries = [], []
