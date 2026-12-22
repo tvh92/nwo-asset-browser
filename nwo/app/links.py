@@ -37,6 +37,10 @@ class LinkService:
             self.message = f'Not available for {game.title}: its levels are not read yet.'
             callback(None)
             return
+        if game is not None and game.own_levels:   # the index reads R&C 2016's zone tables
+            self.message = f'Not indexed for {game.title}; the Level tab shows where its models stand.'
+            callback(None)
+            return
         self.waiting = [(k, c) for k, c in self.waiting if key is None or k != key] + [(key, callback)]
         if self.building != root:
             self.building = root

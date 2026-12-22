@@ -1,6 +1,6 @@
 # PS2 games
 
-The browser reads disc images of the four PS2 games in place: Ratchet & Clank (`rac1`), Going Commando (`rac2`), Up Your Arsenal (`rac3`) and Deadlocked (`rac4`). It offers models, textures, skeletal animation and model export with skeletons, skin weights and clips. Levels as scenes and the games' own lighting are not decoded.
+The browser reads disc images of the four PS2 games in place: Ratchet & Clank (`rac1`), Going Commando (`rac2`), Up Your Arsenal (`rac3`) and Deadlocked (`rac4`). It offers models, textures, skeletal animation and model export with skeletons, skin weights and clips. The [level viewer](#levels) shows whole levels in the light the games store.
 
 The reader is `nwo/games/ps2/`; `nwo/games/ps2_game.py` registers one `Game` record per title.
 
@@ -65,9 +65,30 @@ Classes 1 and 2 (Up Your Arsenal also 5952 and 5953) hold sequences but no skele
 
 The games are Z-up with a moby's front along +X. The reader turns (x, y, z) into (y, z, x).
 
+## Levels
+
+The Level type lists the disc's levels and loads one as a scene (`scene.py`, `world.py`; drawn by `nwo/levels/vertex_lit.py`). Its layers are the zones of the zone list:
+
+| Zone | Contents |
+| --- | --- |
+| `terrain`, `terrain_chunk_<n>` | The ground and large structures. The chunks are the parts the later games stream while Ratchet moves |
+| `ties`, `shrubs` | Level pieces and small scenery, one instance per placement |
+| `mobys`, `mobys_mission_<nn>` | Characters, crates and other objects where the level places them, in the first frame of their first clip. The later games tie some to a mission |
+
+A picked model opens in the Model tab, except terrain, which has no entry there.
+
+**Game vertex light** is the default lighting. The games light no pixel: they add two directional lights to a stored colour per terrain vertex, per light slot of a tie and per normal of a shrub, and draw texture x colour. The viewer computes those colours the same way and applies the level's own fog (**Haze**) and sky (**Sky**). On sampled terrain, ties and shrubs of Ratchet & Clank and ties of Going Commando and Up Your Arsenal the bytes equal those of OpenRAC's ports of the console code; Deadlocked's light has no such reference. **Viewer rig** and **Shared HDRI** are previews.
+
+Not shown:
+
+- Objects that level code creates while it runs, point lights, and colours, positions or visibility that code changes. Every mission's mobys are in the list at once.
+- Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
+- Water and other surfaces the games generate, particles, and the turning of the sky shells.
+- A blend of two light sets on a moby (its first set is used), and the second texture pass of ties.
+
 ## Limits
 
-- The shading is a labelled preview: the texture under the viewer's light. The games' vertex lighting and blending are not drawn.
+- The shading is a labelled preview: the texture under the viewer's light. The games' vertex lighting is drawn in the [level viewer](#levels) only.
 - Texels under half alpha are cut out where at least a tenth of a texture is solid. A mostly see-through texture is drawn solid.
 - Some classes have no texture on the disc because the game binds one while it runs (Going Commando's ship). They are drawn untextured, with a note.
 - Up Your Arsenal's Clank takes the first of his two skins. For the class scenes load this is inferred.
@@ -81,11 +102,12 @@ The games are Z-up with a moby's front along +X. The reader turns (x, y, z) into
 python -m nwo.games.ps2.inspect --game <disc image> --output-root <folder> --summary --verify
 ```
 
-This decodes every model and texture and poses every clip. `tests/test_ps2_game.py` and `tests/test_ps2_anim.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
+This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py` and `tests/test_ps2_levels.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
 
 ## Credits
 
 - [Wrench](https://github.com/chaoticgd/wrench) by chaoticgd and contributors, GPL-3.0-or-later: the disc, level, class, texture and compression formats this reader is written from, and most of the names.
-- [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT, Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets, bangles, gadget banks, ships, scene classes and animation frames. They credit ReRAC (ISC).
+- [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT, Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets, bangles, gadget banks, ships, scene classes and animation frames, and the terrain, light, fog and sky of levels. They credit ReRAC (ISC).
 - [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames, as its `port/uyafmt` describes them.
 - [Replanetizer](https://github.com/RatchetModding/Replanetizer) by the RatchetModding contributors, GPL-3.0: further class names.
+- [Map-O-Matic](https://github.com/badger41/ratchet-map-o-matic): its documented findings on Deadlocked's light scales and 5-bit colours. No code of it is used.

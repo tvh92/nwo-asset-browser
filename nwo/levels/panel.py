@@ -41,6 +41,7 @@ def zone_names(zones):
 # Zone name prefix -> (display order, group title); anything else falls under "Other".
 ZONE_GROUPS = {"art": (0, "Art"), "gp": (1, "Gameplay"), "lgt": (2, "Lighting & atmosphere"), "lighting": (2, "Lighting & atmosphere"),
                "atm": (2, "Lighting & atmosphere"), "atmosphere": (2, "Lighting & atmosphere"), "vfx": (3, "Effects"), "fx": (3, "Effects"),
+               "terrain": (0, "Art"), "ties": (0, "Art"), "shrubs": (0, "Art"), "mobys": (1, "Gameplay"),   # the PS2 games' layers
                "neb": (3, "Effects"), "sound": (4, "Audio"), "music": (4, "Audio"), "nav": (5, "Navigation")}
 OTHER_GROUP = (6, "Other")
 
@@ -284,6 +285,10 @@ def load_level(get_archive, level_path, out, cancel, zone_filter=None, workers=N
     started = time.perf_counter()
     try:
         archive = get_archive()
+        game = getattr(archive, "level_game", None)
+        if game is not None and game.own_levels:
+            game.load_level(archive, level_path, out, cancel, zone_filter)
+            return
         disk = getattr(archive, "translation_disk_cache", None)
         translations_before = disk.stats() if disk is not None and hasattr(disk, "stats") else None
         zones = level_scene.level_zone_paths(archive, level_path) if level_path.endswith(".level") else [level_path]
@@ -524,6 +529,8 @@ def kept(remember, variable, key, allowed=None):
 class LevelPanel:
     """Tk panel; ``source_root`` is a callable returning the current extracted source root."""
 
+    LIGHTINGS = tuple(x for x in LevelViewport.LIGHTINGS if x != LevelViewport.GAME_LIGHT)
+    WORLD_LIGHTINGS = (LevelViewport.GAME_LIGHT, "Viewer rig", "Shared HDRI")
     CONTROLS_WIDTH = 300   # initial width of the controls column (Vertical layout)
     CONTROLS_HEIGHT = 340  # initial height of the controls (Horizontal layout: three columns)
 
@@ -543,7 +550,7 @@ class LevelPanel:
         self.relay, self.material_paths, self.preview_paths = None, {}, set()
         self._stats_due = False
         self.zone_vars, self.zone_rows, self.progress = {}, {}, {}
-        self.closed, self.loaded_level, self.levels = False, None, []
+        self.closed, self.loaded_level, self.levels, self.listed_root = False, None, [], None
         # Viewport and controls, side by side or stacked per ``layout`` (the model viewer's arrangement); drag the sash to resize.
         self.frame = Splitter(parent, side=self.CONTROLS_WIDTH, stacked=self.CONTROLS_HEIGHT, width=720, height=500)
         main = self.frame.first
@@ -564,13 +571,16 @@ class LevelPanel:
         box.pack(side="left", padx=4)
         box.bind("<<ComboboxSelected>>", lambda _e: (self.view.set_mode(self.mode_var.get()), self._update_lighting_controls()))
         light_section, light = collapsible(ttk, side, "Lighting", True); light_section.grid(row=4, column=0, sticky="ew", pady=(6, 0))
-        self.lighting_var = kept(remember, tk.StringVar(value=LevelViewport.LIGHTINGS[0]), "level.lighting", LevelViewport.LIGHTINGS)
+        self.lighting_var = kept(remember, tk.StringVar(value=LevelViewport.LIGHTINGS[0]), "level.lighting", self.LIGHTINGS)
         self.tonemap_var = kept(remember, tk.StringVar(value=LevelViewport.TONEMAPS[0]), "level.tonemap", LevelViewport.TONEMAPS)
         self.lighting_enabled_var = kept(remember, tk.BooleanVar(value=True), "level.lighting_enabled")
         lighting_enable_check = ttk.Checkbutton(light, text="On", variable=self.lighting_enabled_var,
                                                 command=self._lighting_enabled_changed)
         lighting_enable_check.grid(row=0, column=0, sticky="w")
-        lighting_box = ttk.Combobox(light, textvariable=self.lighting_var, values=LevelViewport.LIGHTINGS, state="readonly", width=16)
+        # A level lit per vertex (set by _use_world) offers its own light and keeps its own choice.
+        self.world_lighting_var = kept(remember, tk.StringVar(value=LevelViewport.GAME_LIGHT), "level.vertex_lighting", self.WORLD_LIGHTINGS)
+        self.world = False
+        lighting_box = self.lighting_box = ttk.Combobox(light, textvariable=self.lighting_var, values=self.LIGHTINGS, state="readonly", width=16)
         lighting_box.grid(row=0, column=1, sticky="w", padx=(2, 4))
         lighting_box.bind("<<ComboboxSelected>>", lambda _e: self._lighting_changed())
         self.scene_ao_var=kept(remember,tk.BooleanVar(value=True),"level.ao");self.scene_shadows_var=kept(remember,tk.BooleanVar(value=True),"level.shadows");self.scene_authored_var=kept(remember,tk.BooleanVar(value=True),"level.authored")
@@ -590,8 +600,8 @@ class LevelPanel:
         haze_check = ttk.Checkbutton(scene_options, text="Haze", variable=self.fog_var,
                                      command=lambda: self.view.set_fog(self.fog_var.get()))
         haze_check.grid(row=1, column=0, sticky="w", padx=(0, 8))
-        scene_tips.append((haze_check, "Distance haze from the level's atmosphere. Only used by the Level atmosphere lighting."))
-        self.atmosphere_checks.append(haze_check)
+        scene_tips.append((haze_check, "Distance haze: the level atmosphere's, or a PS2 level's own fog. Only used by the Level atmosphere and Game vertex light lightings."))
+        self.haze_check = haze_check
         self.lightgrid_var = kept(remember, tk.BooleanVar(value=True), "level.light_grid")
         grid_check = ttk.Checkbutton(scene_options, text="Light grid", variable=self.lightgrid_var,
                                      command=lambda: self.view.set_lightgrid(self.lightgrid_var.get()))
@@ -687,7 +697,7 @@ class LevelPanel:
         _Tooltip(tk, view_label, HELP)
         _Tooltip(tk, box, "Shaded: the game BRDF under the chosen lighting. Textured: base colour only. Solid, Wireframe: geometry only.")
         _Tooltip(tk, lighting_enable_check, "Master switch for lighting. Off shows the unlit surface colour; self-lit emission stays.")
-        _Tooltip(tk, lighting_box, "Viewer rig: fixed key, fill and sky light. Shared HDRI: the review HDRI. Level atmosphere: the level's own sun, ambient and fog, where decoded.")
+        _Tooltip(tk, lighting_box, "Viewer rig: fixed key, fill and sky light. Shared HDRI: the review HDRI. Level atmosphere: the level's own sun, ambient and fog, where decoded. Game vertex light (PS2 games): the light the game stores per vertex, with its fog.")
         _Tooltip(tk, hide_label, "Skip instances whose bounding sphere is smaller than this on screen. Faster in large levels; Off draws everything.")
         _Tooltip(tk, cull_box, "Skip instances whose bounding sphere is smaller than this on screen. Faster in large levels; Off draws everything.")
         _Tooltip(tk, overrides_check, "Apply the level's material overrides on top of each model's own materials.")
@@ -855,6 +865,25 @@ class LevelPanel:
             self.load()
 
     # Archive ------------------------------------------------------------------------------
+    def show(self):
+        """List the source's levels when they are not listed yet, or when the source has changed since."""
+        root = str(self.source_root() or "")
+        if self.levels and self.listed_root == root:
+            return
+        if self.listed_root not in (None, root):   # another game or folder: its level leaves the view
+            self.cancel.set()
+            self.generation, self.loaded_level, self.progress = self.generation + 1, None, {}
+            self._clear_zones()
+            self._fill_level_list([])
+            self.view.clear("Choose a level from the list.")
+            self._use_world(None)
+        self.list_levels()
+
+    def _clear_zones(self):
+        for child in self.zone_list.winfo_children():
+            child.destroy()
+        self.zone_vars, self.zone_rows = {}, {}
+
     def _archive(self, root):
         """The panel's own archive instance (not shared with other tabs' workers). Worker threads
         call this with a root read on the Tk thread: Tk variables are not thread-safe."""
@@ -866,13 +895,13 @@ class LevelPanel:
             return self.archive
 
     def list_levels(self):
-        root = str(self.source_root() or "")
+        root = self.listed_root = str(self.source_root() or "")
 
         def work():   # untagged (None): a level load started meanwhile must not drop the list
             try:
-                self.events.put((None, ("levels", level_scene.level_list(self._archive(root)))))
+                self.events.put((None, ("levels", level_scene.level_list(self._archive(root)), root)))
             except Exception as exc:
-                self.events.put((None, ("list_error", f"{type(exc).__name__}: {exc}")))
+                self.events.put((None, ("list_error", f"{type(exc).__name__}: {exc}", root)))
         self.status_var.set("Reading the archive's level list…")
         threading.Thread(target=work, daemon=True).start()
 
@@ -884,9 +913,8 @@ class LevelPanel:
         self.cancel.set()
         self.cancel, self.generation = threading.Event(), self.generation + 1
         self.view.clear(f"Loading {level}…")
-        for child in self.zone_list.winfo_children():
-            child.destroy()
-        self.zone_vars, self.zone_rows = {}, {}
+        self._clear_zones()
+        self._use_world(None)
         self.loaded_level = level
         self._mark_level(level)
         self.progress = dict(level=level, state="loading", models=0, errors=[], zones=0, zones_with_models=0,
@@ -898,6 +926,20 @@ class LevelPanel:
         threading.Thread(target=load_level, args=(lambda: self._archive(root), level, relay, cancel, self.zone_filter),
                          kwargs=dict(probe_position=self.probe_position), daemon=True).start()
 
+    def _lighting_choice(self):
+        """The Tk variable of the lighting box: a level lit per vertex keeps a choice of its own."""
+        return self.world_lighting_var if getattr(self, "world", False) else self.lighting_var
+
+    def _use_world(self, world):
+        """Switch the lighting box between the levels lit per vertex (``world`` set) and the others."""
+        self.view.set_world(world)
+        if bool(world) != self.world:
+            self.world = bool(world)
+            self.lighting_box.configure(textvariable=self._lighting_choice(),
+                                        values=self.WORLD_LIGHTINGS if world else self.LIGHTINGS)
+            self.view.set_lighting(self._lighting_choice().get())
+            self._update_lighting_controls()
+
     def _lighting_enabled_changed(self):
         self.view.set_lighting_enabled(self.lighting_enabled_var.get())
         self._update_lighting_controls()
@@ -905,9 +947,12 @@ class LevelPanel:
     def _update_lighting_controls(self):
         """Grey out the lighting options that cannot change the picture: AO, Shadows and Authored lights need
         lighting on in the Shaded view; Haze and Light grid belong to the Level atmosphere lighting."""
-        effects = self.lighting_enabled_var.get() and self.mode_var.get() == "Shaded"
-        atmosphere = effects and self.lighting_var.get() == "Level atmosphere"
-        for checks, usable in ((getattr(self, "effect_checks", ()), effects), (getattr(self, "atmosphere_checks", ()), atmosphere)):
+        shaded, lighting = self.lighting_enabled_var.get() and self.mode_var.get() == "Shaded", self._lighting_choice().get()
+        effects = shaded and lighting != LevelViewport.GAME_LIGHT
+        atmosphere = effects and lighting == "Level atmosphere"
+        haze = [self.haze_check] if getattr(self, "haze_check", None) is not None else []
+        for checks, usable in ((getattr(self, "effect_checks", ()), effects), (getattr(self, "atmosphere_checks", ()), atmosphere),
+                               (haze, atmosphere or shaded and lighting == LevelViewport.GAME_LIGHT)):
             for check in checks:
                 check.state(["!disabled"] if usable else ["disabled"])
 
@@ -967,13 +1012,14 @@ class LevelPanel:
             return
 
     def _lighting_changed(self):
-        if self.lighting_var.get() == "Shared HDRI":
+        lighting = self._lighting_choice().get()
+        if lighting == "Shared HDRI":
             self.tonemap_var.set("Khronos PBR Neutral")
-        elif self.lighting_var.get() == "Level atmosphere":
+        elif lighting == "Level atmosphere":
             self.tonemap_var.set("Game (captured)")   # the game's own display chain (nwo/levels/display.py)
         elif self.tonemap_var.get() == "Game (captured)":
             self.tonemap_var.set(LevelViewport.TONEMAPS[0])   # that chain belongs to the Level atmosphere lighting
-        self.view.set_lighting(self.lighting_var.get(), self.tonemap_var.get())
+        self.view.set_lighting(lighting, self.tonemap_var.get())
         self._update_lighting_controls()
 
     def _picked(self, path):
@@ -990,10 +1036,10 @@ class LevelPanel:
             self.picked_var.set(text)
         else:
             self.picked_var.set(f"{path} · {self.view.instance_count(path):,} visible instances (outlined)")
-        self.open_button.configure(state="normal")
+        self.open_button.configure(state="disabled" if path.startswith("terrain/") else "normal")   # terrain is no model entry
 
     def _open_model(self, path):
-        if path and self.on_open_model:
+        if path and self.on_open_model and not path.startswith("terrain/"):
             self.on_open_model(path)
 
     def _right_released(self, event):
@@ -1081,7 +1127,15 @@ class LevelPanel:
 
     def _handle(self, item):
         kind, p = item[0], self.progress
-        if kind == "levels":
+        if kind in ("levels", "list_error") and item[2] != self.listed_root:
+            return   # the source changed while this list was read
+        if kind == "world":
+            self._use_world(item[1])
+            shells = len(((item[1] or {}).get("sky") or {}).get("shells", ()))
+            p["sky"] = f"sky: {shells} shells" if shells else "no sky"
+        elif kind == "note":
+            print("level viewer:", *item[1:], file=sys.stderr)
+        elif kind == "levels":
             self._fill_level_list(item[1])
             self.status_var.set(f"{len(item[1])} levels in the archive.")
             return
@@ -1145,8 +1199,9 @@ class LevelPanel:
         elif kind == "materials":
             self.view.add_materials(item[1])
             ready = {path: bool(entry.get("native_translation")) for path, entry in item[1].items()}
-            self.material_paths.update(ready)
-            self._prepare_previews(ready)
+            if not self.world:   # the previews read R&C 2016 material graphs
+                self.material_paths.update(ready)
+                self._prepare_previews(ready)
         elif kind == "preview_materials":
             self.view.replace_materials(item[1])
             for path, entry in item[1].items():

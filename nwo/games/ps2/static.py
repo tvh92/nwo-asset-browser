@@ -17,7 +17,7 @@ import numpy as np
 
 from nwo.games.ps2.mesh import angle_normals, to_y_up
 
-ALPHA_1 = 0x42
+CLAMP_1, ALPHA_1 = 0x08, 0x42
 NO_TEXTURE = 0xFF
 SHRUB_NORMALS = 24
 # Offsets in the tie class header: packet count, texture count, material setups, normals.
@@ -39,7 +39,18 @@ def _scale(value):
     return value / 1024.0
 
 
-def _part(name, positions, normals, uvs, faces, scale):
+def clamps(setup):
+    """(S, T): whether the CLAMP_1 quadword of a material's setup keeps the texture from repeating on each axis."""
+    for at in range(0, len(setup) - 15, 16):
+        low, high, register = struct.unpack_from('<iiB', setup, at)
+        if register == CLAMP_1:
+            return low & 3 == 1, high & 3 == 1
+    return False, False
+
+
+def _part(name, positions, normals, uvs, faces, scale, light=None, clamped=None):
+    """``light``: how a level lights the class (``world.lit_static``): dict(normals (S, 3) in the game's axes, weights (V, S)),
+    a vertex's colour being the weighted mean of the colours of the class's light slots."""
     if not positions:
         raise ValueError('the class has no vertices')
     positions, normals = to_y_up(positions) * scale, to_y_up(normals)
@@ -53,7 +64,8 @@ def _part(name, positions, normals, uvs, faces, scale):
             own = missing[tris[:, corner]]
             normals[tris[own, corner]] = cross[own]
     return dict(name=name, role='body', positions=positions, normals=normals,
-                uvs=np.array(uvs, np.float64).reshape(-1, 2) / 4096.0, joints=None, weights=None, faces=faces)
+                uvs=np.array(uvs, np.float64).reshape(-1, 2) / 4096.0, joints=None, weights=None, faces=faces,
+                light=light, clamps=clamped or {})
 
 
 def _strip(vertices, faces):
@@ -99,13 +111,22 @@ def _slot_terms(data):
 
 
 def _later_normals(data, game):
-    """One normal per vertex of the highest detail, in packet order (Going Commando on)."""
+    """(one normal per vertex of the highest detail, in packet order; the class's light slots) (Going Commando on)."""
     records, count = struct.unpack_from('<IH', data, 0x34)
     records += 16 if game == 'rac4' else 0   # Deadlocked has a 16-byte header here (measured, meaning unknown)
     codes = np.frombuffer(_span(data, records, count * 8), np.uint8).reshape(-1, 8)
-    slots = angle_normals(codes[:, 6], codes[:, 7])
-    rows = [sum((slots[s] * w for s, w in terms if s < count and s != FLAT_SLOT), np.zeros(3)) for terms in _slot_terms(data)]
-    return np.array(rows).reshape(-1, 3)
+    slots, terms = angle_normals(codes[:, 6], codes[:, 7]), _slot_terms(data)
+    # The class's flat colour, when it has one, takes the last slot; otherwise a class of 512 slots lights that slot too.
+    flat = tuple(data[0x4C:0x50]) if struct.unpack_from('<H', data, 0x3C)[0] & 0x10 else None
+    rows = [sum((slots[s] * w for s, w in row if s < count and (s != FLAT_SLOT or flat is None)), np.zeros(3)) for row in terms]
+    weights = np.zeros((len(terms), FLAT_SLOT + 1), np.float32)
+    for vertex, row in enumerate(terms):
+        for slot, weight in row:
+            weights[vertex, slot] += weight / sum(w for _s, w in row)
+    # Deadlocked: bit 0 of the header's second word scales every lit slot by a byte of its record (Map-O-Matic's finding).
+    scaled = game == 'rac4' and struct.unpack_from('<I', data, records - 16 + 4)[0] & 1
+    light = dict(normals=slots, weights=weights, flat=flat, scales=codes[:, 5] / 128.0 if scaled else None)
+    return np.array(rows).reshape(-1, 3), light
 
 
 def _opaque(setup):
@@ -125,16 +146,16 @@ def tie(data, game):
     materials = data[textures_at]
     setups = _span(data, struct.unpack_from('<I', data, setups_at)[0], materials * 80)
     opaque = frozenset(i for i in range(materials) if _opaque(setups[i * 80:i * 80 + 80]))
-    notes, stored = [], None
+    notes, stored, light = [], None, None
     try:
         if game == 'rac1':
             at = struct.unpack_from('<I', data, normals_at)[0]
             stored = np.frombuffer(data, '<i2', min(64, (len(data) - at) // 8) * 4, at).reshape(-1, 4)[:, :3].astype(float)
         else:
-            stored = _later_normals(data, game)
+            stored, light = _later_normals(data, game)
     except (ValueError, IndexError, struct.error):
         notes.append('The class\'s stored normals do not decode; faces keep the strips\' order')
-    positions, normals, uvs, faces, base, passes = [], [], [], {}, 0, 0
+    positions, normals, uvs, faces, base, passes, used = [], [], [], {}, 0, 0, []
     for number in range(data[packets_at]):
         entry = _span(data, table + number * 16, 16)
         start = table + struct.unpack_from('<I', entry)[0]
@@ -173,6 +194,7 @@ def tie(data, game):
                 positions.append(vertex[:3])
                 uvs.append(vertex[4:6])
                 normals.append(stored[row] if stored is not None and row < len(stored) else (0.0, 0.0, 0.0))
+                used.append(row)
                 address += 3
             elif shader < 4 and targets[shader - 1] == address:
                 _strip(open_, faces.setdefault(slot, []))
@@ -184,7 +206,13 @@ def tie(data, game):
         raise ValueError('a strip names no material of the class')
     if passes:
         notes.append('The class has a second texture pass, which is not drawn')
-    return [_part('body', positions, normals, uvs, faces, scale)], notes, opaque
+    if game == 'rac1' and stored is not None:   # a row is the light slot itself
+        light = dict(normals=stored / 32768.0, weights=(np.array(used)[:, None] == np.arange(len(stored))).astype(np.float32))
+    elif light is not None:
+        weights, rows = light['weights'], np.array(used, np.int64)
+        light['weights'] = np.where((rows < len(weights))[:, None], weights[np.minimum(rows, len(weights) - 1)], 0.0)
+    clamped = {i: clamps(setups[i * 80:i * 80 + 80]) for i in range(materials)}
+    return [_part('body', positions, normals, uvs, faces, scale, light, clamped)], notes, opaque
 
 
 # -- shrubs ----------------------------------------------------------------------------------------------
@@ -211,7 +239,7 @@ def shrub(data, game):
     scale, count = _scale(struct.unpack_from('<f', data, 0x20)[0]), struct.unpack_from('<h', data, 0x28)[0]
     table = _span(data, struct.unpack_from('<i', data, 0x2C)[0], SHRUB_NORMALS * 8)
     stored = np.frombuffer(table, '<i2').reshape(-1, 4)[:, :3].astype(float)
-    positions, normals, uvs, faces = [], [], [], {}
+    positions, normals, uvs, faces, used, clamped = [], [], [], {}, [], {}
     for number in range(count):
         offset, size = struct.unpack_from('<2i', data, 0x40 + number * 8)
         control, first, second = _unpacks(_span(data, offset, size))
@@ -225,7 +253,9 @@ def shrub(data, game):
         setups = {}
         for i in range(materials):
             at = 16 + tags * 16 + i * 64
-            setups[struct.unpack_from('<i', control, at + 12)[0]] = struct.unpack_from('<i', control, at + 48)[0]
+            slot = struct.unpack_from('<i', control, at + 48)[0]
+            setups[struct.unpack_from('<i', control, at + 12)[0]] = slot
+            clamped[slot] = clamps(control[at:at + 64])
         address, slot, kind, open_ = 0, None, None, []
 
         def close():
@@ -258,6 +288,8 @@ def shrub(data, game):
                 positions.append((x, y, z))
                 uvs.append((s, t))
                 normals.append(stored[normal & 0x7FFF])
+                used.append(normal & 0x7FFF)
                 v, address = v + 1, address + 3
         close()
-    return [_part('body', positions, normals, uvs, faces, scale)], [], frozenset()
+    light = dict(normals=stored / 32768.0, weights=(np.array(used)[:, None] == np.arange(SHRUB_NORMALS)).astype(np.float32))
+    return [_part('body', positions, normals, uvs, faces, scale, light, clamped)], [], frozenset()

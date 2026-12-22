@@ -1,0 +1,333 @@
+"""The PS2 levels for the level viewer (nwo.levels.panel): the level list and the background loader.
+
+``load_level`` posts the events the panel's own loader posts: the level's zones (terrain, ties, shrubs, mobys), each model once
+with its instances, and its materials; plus ('world', ...): the fog, the sky and the colour behind it. A model is the
+browser's own entry of the class (``Ps2Source``), so a picked one opens in the Model tab. Terrain has no entry there.
+
+``instance_colours`` of a model's geometry holds a colour per instance and vertex as the game lights it (``world``); the
+fourth number of an instance matrix's first row, which no shader reads as part of the matrix, is the instance's number.
+"""
+from __future__ import annotations
+
+from array import array
+from collections import Counter
+import re
+import struct
+import time
+
+import numpy as np
+
+from nwo.games.ps2 import anim, hooks, level as level_mod, moby, static, world
+from nwo.games.ps2.mesh import AXES, oriented
+
+PREFIX = 'levels/'
+SOLID = 0.75   # the games' alpha test: texels from 0x60 on write depth, the others only blend
+WRAP, CLAMP = 1, 3   # a texture's sampler address modes (viewport.GL_ADDRESS)
+_ERRORS = (ValueError, IndexError, KeyError, struct.error)
+
+
+def level_paths(source):
+    return [PREFIX + source.level_name(number) for number in sorted(source.index['levels'])
+            if not _left_out(source, number)]
+
+
+def _left_out(source, number):
+    """A level the index could not read (a damaged image): it lists no textures."""
+    return not source.index['levels'][number]['textures']
+
+
+def level_number(source, path):
+    for number in source.index['levels']:
+        if PREFIX + source.level_name(number) == path:
+            return number
+    raise ValueError(f'{path} is not a level of this disc')
+
+
+# -- geometry --------------------------------------------------------------------------------------------
+
+def geometry(parts, namer):
+    """The level viewer's geometry dict (levels.scene.model_geometry) of packet lists, with every vertex kept in order."""
+    positions, normals, uvs = (np.concatenate([p[k] for p in parts]) for k in ('positions', 'normals', 'uvs'))
+    length = np.linalg.norm(normals, axis=1, keepdims=True)
+    normals = np.where(length > 1e-9, normals / np.maximum(length, 1e-12), [[0.0, 1.0, 0.0]])
+    by_material, table, base = {}, {}, 0
+    for part in parts:
+        for slot, tris in part['faces'].items():
+            tris = oriented(tris, part['positions'], part['normals'])
+            if len(tris):
+                info = namer(slot)
+                table.setdefault(info['path'], dict(info, index=len(table)))
+                by_material.setdefault(info['path'], []).append(tris + base)
+        base += len(part['positions'])
+    if not by_material:
+        raise ValueError('no drawn triangles')
+    batches, indices, first = [], [], 0
+    for path, rows in by_material.items():
+        tris = np.concatenate(rows)
+        batches.append((table[path]['index'], first, len(tris), True))
+        indices.append(tris)
+        first += len(tris)
+    low, high = positions.min(axis=0), positions.max(axis=0)
+    return dict(positions=_packed(positions), normals=_packed(normals), uvs=_packed(uvs), raw_vectors=array('f'),
+                static_vector_eligible=False, indices=_packed(np.concatenate(indices), 'I', np.uint32), batches=batches,
+                materials=list(table.values()), radius=float(np.sqrt((positions ** 2).sum(axis=1).max())), triangles=first,
+                source_sha256='', skinned=False, bind_usable=True, bounds=(low.tolist(), high.tolist()))
+
+
+def _packed(values, code='f', dtype=np.float32):
+    out = array(code)
+    out.frombytes(np.ascontiguousarray(values, dtype).tobytes())
+    return out
+
+
+def groups(rows):
+    """{(mirrored, no material changes): packed rows} of (n, 16) instance matrices, numbered in their unused fourth slot."""
+    from nwo.levels.scene import mirrored_array
+    rows = np.array(rows, np.float32).reshape(-1, 16)
+    rows[:, 3] = np.arange(len(rows))
+    flips = mirrored_array(rows)
+    return rows, flips, {(bool(flip), ()): _packed(rows[flips == flip]) for flip in np.unique(flips)}
+
+
+def _first_pose(parts, asset, game):
+    """The parts in the first frame of the class's first sequence, as (positions, unit normals) replaced; unchanged for a
+    class without one. A bind pose has its arms spread, which no placed character shows."""
+    skeleton = moby.skeleton(asset.blob, game)
+    offsets = anim.sequence_offsets(asset.blob) if skeleton else []
+    if not offsets:
+        return parts
+    sequence = anim.read(asset.blob, offsets[0][1], len(skeleton['joints']), game, skeleton['inherits'])
+    rig = anim.rig(skeleton, anim.own_joints(sequence, skeleton['joints']))
+    _fps, q, t, s = anim.pose(sequence, rig)
+    skin = anim.worlds(q[:1], t[:1], s[:1], [j['parent'] for j in rig['joints']])[0] @ rig['inverse_binds']
+    if not np.isfinite(skin).all():
+        raise ValueError('its first pose is not finite')
+    out = []
+    for part in parts:
+        if rig['helpers']:
+            part = hooks._onto_scale_joints(part, rig['helpers'])
+        blend = np.einsum('vk,vkij->vij', part['weights'] / 256.0, skin[part['joints']])
+        out.append(dict(part, positions=np.einsum('vij,vj->vi', blend[:, :3, :3], part['positions']) + blend[:, :3, 3],
+                        normals=np.einsum('vij,vj->vi', blend[:, :3, :3], part['normals'])))
+    return out
+
+
+def moby_parts(asset, game):
+    """(the parts a moby is drawn with, notes): its body, else its bangles, else its metal layer, as the Model tab's first
+    look, in its first pose."""
+    parts, _notes = moby.parts(asset.blob, game, asset.packets)
+    for role in ('body', 'bangle', 'metal'):
+        chosen = [p for p in parts if p['role'] == role]
+        if chosen:
+            break
+    else:
+        raise ValueError('the class has no mesh')
+    try:
+        return _first_pose(chosen, asset, game), []
+    except _ERRORS as error:
+        return chosen, [f'shown in its bind pose: {error}']
+
+
+# -- the loader ------------------------------------------------------------------------------------------
+
+class _Loader:
+    def __init__(self, source, number, path, out, cancel, zone_filter):
+        self.source, self.number, self.path, self.out, self.cancel = source, number, path, out, cancel
+        self.zone_filter, self.started = zone_filter, time.perf_counter()
+        self.world = world.World(source.level(number))
+        self.game, self.sets = source.game, self.world.sets
+        self.models, self.materials, self.cache, self.points = 0, set(), {}, []
+        self.entries = {}   # (kind, class table row) -> (model entry, the reference of this level's copy)
+        self.by_number = {}
+        for row in source.index['models']:
+            if row['kind'] == 'moby':
+                self.by_number.setdefault(row['number'], (row, None))
+            for reference in row['references']:
+                if reference[0] == 'level' and reference[1] == number:
+                    self.entries[reference[2], reference[3]] = row, reference
+
+    def zone(self, name):
+        return f'{self.path}/{name}'
+
+    def wanted(self, name):
+        return not self.zone_filter or name in self.zone_filter or self.zone(name) in self.zone_filter
+
+    def error(self, what, error):
+        self.out.put(('error', what, f'{type(error).__name__}: {error}' if isinstance(error, Exception) else error))
+
+    def rows(self, kind):
+        """{class number: (model entry, reference)} of a kind's classes in this level."""
+        found = {}
+        for at, (number, start, _word, _slots) in enumerate(self.source.level(self.number).classes(kind)):
+            if start > 0 and (kind, at) in self.entries:
+                found[number] = self.entries[kind, at]
+        return found
+
+    def post_materials(self, shape, clamped=None):
+        """The material entries of a geometry that were not posted yet. ``clamped``: {material path: (S, T)}."""
+        todo = [m for m in shape['materials'] if m['path'] not in self.materials]
+        if not todo:
+            return
+        self.materials.update(m['path'] for m in todo)
+        entries = hooks.material_textures(self.source, todo, self.cache)
+        found = {}
+        for material in todo:
+            entry, info = entries[material['index']], hooks._material(self.source, material['path'])
+            texture = entry.get('_c')
+            soft = False
+            if texture is not None:
+                if not info['opaque']:
+                    soft = bool((np.frombuffer(texture['pixels'], np.uint8)[3::4] < SOLID * 255).any())
+                modes = [CLAMP if c else WRAP for c in (clamped or {}).get(material['path'], (False, False))]
+                entry['_c'] = dict(texture, sampler=dict(address=modes))
+            entry['vertex_lit'] = dict(opaque=bool(info['opaque']), soft=soft)
+            found[material['path']] = entry
+        self.out.put(('materials', found))
+        self.cache.clear()   # each material is posted once
+
+    def terrain(self, name, block):
+        part, notes = world.terrain(block, self.sets, self.game)
+        for note in notes:
+            self.error(self.zone(name), note) if part is None else self.out.put(('note', name, note))
+        if part is None:
+            return self.out.put(('zone', dict(zone=self.zone(name), instances=0, models=0, actors=0)))
+        namer = hooks._namer(self.source, {slot: self.source.level_texture(self.number, 'terrain', slot) for slot in part['faces']})
+        shape = geometry([part], namer)
+        shape['instance_colours'] = part['colours'][None]
+        path = f'terrain/{self.source.level_name(self.number)}/{name}'
+        self.points.append(part['positions'][::7])
+        self.out.put(('zone', dict(zone=self.zone(name), instances=1, models=1, actors=0)))
+        self.out.put(('model', path, shape, False, [(self.zone(name), groups(np.eye(4)[None])[2])]))
+        self.post_materials(shape, {namer(slot)['path']: wrap for slot, wrap in part['clamps'].items()})
+        self.models += 1
+
+    def statics(self, kind, name):
+        placed, rows = getattr(self.world, name)(), self.rows(kind)
+        self.out.put(('zone', dict(zone=self.zone(name), instances=len(placed.numbers), models=len(np.unique(placed.numbers)),
+                                   actors=0)))
+        for number, count in Counter(placed.numbers.tolist()).most_common():
+            if self.cancel.is_set():
+                return
+            row, reference = rows.get(number, (None, None))
+            if row is None:
+                self.error(f'{kind} {number}', f'{count} placed, but the level holds no such class')
+                continue
+            try:
+                asset = self.source.asset(row['key'], reference)
+                parts, _notes, opaque = getattr(static, kind)(asset.blob, self.game)
+                namer, part = hooks._namer(self.source, asset.textures, opaque), parts[0]
+                shape, own = geometry(parts, namer), np.flatnonzero(placed.numbers == number)
+                if part['light'] is None:
+                    shape['instance_colours'] = np.full((len(own), len(part['positions']), 4), 0x80, np.uint8)
+                else:
+                    shape['instance_colours'] = np.stack([world.lit_static(
+                        part['light'], placed.columns[i], int(placed.select[i]), placed.colours[i], self.sets) for i in own])
+                instances = groups(world.rows(placed.columns[own]))
+            except _ERRORS as error:
+                self.error(row['path'], error)
+                continue
+            self.points.append(instances[0][:, 12:15])
+            self.out.put(('model', row['path'], shape, False, [(self.zone(name), instances[2])]))
+            self.post_materials(shape, {namer(slot)['path']: wrap for slot, wrap in part['clamps'].items()})
+            self.models += 1
+
+    def moby_zones(self, placed):
+        """Per moby its zone's name: the later games tie some to a mission."""
+        if placed.missions is None:
+            return ['mobys'] * len(placed.numbers)
+        return ['mobys' if m < 0 else f'mobys_mission_{m:02d}' for m in placed.missions.tolist()]
+
+    def mobys(self, placed, names):
+        rows, reasons, drawn = self.rows('moby'), Counter(), 0
+        shown = np.array([self.wanted(name) for name in names], bool)
+        for number, count in Counter(placed.numbers[shown].tolist()).most_common():
+            if self.cancel.is_set():
+                return None
+            row, reference = rows.get(number) or self.by_number.get(number, (None, None))
+            if row is None:
+                reasons['the disc holds no data for the class'] += count
+                continue
+            if not row['drawn']:
+                reasons['the class has no mesh (logic, sounds, triggers)'] += count
+                continue
+            try:
+                asset = self.source.asset(row['key'], reference)
+                parts, notes = moby_parts(asset, self.game)
+                shape, own = geometry(parts, hooks._namer(self.source, asset.textures)), np.flatnonzero(shown & (placed.numbers == number))
+                back = np.argsort(AXES)
+                normals = np.concatenate([p['normals'] for p in parts])[:, back]
+                normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+                shape['instance_colours'] = np.stack([world.lit_moby(normals, placed.columns[i], int(placed.select[i]),
+                                                                     placed.colours[i], self.sets) for i in own])
+                matrices, flips, _all = groups(world.rows(placed.columns[own]))
+            except _ERRORS as error:
+                reasons[f'{row["path"]} does not decode: {error}'] += count
+                continue
+            for note in notes:
+                self.out.put(('note', row['path'], note))
+            self.points.append(matrices[:, 12:15])
+            self.out.put(('model', row['path'], shape, False, []))
+            name = self.source.names.get(('moby', number), '')
+            by_zone = {}
+            for at, i in enumerate(own.tolist()):
+                by_zone.setdefault(names[i], []).append((at, i))
+            for zone, members in by_zone.items():
+                actors = [dict(zone=self.zone(zone), name=name, actor_path=f'class {number}', id=f'moby {i}', model=row['path'],
+                               matrix_rows=matrices[at].reshape(4, 4).tolist(), group_key=(bool(flips[at]), ()), drawn=True)
+                          for at, i in members]
+                ats = np.array([at for at, _i in members])
+                packed = {(bool(flip), ()): _packed(matrices[ats[flips[ats] == flip]]) for flip in np.unique(flips[ats])}
+                self.out.put(('actors', self.zone(zone), row['path'], packed, actors))
+            drawn += len(own)
+            self.post_materials(shape)
+            self.models += 1
+        return dict(placed=int(shown.sum()), resolved=drawn, unresolved=int(shown.sum()) - drawn, skipped_skinned=0,
+                    reasons=dict(reasons), duplicates=[])
+
+    def run(self):
+        from nwo.levels.scene import core_bounds
+        out, blocks, placed = self.out, self.world.terrain_blocks(), self.world.mobys()
+        names = self.moby_zones(placed)
+        every = [name for name, _block in blocks] + ['ties', 'shrubs'] + sorted(set(names) | {'mobys'})
+        view = dict(self.world.settings, sky=None)
+        try:
+            view['sky'] = self.world.sky()
+        except _ERRORS as error:
+            self.error('sky', error)
+        out.put(('world', view))
+        out.put(('zones', [self.zone(name) for name in every if self.wanted(name)]))
+        for name, block in blocks:
+            if self.wanted(name) and not self.cancel.is_set():
+                try:
+                    self.terrain(name, block)
+                except _ERRORS as error:
+                    self.error(self.zone(name), error)
+        if self.points:   # frame the terrain while the rest loads
+            out.put(('bounds', core_bounds(np.concatenate(self.points))))
+        for zone, count in Counter(names).items():
+            if self.wanted(zone):
+                out.put(('zone', dict(zone=self.zone(zone), instances=0, models=0, actors=count)))
+        for kind, name in (('tie', 'ties'), ('shrub', 'shrubs')):
+            if self.wanted(name) and not self.cancel.is_set():
+                self.statics(kind, name)
+        summary = self.mobys(placed, names)
+        if self.cancel.is_set():
+            return
+        out.put(('actor_summary', summary))
+        if self.points and not blocks:
+            out.put(('bounds', core_bounds(np.concatenate(self.points))))
+        seconds = time.perf_counter() - self.started
+        out.put(('done', dict(geometry_seconds=seconds, total_seconds=seconds, translation_cache=None, models=self.models,
+                              materials=len(self.materials), actors=summary, actor_seconds=0.0)))
+
+
+def load_level(source, path, out, cancel, zone_filter=None):
+    """Background loader of one level; posts to ``out`` until ``cancel`` is set."""
+    try:
+        loader = _Loader(source, level_number(source, re.sub(r'\\', '/', path)), path, out, cancel, zone_filter)
+        loader.run()
+    except _ERRORS as error:
+        out.put(('fatal', f'{type(error).__name__}: {error}'))
+
+
+__all__ = ['level_paths', 'load_level', 'level_mod']

@@ -1020,6 +1020,8 @@ class AssetBrowserApp:
         if not game.has(ASSET_TYPE_CAPABILITY.get(self.asset_type_var.get(), "models")):
             self.asset_type_var.set("Model")
             self.browser.show_asset_type("Model")
+        elif self.asset_type_var.get() == "Level":
+            self.browser.level_panel.show()   # another source's levels
         self.browser.use_game_tonemap(game.display_tonemap)
         self.browser.use_game_atmospheres(game.has("atmospheres"))
         if not game.has("decoded_shading") and self.shading_var.get() != "All":

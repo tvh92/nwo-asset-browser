@@ -482,10 +482,10 @@ class Ps2Source:
                     return level.block(level.classes('moby')[at][1])
         raise ValueError('the disc has no Ratchet class')
 
-    def asset(self, key) -> Asset:
-        """The class of a model entry with its texture paths."""
+    def asset(self, key, reference=None) -> Asset:
+        """The class of a model entry with its texture paths; ``reference`` (one of the entry's) picks the copy to read."""
         row = self.model(key)
-        reference = row['references'][0]
+        reference = reference or row['references'][0]
         if reference[0] == 'level':
             _what, number, kind, at = reference
             level = self.level(number)

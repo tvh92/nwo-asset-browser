@@ -30,6 +30,7 @@ def open_archive(source_root):
         raise ValueError(f'Levels are not yet available for {game.title}')
     cache = game.cache_dir()
     archive = game.open_source(root, cache / 'level_view', lambda *_a, **_k: None)
+    archive.level_game = game
     archive.verify_repeats = False   # preview only: skip re-reading every repeated copy of an asset
     from nwo.viewer.textures import TextureDiskCache
     from nwo.viewer.native_glsl import TranslationDiskCache
@@ -59,7 +60,10 @@ def mirrored(rows):
 
 
 def level_list(archive):
-    """Every `.level` asset path in the archive, sorted."""
+    """Every `.level` asset path in the archive, sorted; the paths of a game's own level reader for the others."""
+    game = getattr(archive, 'level_game', None)
+    if game is not None and game.own_levels:
+        return game.level_paths(archive)
     return sorted(e['path'] for e in archive.entries.values() if e['type'] == 'level')
 
 

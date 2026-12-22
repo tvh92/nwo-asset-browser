@@ -146,6 +146,7 @@ class LevelEntry:
     base: int = 0         # the level file's first sector
     scene: tuple = ()     # (header, first sector, sectors) of its scene file
     missions: tuple = ()  # Deadlocked: (mission number, sector, sectors) of the mission data
+    chunks: tuple = ()    # (chunk number, sector, sectors) of the terrain and collision a large level streams
 
 
 class Disc:
@@ -252,7 +253,9 @@ class Disc:
                 sector, count = struct.unpack_from('<ii', header, 0x460 + i * 8)
                 if count > 0:
                     missions.append((i, base + sector, count))
-        return LevelEntry(number, ranges, header, base, parts.get(SCENE, ()), tuple(missions))
+        rows = struct.unpack_from('<6i', header, 0x30 if len(header) == 0x60 else 0x28)
+        chunks = [(i, base + rows[i * 2], rows[i * 2 + 1]) for i in range(3) if rows[i * 2 + 1] > 0]
+        return LevelEntry(number, ranges, header, base, parts.get(SCENE, ()), tuple(missions), tuple(chunks))
 
     def ranges(self, table, at, count, words=2):
         """The ``count`` rows of (sector, sectors, ...) pairs at ``at`` of a global table, sectors made absolute."""

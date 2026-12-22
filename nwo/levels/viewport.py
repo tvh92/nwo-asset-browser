@@ -262,7 +262,9 @@ class LevelViewport(ModelViewport):
     RIG_FIXED_TO_WORLD = True
     # Level atmosphere: the atmosphere zone's reflection probe as ambient and its sun as the key
     # (nwo.levels.probe_lighting); opt-in, review preview.
-    LIGHTINGS = ("Viewer rig", "Shared HDRI", "Level atmosphere")   # not the model viewer's Rift Apart "Game atmosphere"
+    # Game vertex light: the light a game stores per vertex and instance (nwo.levels.vertex_lit), for a level with a world.
+    GAME_LIGHT = "Game vertex light"
+    LIGHTINGS = ("Viewer rig", "Shared HDRI", "Level atmosphere", GAME_LIGHT)   # not the model viewer's Rift Apart "Game atmosphere"
     ENVIRONMENT_LIGHTINGS = ("Shared HDRI", "Level atmosphere")
     # The game's captured display chain (nwo.levels.display) with the atmosphere's grade, for the Level atmosphere
     # lighting only: another lighting falls back to the ACES fit.
@@ -297,6 +299,7 @@ class LevelViewport(ModelViewport):
         self.scene_ao=True;self.scene_shadows=True;self.scene_authored=True
         self._scene_effects=None;self._scene_geometry=False;self._scene_revision=0
         self._scene_lighting={'lights':[],'notes':[]};self.scene_error=None
+        self.world, self._world_sky = None, None   # set_world: a vertex-lit level's fog, background and sky
         self._error = "Loading level…"
         self._show_error(self._error)
         self._ext = None
@@ -675,6 +678,24 @@ class LevelViewport(ModelViewport):
         self._frame_lighting = None
         self._schedule_draw()
 
+    def set_world(self, world):
+        """The dict(fog, background, sky) of a level lit per vertex (nwo.levels.vertex_lit), or None for any other."""
+        self._release_world()
+        self.world = world
+        self._schedule_draw()
+
+    def _release_world(self):
+        record, self._world_sky = self.__dict__.get("_world_sky"), None
+        self.world = None
+        if record and self._make_current():
+            from nwo.levels.vertex_lit import delete_textures
+            delete_textures(self, record["textures"])
+
+    def vertex_lit(self):
+        """Whether the frame is drawn with the level's stored vertex light."""
+        return bool(self.__dict__.get("world") and self.lighting == self.GAME_LIGHT and self._mode == "Shaded"
+                    and getattr(self, "lighting_enabled", True))
+
     def _reset_level_environment(self):
         """Forget the Level atmosphere maps, which belong to the sky they were built from."""
         if self.__dict__.get("_environment_lighting") == "Level atmosphere" and not self._environment_loading:
@@ -770,7 +791,10 @@ class LevelViewport(ModelViewport):
             textures = [v[0] for v in self._texture_names.values() if v]
             if textures:
                 self._gl.glDeleteTextures(len(textures), (ctypes.c_uint * len(textures))(*textures))
+            from nwo.levels.vertex_lit import delete_textures
+            delete_textures(self, [m["rows"]["texture"] for m in self._models.values() if m.get("rows")])
         self._release_sky()
+        self._release_world()
         self._reset_level_environment()
         if self._scene_effects and self._make_current():self._scene_effects.release_grid();self._scene_effects.close()
         self._scene_effects=None;self.scene_error=None;self._scene_lighting={'lights':[],'notes':[]}
@@ -834,6 +858,9 @@ class LevelViewport(ModelViewport):
                       ibo=self._buffer(self.GL_ELEMENT_ARRAY_BUFFER, geometry["indices"]),
                       zones=[], static_vector_zone_eligibility={}, actor_zones=[], actors=[], spawn_zones=[], spawns=[], groups=[], groups_for=None,
                       sphere=model_sphere(geometry))
+        if geometry.get("instance_colours") is not None:
+            from nwo.levels.vertex_lit import rows_texture
+            record["rows"] = rows_texture(self, geometry["instance_colours"])
         raw_vectors = geometry.get('raw_vectors')
         record['static_vector_eligible'] = bool(
             geometry.get('static_vector_eligible') and raw_vectors is not None
@@ -1179,7 +1206,7 @@ class LevelViewport(ModelViewport):
         self._schedule_draw()
 
     def scene_effects_active(self):
-        return getattr(self,'lighting_enabled',True) and bool(getattr(self,'_scene_effects',None)) and self._mode=='Shaded' and (self.scene_ao or self.scene_shadows or self.scene_authored)
+        return getattr(self,'lighting_enabled',True) and not self.vertex_lit() and bool(getattr(self,'_scene_effects',None)) and self._mode=='Shaded' and (self.scene_ao or self.scene_shadows or self.scene_authored)
 
     def set_scene_effects(self,ao=None,shadows=None,authored=None):
         for name,value in (('scene_ao',ao),('scene_shadows',shadows),('scene_authored',authored)):
@@ -1326,8 +1353,11 @@ class LevelViewport(ModelViewport):
         gl = self._gl
         width, height = max(1, self.winfo_width()), max(1, self.winfo_height())
         gl.glViewport(0, 0, width, height)
-        gl.glClearColor(*gl_color("viewport"))
+        surroundings = self.world if self.show_sky and self._mode in ("Shaded", "Textured") else None
+        background = (surroundings or {}).get("background")
+        gl.glClearColor(*((*background, 1.0) if background else gl_color("viewport")))
         gl.glClear(self.GL_COLOR_BUFFER_BIT | self.GL_DEPTH_BUFFER_BIT)
+        vertex_lit = self.vertex_lit()
         if self._pending or self._pending_materials:
             self._flush_pending()
         scene_ms = level_ms = 0.0
@@ -1339,7 +1369,7 @@ class LevelViewport(ModelViewport):
             if self._draw_list is None:
                 self._build_draw_list()
             phase = time.perf_counter()
-            if getattr(self,'lighting_enabled',True) and self._mode=='Shaded' and (self.scene_ao or self.scene_shadows or self.scene_authored) and not self.scene_error:
+            if getattr(self,'lighting_enabled',True) and not vertex_lit and self._mode=='Shaded' and (self.scene_ao or self.scene_shadows or self.scene_authored) and not self.scene_error:
                 try:
                     if self._scene_effects is None:
                         from nwo.levels.scene_effects import SceneEffects
@@ -1359,9 +1389,20 @@ class LevelViewport(ModelViewport):
                     print(f"level viewer: sky failed: {type(exc).__name__}: {exc}", file=sys.stderr)
                     self._release_sky()
                     self._sky = None
+            if surroundings and surroundings.get("sky"):
+                from nwo.levels.vertex_lit import draw_sky
+                try:
+                    draw_sky(self)
+                except Exception as exc:   # the level still draws on the background colour
+                    print(f"level viewer: sky failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+                    self.world = dict(self.world, sky=None)
             phase = time.perf_counter()
             try:
-                self._draw_level()
+                if vertex_lit:
+                    from nwo.levels.vertex_lit import draw_level
+                    draw_level(self)
+                else:
+                    self._draw_level()
                 if self.decals_enabled:
                     try:
                         self._draw_decals()
@@ -1757,17 +1798,23 @@ class LevelViewport(ModelViewport):
                     self._draw_span(model, span, groups)
             selected = self._models.get(self.selected)
             if selected is not None and self._visible_groups(selected):
-                # Outline the picked model's instances; drawn over everything, like a selection.
-                sh.glUniform3f(u["uColor"], 1.0, 0.62, 0.1)   # display-space colour; mode 3 skips the tonemap
-                gl.glDisable(self.GL_DEPTH_TEST)
-                for first, count in merge_ranges([(b[1], b[2]) for b in selected["batches"]]):
-                    self._draw_span(selected, (first, count), self._visible_groups(selected))
-                gl.glEnable(self.GL_DEPTH_TEST)
+                self._draw_outline(u, selected)
             gl.glPolygonMode(self.GL_FRONT_AND_BACK, self.GL_FILL)
         self._end_attributes()
         self._unbind_material_units()
         sh.glUseProgram(0)
         self._static_vector_draw_eligible = False
+
+    def _draw_outline(self, u, model):
+        """Outline the picked model's instances with the bound instanced program; over everything, like a selection."""
+        gl, sh = self._gl, self._shading
+        sh.glUniform1i(u["uMode"], 3)
+        gl.glPolygonMode(self.GL_FRONT_AND_BACK, self.GL_LINE)
+        sh.glUniform3f(u["uColor"], 1.0, 0.62, 0.1)   # display-space colour; mode 3 skips the tonemap
+        gl.glDisable(self.GL_DEPTH_TEST)
+        for first, count in merge_ranges([(b[1], b[2]) for b in model["batches"]]):
+            self._draw_span(model, (first, count), self._visible_groups(model))
+        gl.glEnable(self.GL_DEPTH_TEST)
 
     _bound_vao = _front = None
 

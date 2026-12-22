@@ -213,8 +213,8 @@ class AssetBrowser(ViewControls, AnimationControls, SavedReview):
             app.model_filter_stale=False;app.refresh_table()
         first=kind not in self._types_shown
         self._types_shown.add(kind)
-        if kind=='Level' and not self.level_panel.levels:
-            self.level_panel.list_levels()
+        if kind=='Level':
+            self.level_panel.show()
         elif kind=='Flash UI' and not self.flash_tab.files:
             self.flash_tab.load_files()
         elif kind=='Texture':   # refills the list too, so a Search typed on the Model type shows here

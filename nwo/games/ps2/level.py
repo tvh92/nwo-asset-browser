@@ -109,14 +109,17 @@ class Level:
                     found[number] = wad.unpack(self.core[offset:offset + size])
         return found
 
+    def gameplay(self):
+        """The level's gameplay file, or b'' for a level without one."""
+        if self.game == 'rac4':
+            return self.section('gameplay_core')
+        return wad.unpack(self.disc.image.sectors(*self.entry.ranges['gameplay'])) if 'gameplay' in self.entry.ranges else b''
+
     def placed_classes(self):
         """{moby class number: instances} the level's gameplay file places."""
         word, size, class_at = INSTANCES[self.game]
-        if self.game == 'rac4':
-            data = self.section('gameplay_core')
-        elif 'gameplay' in self.entry.ranges:
-            data = wad.unpack(self.disc.image.sectors(*self.entry.ranges['gameplay']))
-        else:
+        data = self.gameplay()
+        if not data:
             return {}
         start = struct.unpack_from('<i', data, word)[0]
         placed = {}

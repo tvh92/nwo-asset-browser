@@ -23,7 +23,7 @@ HOOKS = frozenset({'list_models', 'decode_model', 'material_textures', 'model_te
                    'material_rules', 'effect_preview', 'texture_paths', 'load_texture', 'export_textures',
                    'material_maps', 'shadow_only', 'animation_library', 'blender_materials',
                    'blender_translation_units', 'model_looks', 'variant_names', 'dress',
-                   'paint_info', 'prop_clips'})
+                   'paint_info', 'prop_clips', 'level_paths', 'load_level'})
 
 
 class GameUnavailable(RuntimeError):
@@ -183,6 +183,21 @@ class Game:
 
     def effect_preview(self, source, data, source_path=''):
         return self._hook('effect_preview')(source, data, source_path)
+
+    # Level viewer --------------------------------------------------------------------------------
+    @property
+    def own_levels(self) -> bool:
+        """True when the game reads its levels with its own hooks; R&C 2016 uses the level viewer's own loader."""
+        return 'load_level' in self.hooks
+
+    def level_paths(self, source):
+        """The paths of the levels the level viewer lists, in order."""
+        return self._hook('level_paths')(source)
+
+    def load_level(self, source, path, out, cancel, zone_filter=None):
+        """Background loader of one level: posts the events of ``levels.panel.load_level`` to ``out``, and ('world', dict(fog,
+        background, sky)) for a level whose models carry ``instance_colours`` (``levels.vertex_lit``)."""
+        return self._hook('load_level')(source, path, out, cancel, zone_filter)
 
     # Textures tab --------------------------------------------------------------------------------
     def texture_paths(self, source):

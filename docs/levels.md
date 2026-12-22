@@ -2,7 +2,7 @@
 
 > **Status:** R&C 2016 reference. This game's work is parked; the active game is Rift Apart ([Rift Apart](rift-apart.md)).
 
-Reference for the `.level` and `.zone` formats as decoded in `nwo/levels/`, and for the level viewer built on them. The viewer reads levels, zones, models, materials and textures straight from the game archive; it does not use the export pipeline or Blender. See also [viewer](viewer.md) (model viewer, whose viewport, shading and material rules the level viewer reuses) and [pipeline](pipeline.md).
+Reference for the `.level` and `.zone` formats as decoded in `nwo/levels/`, and for the level viewer built on them. The viewer reads levels, zones, models, materials and textures straight from the game archive; it does not use the export pipeline or Blender. The PS2 games' levels show in the same viewer through their own reader and drawing ([PS2](ps2.md#levels)); the formats and rendering below are not theirs. See also [viewer](viewer.md) (model viewer, whose viewport, shading and material rules the level viewer reuses) and [pipeline](pipeline.md).
 
 Blender level assembly (placing pipeline-built models as collection instances, a Blender sky dome port) was done in the research notes and is not included in this repository. Everything below was validated against the EUR `Image0` archive; corpus counts come from those research notes (not included).
 
@@ -451,7 +451,7 @@ python -m nwo.levels.viewer [--source-root <extracted game folder>]
 
 | Option | Meaning |
 | --- | --- |
-| `--source-root` | Folder holding the extracted archive. Default: the viewer's own saved root, else the asset browser's saved source root |
+| `--source-root` | Folder holding the extracted archive, or a PS2 disc image (its levels are named `levels/<level>`). Default: the viewer's own saved root, else the asset browser's saved source root |
 | `--level` | A `.level` or single `.zone` asset path, for example `levels/novalis/novalis.level`. Default: the last level used, else `levels/novalis/novalis.level` |
 | `--zones` | Comma-separated zone short names or paths; only these zones load |
 | `--mode` | Initial view mode (default `Shaded`) |
