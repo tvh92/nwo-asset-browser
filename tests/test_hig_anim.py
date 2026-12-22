@@ -1,6 +1,6 @@
 """The High Impact Games titles' clips: the format on built data, which clips a model plays, and reads of the real discs.
 
-The real-disc test reads RACSM_PS2_ISO, RACSM_PSP_ISO and SAC_PSP_ISO and skips without them.
+The real-disc test reads RACSM_PS2_ISO, RACSM_PSP_ISO, SAC_PSP_ISO and SAC_PS2_ISO and skips without them.
 """
 import os
 import struct
@@ -11,6 +11,7 @@ import numpy as np
 
 from nwo import games
 from nwo.games.hig import anim, clips, gde, source
+from nwo.games.hig.san_source import open_disc
 from nwo.games.ps2.anim import worlds
 
 IDENTITY = bytes([0x80, 0x20, 0x08, 0x03, 0xFF])      # the bytes the games store for no rotation: 512, 512, 512, 1023
@@ -159,7 +160,8 @@ class SmallerSkeletonTests(unittest.TestCase):
 class DiscTests(unittest.TestCase):
     CASES = {'RACSM_PS2_ISO': (('characters/Luna/LunaMaster', 'RUN'), ('characters/QwarkMP', 'RUN')),
              'RACSM_PSP_ISO': (('characters/Luna/LunaMaster', 'RUN'), ('characters/QWARKMP/QWARKMPMASTER', 'RUN')),
-             'SAC_PSP_ISO': (('characters/CLANK/CLANKMASTER', 'RUN'), ('characters/ClankShip/ClankShipMaster', 'FlyBy001'))}
+             'SAC_PSP_ISO': (('characters/CLANK/CLANKMASTER', 'RUN'), ('characters/ClankShip/ClankShipMaster', 'FlyBy001')),
+             'SAC_PS2_ISO': (('characters/Clank', 'RUN'), ('characters/RatchetJail', 'RUN'))}
 
     def test_clips_of_each_disc(self):
         found = {name: os.environ.get(name, '') for name in self.CASES}
@@ -170,14 +172,14 @@ class DiscTests(unittest.TestCase):
                 continue
             game = games.detect(image)
             with self.subTest(name), tempfile.TemporaryDirectory() as folder:
-                opened = source.HigSource(image, folder)
+                opened = open_disc(image, folder)
                 try:
                     self.assertEqual(opened.index['errors'], [])
                     for path, clip in self.CASES[name]:
                         library = game.animation_library(opened, b'', path)
                         self.assertEqual(game.animation_library(opened, b'', path, clips=False).clips, [])
                         self.assertEqual(len(set(library.labels())), len(library.clips))
-                        (rotation, translation, scale), unit = library.rest
+                        (rotation, translation, scale), unit = (library.rest, 1.0) if name == 'SAC_PS2_ISO' else library.rest   # in metres
                         rest = worlds(rotation[None], translation[None] * unit, scale[None], [r['parent'] for r in library.rows])
                         np.testing.assert_allclose(rest[0] @ np.stack(library.inverse), np.eye(4)[None].repeat(len(rotation), 0), atol=0.01)
                         index = library.labels().index(clip)

@@ -39,7 +39,7 @@ HELP = {
         "...\\Downloads\\Ratchet & Clank (EUR)\\CUSA01073\n\n"
         "Rift Apart: the Steam install folder, the one holding toc, dag and the d folder.\n\n"
         "PS2 and PSP games: a disc image (.iso) of Ratchet & Clank, Going Commando, Up Your Arsenal, Deadlocked, Size "
-        "Matters (PS2 or PSP) or Secret Agent Clank (PSP), picked with Disc image….\n\n"
+        "Matters or Secret Agent Clank (PS2 or PSP), picked with Disc image….\n\n"
         "Click Browse… and pick that folder. The model list fills in automatically."),
     "saved_games": (
         "Switch to a game you opened before. The browser remembers where each game was last opened, and its output folder.\n\n"
@@ -362,7 +362,7 @@ class AssetBrowserApp:
         disc_button = ttk.Button(sources, text="Disc image…", command=self._browse_disc)
         disc_button.grid(row=0, column=3, padx=(0, 6), pady=4)
         self._tip("Pick a PS2 or PSP disc image (.iso): Ratchet & Clank, Going Commando, Up Your Arsenal, Deadlocked, Size "
-                  "Matters or Secret Agent Clank (PSP).", disc_button)
+                  "Matters or Secret Agent Clank.", disc_button)
         self.saved_games_button = ttk.Menubutton(sources, text="Saved games")
         self.saved_games_button.grid(row=0, column=4, padx=(0, 6), pady=4)
         self.saved_games_menu = track(tk.Menu(self.saved_games_button, tearoff=False, postcommand=self._fill_saved_games),

@@ -23,12 +23,12 @@ from nwo.games.hig import anim, bog, gde, gim, wad
 from nwo.games.ps2.disc import Image
 from nwo.games.ps2.source import key_of, safe
 
-INDEX_VERSION = 3
+INDEX_VERSION = 4
 WADS_KEPT = 4
 WORKERS = 6
 GLOBAL_FILES = ('GLOBAL', 'SINGLEPLAYER', 'MULTIPLAYER', 'SP', 'MP', 'TR')
 _ERRORS = (ValueError, IndexError, KeyError, struct.error)
-_PARSER_FILES = ('source.py', 'disc.py', 'wad.py', 'gde.py', 'gim.py', 'anim.py', 'bog.py')
+_PARSER_FILES = ('source.py', 'disc.py', 'wad.py', 'gde.py', 'gim.py', 'anim.py', 'bog.py', 'san.py', 'san_anim.py', 'san_level.py', 'san_source.py')
 try:
     _PARSER_SHA = sha(b''.join((Path(__file__).resolve().parent / name).read_bytes() for name in _PARSER_FILES))
 except OSError:   # frozen executable without .py sources
@@ -69,10 +69,11 @@ def texture_path(name):
 
 
 def file_label(path):
-    """The short name of a disc file: its level folder on PSP, its own name on PS2."""
+    """The short name of a disc file: its level folder, or else its own name."""
     parts = PurePosixPath(path).parts
-    if len(parts) > 2 and 'LEVELS' in parts[:-1]:
-        return parts[parts.index('LEVELS') + 1].lower()
+    folders = [part.upper() for part in parts[:-1]]
+    if len(parts) > 2 and 'LEVELS' in folders:
+        return parts[folders.index('LEVELS') + 1].lower()
     return PurePosixPath(path).stem.split('.')[0].lower()
 
 
@@ -111,10 +112,17 @@ def is_model(data):
 
 def scan_file(image_path, path, offset, size):
     """What the index needs of one disc file: dict(models, textures, clips, levels, errors)."""
-    out = dict(file=path, models=[], textures=[], clips=[], levels=[], errors=[])
     image = Image(image_path)
     try:
-        items = items_of(path, image.read(offset, size))
+        return scan_data(path, image.read(offset, size))
+    finally:
+        image.close()
+
+
+def scan_data(path, data):
+    out = dict(file=path, models=[], textures=[], clips=[], levels=[], errors=[])
+    try:
+        items = items_of(path, data)
         out['levels'] = level_of(path, items)
         skins = PurePosixPath(path).stem.upper() == SKIN_PACK and len(items) == SKIN_PACK_FILES
         for reference, name, signature, _type, data in items:
@@ -151,13 +159,11 @@ def scan_file(image_path, path, offset, size):
                 out['errors'].append(f'{path} {name or number}: {error}')
     except _ERRORS as error:
         out['errors'].append(f'{path} is left out: {error}')
-    finally:
-        image.close()
     return out
 
 
-def _scan(image_path, rows):
-    """``scan_file`` of every file, in worker processes where they start, else here."""
+def _scan(image_path, rows, scan=scan_file):
+    """``scan`` of every file, in worker processes where they start, else here."""
     jobs = [(str(image_path), path, *place) for path, place in rows]
     try:
         import multiprocessing
@@ -168,20 +174,22 @@ def _scan(image_path, rows):
             try:
                 with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context('spawn')) as pool:
                     order = sorted(range(len(jobs)), key=lambda i: -jobs[i][3])   # the large files first
-                    done = dict(zip(order, pool.map(scan_file, *zip(*(jobs[i] for i in order)))))
+                    done = dict(zip(order, pool.map(scan, *zip(*(jobs[i] for i in order)))))
                     return [done[i] for i in range(len(jobs))]
             except (BrokenProcessPool, pickle.PicklingError):
                 pass
     except (ImportError, OSError):
         pass
-    return [scan_file(*job) for job in jobs]
+    return [scan(*job) for job in jobs]
 
 
 class HigSource:
     """The archive surface (the duck type ``Ps2Source`` has) over one disc image. An entry's own data is under ``ps2``, as
     there, so that reader's texture and material hooks serve both."""
     verify_repeats = False
+    HOOKS, LEVELS = 'nwo.games.hig.hooks', 'nwo.games.hig.scene'   # the modules that decode this disc's models and levels
     TEXTURE_SUFFIX = 'gim'
+    COOKED = False   # Secret Agent Clank on PS2 (``san_source``)
 
     def __init__(self, image, output, log=None, cache_dir=None, game_id=None):
         self.image_path, self.root, self.output = Path(image), Path(image), Path(output)
@@ -190,13 +198,13 @@ class HigSource:
         self.image = Image(image)
         try:
             self.identity = disc_mod.identify(self.image)
-            if self.identity is None or self.identity.game == disc_mod.SECRET_AGENT_PS2:
+            if self.identity is None or (self.identity.game == disc_mod.SECRET_AGENT_PS2) != self.COOKED:
                 raise ValueError(f'{image} is not a disc this reader knows')
             self.game, self.game_id = self.identity.game, game_id or self.identity.game
             stat = os.stat(extended(self.image_path))
             self.layout_identity = sha(repr((INDEX_VERSION, self.identity, stat.st_size, int(stat.st_mtime),
                                              _PARSER_SHA)).encode())
-            self.files, self.warnings, self._wads, self._lock = disc_mod.walk(self.image), [], OrderedDict(), threading.RLock()
+            self.files, self.warnings, self._wads, self._lock = self._list_files(), [], OrderedDict(), threading.RLock()
             index = self._cached_index()
             if index is None:
                 index = self._build_index()
@@ -205,6 +213,14 @@ class HigSource:
         except BaseException:
             self.image.close()
             raise
+
+    def _list_files(self):
+        return disc_mod.walk(self.image)
+
+    def clip_rows(self, row):
+        """The clips a model of the index plays (``clips.clip_rows``)."""
+        from nwo.games.hig.clips import clip_rows
+        return clip_rows(self.index, row, self.label)
 
     # -- index -------------------------------------------------------------------------------------
 
@@ -247,7 +263,8 @@ class HigSource:
                 textures = [row['textures'][s] for s in material['slots'] if s < len(row['textures'])]
                 self._add(self.material_path(row, i), 'material', dict(
                     texture=next(iter(textures), None), opaque=material['test'] > 1, solid_share=0.0, variants=[t for t in textures[1:] if t],
-                    missing=bool(textures) and textures[0] is None, flags=material['flags'], blend=material['blend'], test=material['test']))
+                    missing=bool(textures) and textures[0] is None, flags=material['flags'], blend=material['blend'], test=material['test'],
+                    tint=material.get('tint')))
         for row in index['textures']:
             self._add(row['path'], 'texture', dict(locator=('file', *row['reference']), width=row['width'], height=row['height']))
 

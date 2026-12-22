@@ -84,6 +84,8 @@ def shells(part, materials, texture, speeds=()):
 # -- the loader ----------------------------------------------------------------------------------------------
 
 class _Loader:
+    material_textures = staticmethod(material_textures)
+
     def __init__(self, source, path, out, cancel, zone_filter):
         self.source, self.path, self.out, self.cancel, self.zone_filter = source, path, out, cancel, zone_filter
         self.started, self.level = time.perf_counter(), find_level(source, path)
@@ -134,7 +136,7 @@ class _Loader:
         """``slides``: {material path: the clock -> how far its texture has slid}."""
         todo = [m for m in shape['materials'] if m['path'] not in self.materials]
         self.materials.update(m['path'] for m in todo)
-        found, entries = {}, material_textures(self.source, todo, self.cache)
+        found, entries = {}, self.material_textures(self.source, todo, self.cache)
         for material in todo:
             entry = entries[material['index']]
             info, texture = self.source.entries[self.source.resolve(material['path'])[0]]['ps2'], entry.get('_c')
@@ -151,8 +153,8 @@ class _Loader:
         self.cache.clear()   # each material is posted once
 
     def clip(self, row, moby):
-        """(file, number, clip, whose choice) of what a placed character plays. Secret Agent Clank's level files leave clips
-        out, so the level's own file is asked first and the others after it."""
+        """(key, name, whose choice, the skeleton -> its palette) of what a placed character plays, or None. Secret Agent
+        Clank's level files leave clips out, so the level's own file is asked first and the others after it."""
         if row['path'] not in self.clips:
             files = clip_files(self.source.index, row)
             references = [r for f in files if f['path'].rpartition('/')[0].casefold() == files[0]['path'].rpartition('/')[0].casefold() for r in f['references']]
@@ -167,43 +169,49 @@ class _Loader:
             data, clips = read[i]
             number, whose = motion.start_clip(moby, clips, self.agent)
             if number is not None and (best is None or whose == motion.DECODED):
-                best = data, number, clips[number], whose
+                best = (i, number), clips[number].name, whose, lambda rig, data=data, clip=clips[number]: motion.palette(data, clip, *rig)
             if best and (whose == motion.DECODED or motion.known(moby, self.agent) is motion.HIDDEN) or all(clip.present for clip in clips):
                 break
         return best
 
-    def moving(self, row, part, data, things):
-        """(Motion or None, {instance: its part in the pose it starts in}, {instance: a note}) of a model's placed objects."""
+    def rig(self, row, data):
+        """What a clip's palette is made with."""
+        return anim.rest(data), gde.skeleton(data)
+
+    def moving(self, row, part, data, things, count):
+        """(Motion or None, {instance: its part in the pose it starts in}, {instance: a note}) of a model's placed objects,
+        ``count`` instances with those that stand still."""
         poses, notes, shown, moves = {}, {}, {}, None
         for i, thing in things.items():
             try:
-                track = motion.track(self.gameplay, thing, self.agent)
+                track = motion.track(self.gameplay, thing, self.agent) if thing is not None else None
             except _ERRORS as error:
                 self.error(row['path'], error)
                 continue
             if track is not None:
-                moves = moves or Motion(part, len(things), row['joints'])
+                moves = moves or Motion(part, count, row['joints'])
                 moves.track(i, *track)
         if part.get('joints') is None or not row['joints']:
             return moves, poses, notes
-        skeleton, rest = gde.skeleton(data), anim.rest(data)
+        rig = self.rig(row, data)
         for i, thing in things.items():
             try:
                 found = self.clip(row, thing)
                 if found is None:
                     continue
-                file, number, clip, whose = found
-                moves = moves or Motion(part, len(things), row['joints'])
-                key = (id(file), number)
+                key, name, whose, pose = found
+                moves = moves or Motion(part, count, row['joints'])
                 if key not in moves.clips:
-                    moves.clip(key, motion.palette(file, clip, rest, skeleton), anim.RATE)
+                    moves.clip(key, pose(rig), anim.RATE)
                     shown[key] = dict(part, **dict(zip(('positions', 'normals'), moves.posed(key))))
             except _ERRORS as error:
                 self.error(row['path'], error)
                 continue
-            moves.play(i, key, motion.spread(thing))
-            moves.speed(i, motion.SPEEDS.get(thing.kind, 1.0))
-            poses[i], notes[i] = shown[key], f'plays {clip.name} ({whose})'
+            moves.play(i, key, motion.spread(thing) if thing else 0.0)
+            moves.speed(i, motion.SPEEDS.get(thing.kind, 1.0) if thing else 1.0)
+            poses[i] = shown[key]
+            if thing:
+                notes[i] = f'plays {name} ({whose})'
         return moves, poses, notes
 
     def post(self, row, light, matrices, zones, actors=None, things=None, sea=None):
@@ -211,8 +219,8 @@ class _Loader:
         instance; ``actors``: {instance: its actor record}, for those that are mobys; ``things``: the mobys; ``sea``: the one whose
         tiles these are."""
         part, head, data = self.read(row)
-        slides = {self.source.material_path(row, slot): motion.slide(speed) for slot, speed in motion.scrolls(data).items()}
-        moves, poses, notes = self.moving(row, part, data, things or {})
+        slides = {self.source.material_path(row, slot): motion.slide(speed) for slot, speed in motion.scrolls(data).items()} if data else {}
+        moves, poses, notes = self.moving(row, part, data, things or {}, len(matrices))
         if sea is not None:
             moves = Motion(dict(part, joints=None), len(matrices))
             moves.track(slice(None), *motion.sea_swell(self.gameplay, sea))

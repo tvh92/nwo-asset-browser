@@ -8,7 +8,7 @@ It reads fourteen games. The folder or disc image picked as the source decides w
 - **Ratchet & Clank 2016** (PS4, extracted `CUSA01073`): maintained only. Do not start new 2016 decode, capture or shader work unless asked.
 - **PS3 games** (Tools of Destruction to Into the Nexus, `luna/`): a port of ReLunacy (GPL-3.0), so every module ported from it names ReLunacy and the files it follows; [docs](docs/ps3.md). Full Frontal Assault is checked on its trial (`NPUA80642`), the only copy on the development machine.
 - **PS2 games** (R&C 1 to Deadlocked, `ps2/`): written from Wrench (GPL-3.0-or-later) and OpenRAC's notes (MIT), so every module names what it follows; [docs](docs/ps2.md).
-- **Size Matters (PS2, PSP) and Secret Agent Clank (PSP)** (`hig/`): [docs](docs/hig.md). Secret Agent Clank on PS2 has other files and is not read.
+- **Size Matters and Secret Agent Clank** (PS2 and PSP, `hig/`): [docs](docs/hig.md). Secret Agent Clank on PS2 has other files than the other three discs, read by the `san*.py` modules.
 
 History and evidence live in the local-only `Research/` folder inside this checkout; it is gitignored and never committed (index and sorting rules: [Research/research.md](Research/research.md)).
 
@@ -25,6 +25,7 @@ Before changing a subsystem, read the section of its doc that covers the code yo
 - Never present an inferred shader or lighting value as decoded game data. Keep unknown parameters, runtime tints, time-driven terms and VFX as visible limitations.
 - Many tracked files are CRLF. Keep each file's line endings (check and write with Python, never `sed`); `git diff --stat` must show only the lines you meant to change. Count `b'\r\n'` against lone `b'\n'` in bytes (`grep -c` is unreliable here), open files for writing with `newline=''` or in binary mode, and write patch scripts with the Write tool rather than Bash heredocs (backslashes get mangled).
 - For GUI checks never screenshot the desktop (`ImageGrab`); check Tk widget geometry or use the viewer's GL `capture_png`.
+- Run everything that opens a window (level and model captures, GUI smoke tests, the test modules that use Tk, the full suite) through `python -m nwo.quiet <script.py or -m module> [arguments]`. It puts the windows on an invisible desktop, so none covers the user's work or takes the focus, and `capture_png` gives the same pixels. Open a window on the user's desktop only when they ask to see it.
 
 ## Materials and pipeline
 
@@ -41,15 +42,15 @@ Run from the repository root (`python -m pip install ruff` once). Scale the chec
 - Don't rerun a check that already passed on the same code, and don't hold a commit for a failure in another session's uncommitted changes; name it in the report.
 
 ```bash
-python -m unittest discover -s tests -t .
+python -m nwo.quiet -m unittest discover -s tests -t .
 python -m ruff check nwo tests
 ```
 
 - Headless GUI smoke tests (Tkinter, background workers) run under a timeout, must not set the `'source'` setting (it starts a scan that can stall the run), and use a temporary `APPDATA`.
-- Tests that need game files read `RC2016_RESEARCH` (the R&C 2016 archive folder, `CUSA01073`) `RCRA_GAME` (the Rift Apart install folder) or `RCF_TOD_GAME` / `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` (the title folders of Tools of Destruction, Quest for Booty, A Crack in Time, All 4 One and Into the Nexus) or `RAC1_ISO` / `RAC2_ISO` / `RAC3_ISO` / `RAC4_ISO` (the PS2 disc images) or `RACSM_PS2_ISO` / `RACSM_PSP_ISO` / `SAC_PSP_ISO` (Size Matters and Secret Agent Clank) and skip without them; tests that need saved evidence read `Research/` and skip when it is absent.
+- Tests that need game files read `RC2016_RESEARCH` (the R&C 2016 archive folder, `CUSA01073`) `RCRA_GAME` (the Rift Apart install folder) or `RCF_TOD_GAME` / `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` (the title folders of Tools of Destruction, Quest for Booty, A Crack in Time, All 4 One and Into the Nexus) or `RAC1_ISO` / `RAC2_ISO` / `RAC3_ISO` / `RAC4_ISO` (the PS2 disc images) or `RACSM_PS2_ISO` / `RACSM_PSP_ISO` / `SAC_PSP_ISO` / `SAC_PS2_ISO` (Size Matters and Secret Agent Clank) and skip without them; tests that need saved evidence read `Research/` and skip when it is absent.
 - **The R&C 2016 archive is available locally again.** Set `RC2016_RESEARCH` to its `CUSA01073` folder and run the 2016 real-archive checks (the one-asset check, the scan, the pipeline build) like any other. `Research/rc2016-pending-tests.txt` lists checks logged while it was gone; run them when the work touches that code. The `source` setting may still point at an old path.
 - Changes to the archive, index or model-listing code also need a scan (`python nwo/pipeline/run.py --extracted-root <game> --output-root <folder> --blender <blender.exe> --list-models-json <file>`). Changes to the Rift Apart reader need `python -m nwo.games.rcra.inspect --game <install> --output-root <folder> --summary --verify`, and changes to the PS3 reader `python -m nwo.games.luna.inspect --game <title folder> --output-root <folder> --summary --verify`, and changes to the PS2 reader `python -m nwo.games.ps2.inspect --game <disc image> --output-root <folder> --summary --verify`, and changes to the High Impact Games reader the same with `nwo.games.hig.inspect`.
-- Changes to shared code reached through the game seam (`viewer/loader.py`, `export/models.py`, `app/window.py`) need the tests for every game (`tests/test_games.py`, the `test_rcra_*` and `test_luna_*` modules the `test_ps2_*` modules and `tests/test_hig_game.py`). Blender-side modules (`builder.py`, `game_shader.py`, weapon merges) only import inside Blender.
+- Changes to shared code reached through the game seam (`viewer/loader.py`, `export/models.py`, `app/window.py`) need the tests for every game (`tests/test_games.py`, the `test_rcra_*` and `test_luna_*` modules the `test_ps2_*` modules and the `test_hig_*` modules). Blender-side modules (`builder.py`, `game_shader.py`, weapon merges) only import inside Blender.
 
 ## Git and GitHub
 
