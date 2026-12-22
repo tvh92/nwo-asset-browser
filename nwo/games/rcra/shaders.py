@@ -231,8 +231,35 @@ def _layout(graph_data):
         return [], {}, ()
 
 
-def material_constants(graph_data, material_data):
-    """cb2 as floats: the graph's defaults overwritten by the material's values at the graph's byte offsets."""
+# The palette graphs' paint numbers (dress says who sets them), and the number of colours they divide one by:
+# (paint - 1 + u) / colours.
+PAINT_KEYS = (0xA9C2766A, 0x2F53BB17, 0x2EBC84C5, 0x4FE2F713)   # in the order the game's component sets them
+PALETTE_COLOURS = 0x7495EF1F
+
+
+def palette_colours(graph_data, material_data, texture_sizes):
+    """The colours in the material's own palettes (one texel high) when they hold fewer than its graph divides by, else None.
+    hero_armor_palette divides by 64, the width of the hero palettes; the helper bot binds palettes of 32 with it.
+    In the game its paint n is the nth of those 32: Maynard (2), J.I.M. (3), S.A.M. (4) and B.O.B. (5) show colours 2 to 5.
+    Read from pictures of the game: what sets the number there is not traced."""
+    _rows, offsets, defaults = _layout(graph_data)
+    if not {PALETTE_COLOURS, *PAINT_KEYS} <= set(offsets) or texture_sizes is None or PALETTE_COLOURS in rmat.material_parameters(material_data):
+        return None
+    widths = []
+    for path in material_units(graph_data, material_data).values():
+        try:
+            width, height = texture_sizes(path)[:2]
+        except (ValueError, KeyError, OSError, TypeError):
+            continue
+        if height == 1 and width > 1:
+            widths.append(width)
+    at = offsets[PALETTE_COLOURS] // 4
+    return min(widths) if widths and at < len(defaults) and min(widths) < defaults[at] else None
+
+
+def material_constants(graph_data, material_data, texture_sizes=None):
+    """cb2 as floats: the graph's defaults overwritten by the material's values at the graph's byte offsets, and with
+    ``texture_sizes`` by the size of its palettes (``palette_colours``)."""
     _rows, offsets, defaults = _layout(graph_data)
     cb2 = list(defaults)
     for key, values in rmat.material_parameters(material_data).items():
@@ -241,6 +268,9 @@ def material_constants(graph_data, material_data):
                 at = offsets[key] // 4 + i
                 cb2 += [0.0] * (at + 1 - len(cb2))
                 cb2[at] = float(value)
+    colours = palette_colours(graph_data, material_data, texture_sizes)
+    if colours:
+        cb2[offsets[PALETTE_COLOURS] // 4] = float(colours)
     return cb2
 
 

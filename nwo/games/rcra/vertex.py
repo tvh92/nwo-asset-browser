@@ -218,7 +218,7 @@ def translate(graph_data, material_data, layout, slot=SLOT, texture_sizes=None, 
     from nwo.games.rcra.material import draw_flags
     shader = rshaders.pass_shader(graph_data, slot)
     units = rshaders.material_units(graph_data, material_data)
-    bindings = _VertexBindings(rshaders.material_constants(graph_data, material_data), shader.reflection, layout,
+    bindings = _VertexBindings(rshaders.material_constants(graph_data, material_data, texture_sizes), shader.reflection, layout,
                                draw_flags(material_data), units, texture_sizes, view, values)
     translator = sm5.Translator(shader, bindings)
     bindings.graph = translator.g

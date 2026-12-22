@@ -10,7 +10,7 @@ import numpy as np
 
 from nwo.app.attach_dialog import attach_points, matching, numbers, ordered_clips
 from nwo.export.models import ExportOptions
-from nwo.games.rcra import dress, material
+from nwo.games.rcra import dress, material, shaders
 from nwo.games.setup import ModelSetup, Prop
 
 GAME = os.environ.get('RCRA_GAME')
@@ -98,6 +98,20 @@ class RealSetups(unittest.TestCase):
             values = material.material_parameters(archive.asset_data(key))
             self.assertEqual([values[k][0] for k in dress.PAINT_KEYS], [4.0] * 4)
             self.assertNotEqual(archive.asset_data(key), self.archive.asset_data(key))
+
+    def test_paint_picks_its_colour_of_the_palette(self):
+        """The helper bot's palettes hold 32 colours where its graph divides by 64: paint n is the nth colour, as in pictures
+        of Maynard (2), J.I.M. (3), S.A.M. (4) and B.O.B. (5). A hero material's palettes have the graph's 64."""
+        from nwo.games.rcra.texture import texture_size
+        size = lambda path: texture_size(self.archive, path)   # noqa: E731
+        for name, colours in (('npc_helper_bot.material', 32), ('npc_helper_bot_glass.material', 32),
+                              ('hero_ratchet_lombax_boot.material', 64)):
+            key = next(k for k in self.archive.ids_of_type('material') if self.archive.entries[k]['path'].endswith('/' + name))
+            data = self.archive.asset_data(key)
+            graph = self.archive.asset_data(self.archive.resolve(material._graphs(self.archive, key)[0])[0])
+            offset = material.graph_layout(graph)[1][shaders.PALETTE_COLOURS] // 4
+            self.assertEqual(shaders.material_constants(graph, data)[offset], 64.0)
+            self.assertEqual(shaders.material_constants(graph, data, size)[offset], colours)
 
     def test_pilot_sits_in_the_centipede(self):
         clip = 'enm_sargasso_centipede_pilot: aggro_idle_pilot_neo_nefarious_shooter'

@@ -201,6 +201,8 @@ class _Bindings(rshaders.NeutralEngine):
         return self.graph.const('i', 0)
 
 
+PALETTE_NOTE = ('Its paint number picks one of the %d colours in its palettes, as pictures of the game show; the graph itself '
+                'divides by another number (inferred, not traced).')
 SIZE_NOTE = ('Texture sizes the program queries (%s) are those of the full-resolution textures (every streamed mip resident); '
              'array sizes and depths do not depend on streaming.')
 OBJECT_NOTE = (' Per-object values are a plain object: identity transform, alpha 1, white object colour, custom values, '
@@ -562,7 +564,7 @@ def surface(graph_data, material_data, slot=rshaders.SLOT_GBUFFER, texture_sizes
 def _surface(graph_data, material_data, slot, texture_sizes, binding_class, program=None, blended_albedo=False):
     if program is None:
         shader = rshaders.pass_shader(graph_data, slot)
-        cb2, units = rshaders.material_constants(graph_data, material_data), rshaders.material_units(graph_data, material_data)
+        cb2, units = rshaders.material_constants(graph_data, material_data, texture_sizes), rshaders.material_units(graph_data, material_data)
     else:
         shader, cb2, units = program['shader'], program['cb2'], program['units']
     bindings = binding_class(cb2, shader.reflection, units, texture_sizes)
@@ -1214,6 +1216,9 @@ def _portable(g, terms, bindings, graph_data, material_data, tr, limitations, wh
     units = bindings.units
     if bindings.sized:
         limitations = list(limitations) + [SIZE_NOTE % ', '.join(sorted(bindings.sized))]
+    colours = rshaders.palette_colours(graph_data, material_data, bindings.texture_sizes) if graph_data else None
+    if colours:
+        limitations = list(limitations) + [PALETTE_NOTE % colours]
     cubes, cube_opcodes = set(), set()
     for i in reach:
         n = g.nodes[i]
@@ -1429,7 +1434,7 @@ def _same_node(g, *nodes):
 def _engine_translation(shader, graph_data, material_data, flags, texture_sizes):
     """(graph, translation, engine(i)) of the forward program with every value the profile zeroes symbolic
     (_EngineFreeBindings); engine(i) is true for nodes that read one."""
-    bindings = _EngineFreeBindings(rshaders.material_constants(graph_data, material_data), flags, shader.reflection,
+    bindings = _EngineFreeBindings(rshaders.material_constants(graph_data, material_data, texture_sizes), flags, shader.reflection,
                                    rshaders.material_units(graph_data, material_data), texture_sizes)
     _draw_inputs(bindings, material_data)
     translator = sm5.Translator(shader, bindings)
@@ -1584,7 +1589,7 @@ def forward(graph_data, material_data, texture_sizes=None):
     shader = rshaders.pass_shader(graph_data, rshaders.SLOT_FORWARD)
     from nwo.games.rcra.material import draw_flags
     flags = draw_flags(material_data)
-    bindings = _ForwardBindings(rshaders.material_constants(graph_data, material_data), flags, shader.reflection,
+    bindings = _ForwardBindings(rshaders.material_constants(graph_data, material_data, texture_sizes), flags, shader.reflection,
                                 rshaders.material_units(graph_data, material_data), texture_sizes)
     _draw_inputs(bindings, material_data)
     translator = sm5.Translator(shader, bindings)
@@ -1678,7 +1683,7 @@ def forward_lighting(graph_data, material_data, texture_sizes=None):
     if not flags:
         raise Unsupported('The material is unlit: its forward program reads no light')
     shader = rshaders.pass_shader(graph_data, rshaders.SLOT_FORWARD)
-    bindings = _ForwardLitBindings(rshaders.material_constants(graph_data, material_data), flags, shader.reflection,
+    bindings = _ForwardLitBindings(rshaders.material_constants(graph_data, material_data, texture_sizes), flags, shader.reflection,
                                    rshaders.material_units(graph_data, material_data), texture_sizes)
     _draw_inputs(bindings, material_data)
     translator = sm5.Translator(shader, bindings)
@@ -1775,7 +1780,7 @@ def forward_ambient(graph_data, material_data, texture_sizes=None):
     if not flags:
         raise Unsupported('The material is unlit: its forward program reads no light')
     shader = rshaders.pass_shader(graph_data, rshaders.SLOT_FORWARD)
-    bindings = _ForwardAmbientBindings(rshaders.material_constants(graph_data, material_data), flags, shader.reflection,
+    bindings = _ForwardAmbientBindings(rshaders.material_constants(graph_data, material_data, texture_sizes), flags, shader.reflection,
                                        rshaders.material_units(graph_data, material_data), texture_sizes)
     if bindings.probe is None:
         raise Unsupported('The forward program has no probe list')
@@ -1982,7 +1987,7 @@ def _split_forward(graph_data, material_data, texture_sizes):
     diffuse coefficients differ, Unsupported otherwise."""
     flags = rmaterial.draw_flags(material_data)
     shader = rshaders.pass_shader(graph_data, rshaders.SLOT_FORWARD)
-    bindings = _ForwardLitFreeBindings(rshaders.material_constants(graph_data, material_data), flags, shader.reflection,
+    bindings = _ForwardLitFreeBindings(rshaders.material_constants(graph_data, material_data, texture_sizes), flags, shader.reflection,
                                        rshaders.material_units(graph_data, material_data), texture_sizes)
     _draw_inputs(bindings, material_data)
     translator = sm5.Translator(shader, bindings)

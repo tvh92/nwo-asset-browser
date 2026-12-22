@@ -912,7 +912,7 @@ class AssetBrowser:
         self.attach_button.pack(side='left',padx=4) if can else self.attach_button.pack_forget()
         paint=payload.get('paint')
         if paint:
-            self.paint_box.configure(values=(OWN_PAINT,*map(str,range(paint['count']))))
+            self.paint_box.configure(values=(OWN_PAINT,*map(str,range(1,paint['count']+1))))
             self.paint_var.set(OWN_PAINT if setup is None or setup.paint is None else str(setup.paint))
             self.paint_row.grid(row=2,column=0,columnspan=2,sticky='w',pady=(2,0))
         else:self.paint_row.grid_remove()

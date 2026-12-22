@@ -15,9 +15,9 @@ import numpy as np
 
 from nwo.common import sha
 from nwo.games.rcra import material as rmat
+from nwo.games.rcra.shaders import PAINT_KEYS
 from nwo.games.rcra.toc import sections
 
-PAINT_KEYS = (0xA9C2766A, 0x2F53BB17, 0x2EBC84C5, 0x4FE2F713)   # in the order the component sets them
 
 
 def with_parameters(data, values):

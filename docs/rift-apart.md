@@ -279,6 +279,12 @@ Every Sargasso level zone that places Maynard stores 2; the Blizar Prime bot sea
 exports read a painted material like any other. Which number a character has is not looked up: it is chosen by hand. The
 palettes are point sampled, as their texture headers ask; blending two swatches gives a colour the game never shows.
 
+Paint n is the nth colour. The graphs look it up at (n − 1 + u) / colours, with the number of colours in constant
+`0x7495EF1F`: 64 in the `hero_armor_palette` graphs, 32 in the `enm_faction_palette` ones. The helper bot uses the hero graph
+with palettes of 32, which would give two numbers each colour, but pictures of the game show Maynard (2), J.I.M. (3), S.A.M. (4) and
+B.O.B. (5) in colours 2 to 5. So a material whose palettes hold fewer colours than its graph divides by uses their number
+(`shaders.palette_colours`), with a note: what sets it in the game is not traced. Only the five helper bot materials change.
+
 **Attached models** (`Prop`): the game parents a prop or rider to a locator or joint. `attach_prop` adds the prop's meshes
 at the rest transform of that point and weights them to its joint, so they follow every clip and export. A prop
 with a skeleton stands in its rest pose or in one frame of one of its own clips; its own animation does not play. The
