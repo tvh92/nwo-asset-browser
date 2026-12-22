@@ -378,6 +378,7 @@ def level_lightgrid(archive, zone_paths, workers=None, night=False):
             with np.load(cache) as stored:
                 if np.array_equal(stored['coordinates'], coordinates):
                     probes = json.loads(stored['probes'].tobytes().decode())
+                    os.utime(cache)   # recency for the cache limit (nwo.app.cache)
                     return pack_tiles(stored['cells'], coordinates, probes)
         except (OSError, ValueError, KeyError):
             pass

@@ -32,6 +32,7 @@ class Splitter(ttk.Frame):
 
     SASH = 6
     MINIMUM = 120   # smallest pane
+    SHARE = 0.6     # most of the length the fixed pane starts with, so a small window leaves the other one usable
 
     def __init__(self, parent, side: int, stacked: int, fixed_first: bool = False, width: int = 800, height: int = 560):
         """``side``/``stacked``: the fixed pane's size in pixels when the panes sit side by side (a width)
@@ -39,6 +40,7 @@ class Splitter(ttk.Frame):
         super().__init__(parent, width=width, height=height)
         self.sizes = {False: side, True: stacked}
         self.fixed_first = fixed_first
+        self.dragged = set()   # the orientations whose size the user chose
         self.is_stacked = False
         self.second_visible = True
         self.first, self.second = ttk.Frame(self), ttk.Frame(self)
@@ -77,7 +79,8 @@ class Splitter(ttk.Frame):
         if not self.second_visible:
             self.first.place(x=0, y=0, width=width, height=height)
             return
-        size = self._clamp(self.sizes[self.is_stacked], total)
+        wanted = self.sizes[self.is_stacked]
+        size = self._clamp(wanted if self.is_stacked in self.dragged else min(wanted, int(total * self.SHARE)), total)
         first = size if self.fixed_first else total - self.SASH - size
         rest = total - self.SASH - first
         if self.is_stacked:
@@ -97,6 +100,7 @@ class Splitter(ttk.Frame):
             start = event.x_root - self.winfo_rootx() - self.SASH // 2
         size = start if self.fixed_first else total - self.SASH - start
         self.sizes[self.is_stacked] = self._clamp(size, total)
+        self.dragged.add(self.is_stacked)
         self._place()
 
 
@@ -121,6 +125,12 @@ class ScrollFrame(ttk.Frame):
         self.canvas.bind("<Configure>", lambda _event: self._fit(), add="+")
         # Added beside the app's other wheel handlers (3D view zoom, gallery, textures); each acts only under its pointer.
         self.bind_all("<MouseWheel>", self._wheel, add="+")
+
+    def request(self, height: int) -> None:
+        """Ask for the content's own size, at most ``height`` tall (then with room for the scrollbar)."""
+        self.inner.update_idletasks()
+        need = self.inner.winfo_reqheight()
+        self.canvas.configure(width=self.inner.winfo_reqwidth(), height=min(need, max(1, height)))
 
     def _fit(self) -> None:
         need_width, need_height = self.inner.winfo_reqwidth(), self.inner.winfo_reqheight()

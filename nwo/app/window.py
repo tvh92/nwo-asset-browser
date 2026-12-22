@@ -29,6 +29,10 @@ ALWAYS_COLLAPSED_FOLDERS = {"chunk", "bangle_set"}
 
 
 HELP = {
+    "cache_limit": (
+        "The most disk space the app's cache may take. Over it, the files used longest ago are removed: old shader "
+        "translations, decoded textures and level data, which are made again when needed. Checked when the app starts and "
+        "every half hour."),
     "source": (
         "The game folder. The browser recognises the game from it and shows that game's assets.\n\n"
         "R&C 2016: the folder you unpacked from the PS4 .pkg file, named after the game ID, for example:\n"
@@ -247,7 +251,6 @@ class AssetBrowserApp:
         self.ui_scale_var = tk.StringVar(value=scale if scale in UI_SCALES else "100%")
         apply_ui_scale(self.root, ttk, int(self.ui_scale_var.get().rstrip("%")))
         self.root.protocol("WM_DELETE_WINDOW", self._close)
-        self.root.minsize(min(1480, self.root.winfo_screenwidth()), 900)
         self._restore_window()
         self.events: queue.Queue[tuple[str, dict[str, object]]] = queue.Queue()
         self.records: list[ModelCandidate | PipelineModelCandidate] = []
@@ -263,7 +266,9 @@ class AssetBrowserApp:
         self.progress_total = 0
         self._build_variables()
         self._build_ui()
+        self._fit_minimum()
         self.root.after(100, self._drain_events)
+        self.root.after(20000, self._check_cache)   # after the start-up work
         if self.source_var.get() and self.output_var.get():
             # Remembered from last time: list the models straight away.
             self.root.after(300, self.scan)
@@ -365,34 +370,34 @@ class AssetBrowserApp:
 
         actions = ttk.Frame(self.root)
         actions.grid(row=1, column=0, sticky="ew", padx=12, pady=6)
-        actions.columnconfigure(2, weight=1)
         # The status text, the bar and the three buttons stretch to the row's height (Extract selected is the tallest).
+        # Packed in order of importance: a narrow window takes the bar first, then cuts the counts text, never a button.
+        self.cancel_button = ttk.Button(actions, text="Cancel", command=self.cancel_batch, state="disabled")
+        self.cancel_button.pack(side="right", fill="y", padx=(4, 0))
         scan_button = ttk.Button(actions, text="Scan archive", command=self.scan)
-        scan_button.grid(row=0, column=0, padx=(0, 8), sticky="ns")
+        scan_button.pack(side="left", fill="y", padx=(0, 8))
         # Sized to its text, so the bar gets the room the text does not use; the bar moves as the text changes.
         # The model counts read "N models found, N visible, N selected", then the selection actions.
         status_row = ttk.Frame(actions)
-        status_row.grid(row=0, column=1, padx=(0, 8), sticky="ns")
         # One label for the whole counts line, so the progress text and the selection can never be spaced apart.
-        ttk.Label(status_row, textvariable=self.status_text, anchor="w").pack(side="left", padx=(0, 10))
         select_button = ttk.Button(status_row, text="Select visible", command=self.select_visible)
-        select_button.pack(side="left")
         clear_button = ttk.Button(status_row, text="Deselect all", command=self.clear_selection)
-        clear_button.pack(side="left", padx=(6, 0))
+        clear_button.pack(side="right", padx=(6, 0))
+        select_button.pack(side="right")
+        ttk.Label(status_row, textvariable=self.status_text, anchor="w").pack(side="left", padx=(0, 10))
         self._tip(HELP["select_visible"], select_button)
         self._tip(HELP["clear_selection"], clear_button)
         # A scan reports fractions of PROGRESS_STEPS; a batch counts models.
         self.progressbar = ttk.Progressbar(actions, mode="determinate", maximum=1, value=0)
-        # The 4 px right pad matches Extract's left pad, so the bar is centred between the two buttons.
-        self.progressbar.grid(row=0, column=2, sticky="nsew", padx=(0, 4))
         self.start_button = tk.Button(actions, text="Extract selected", command=self.extract_or_queue, state="disabled",
                                       font="AccentButtonFont", relief="flat", borderwidth=0, padx=18, pady=6,
                                       cursor="hand2")
         track(self.start_button, foreground="select_fg", disabledforeground="accent_disabled", background="accent",
               activebackground="accent_active", activeforeground="select_fg")
-        self.start_button.grid(row=0, column=3, padx=4, sticky="ns")
-        self.cancel_button = ttk.Button(actions, text="Cancel", command=self.cancel_batch, state="disabled")
-        self.cancel_button.grid(row=0, column=4, padx=(4, 0), sticky="ns")
+        self.start_button.pack(side="right", fill="y", padx=4)
+        status_row.pack(side="left", fill="y", padx=(0, 8))
+        # The 4 px right pad matches Extract's left pad, so the bar is centred between the two buttons.
+        self.progressbar.pack(side="left", fill="both", expand=True, padx=(0, 4))
         self._tip(HELP["scan"], scan_button)
         self._tip(HELP["extract"], self.start_button)
         self._tip(HELP["cancel"], self.cancel_button)
@@ -408,6 +413,8 @@ class AssetBrowserApp:
         toolbar = ttk.Frame(top)
         toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         toolbar.columnconfigure(1, weight=1)
+        self.toolbar = toolbar
+        toolbar.bind("<Configure>", lambda _event: self._arrange_toolbar())
         types = ttk.Frame(toolbar)
         types.grid(row=0, column=0, sticky="w", padx=(0, 18))
         # Each asset type has its own list (left) and viewer (right); see AssetBrowser.show_asset_type.
@@ -470,6 +477,7 @@ class AssetBrowserApp:
         # Layout of the viewers (all asset types): Vertical = viewport left, controls right; Horizontal = stacked.
         layout_box = ttk.Frame(toolbar)
         layout_box.grid(row=0, column=2, sticky="e", padx=(18, 0))
+        self.toolbar_ends = (types, layout_box)
         layout_label = ttk.Label(layout_box, text="Layout")
         layout_label.pack(side="left", padx=(0, 8))
         self.layout_var = tk.StringVar(value=self.split_layout.mode)
@@ -553,9 +561,37 @@ class AssetBrowserApp:
         for tag, token in (("error", "error"), ("success", "ok"), ("muted", "muted")):
             self.log.tag_configure(tag, foreground=color(token))
 
+    def _arrange_toolbar(self) -> None:
+        """The list's tools go on a row of their own when the toolbar is too narrow for one row: squeezed, the grid would
+        shrink the Search box to nothing."""
+        tools = self.model_tools
+        hidden = tools.winfo_manager() != "grid"   # the Level and Flash UI types have no list tools
+        wide = sum(widget.winfo_reqwidth() for widget in (*self.toolbar_ends, tools)) + 36 + self.SEARCH_ROOM   # 36: their gaps
+        stacked = self.toolbar.winfo_width() < wide
+        if stacked == getattr(self, "_toolbar_stacked", False):
+            return
+        self._toolbar_stacked = stacked
+        tools.grid(row=1 if stacked else 0, column=0 if stacked else 1, columnspan=3 if stacked else 1,
+                   pady=(6, 0) if stacked else 0)
+        if hidden:
+            tools.grid_remove()
+
+    SEARCH_ROOM = 80   # pixels the Search box gets beyond its own small request
+
+    def _fit_minimum(self) -> None:
+        """The smallest window that still shows every button at this UI scale, never more than the screen."""
+        self.root.update_idletasks()
+        factor = int(self.ui_scale_var.get().rstrip("%")) / 100
+        width = max(self.model_tools.winfo_reqwidth() + self.SEARCH_ROOM + 24, int(960 * factor))
+        self.root.minsize(min(width, self.root.winfo_screenwidth()),
+                          min(int(600 * max(1, factor)), self.root.winfo_screenheight() - 80))
+        self._arrange_toolbar()
+
     def _build_options_window(self) -> None:
         """All optional yes/no settings, in a window that is built once and shown by Options…"""
         tk, ttk = self.tk, self.ttk
+        from nwo.app.cache import DEFAULT_LIMIT, LIMITS
+        from nwo.app.layout import ScrollFrame
         from nwo.export.models import FORMATS
         window = self.options_window = tk.Toplevel(self.root)
         window.withdraw()
@@ -563,8 +599,14 @@ class AssetBrowserApp:
         window.transient(self.root)
         window.protocol("WM_DELETE_WINDOW", self._close_options)
         window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+        # The options scroll on a screen too low for them (show_options); the last row with Close always shows.
+        self.options_scroll = ScrollFrame(window)
+        self.options_scroll.grid(row=0, column=0, sticky="nsew")
+        body = self.options_scroll.inner
+        body.columnconfigure(0, weight=1)
 
-        formats = ttk.LabelFrame(window, text="Export formats  ⓘ", padding=8)
+        formats = ttk.LabelFrame(body, text="Export formats  ⓘ", padding=8)
         formats.grid(row=0, column=0, sticky="ew", padx=12, pady=(12, 6))
         self.blend_check = ttk.Checkbutton(formats, text="Blender Scene (.blend) (includes local setup for quick rendering)",
                                            variable=self.blend_scene_var)
@@ -593,7 +635,7 @@ class AssetBrowserApp:
             self._tip(HELP["formats"], box)
             self.format_checks.append(box)
 
-        include = ttk.LabelFrame(window, text="Include", padding=8)
+        include = ttk.LabelFrame(body, text="Include", padding=8)
         include.grid(row=1, column=0, sticky="ew", padx=12, pady=6)
         self.texture_check = ttk.Checkbutton(include, text="Textures (embedded in .glb; PNG files in a textures folder otherwise)",
                                              variable=self.export_textures_var)
@@ -657,13 +699,13 @@ class AssetBrowserApp:
         self.look_picker_check.grid(row=12, column=0, columnspan=3, sticky="w", pady=(6, 2))
         self._tip(HELP["looks"], self.look_picker_check)
 
-        programs = ttk.LabelFrame(window, text="Programs", padding=8)
+        programs = ttk.LabelFrame(body, text="Programs", padding=8)
         programs.grid(row=2, column=0, sticky="ew", padx=12, pady=6)
         programs.columnconfigure(1, weight=1)
         self._path_row(programs, 0, "Python", self.interpreter_var, self._browse_interpreter, HELP["python"])
         self._path_row(programs, 1, "Blender (optional)", self.blender_var, self._browse_blender, HELP["blender"])
 
-        advanced = ttk.LabelFrame(window, text="Advanced", padding=8)
+        advanced = ttk.LabelFrame(body, text="Advanced", padding=8)
         advanced.grid(row=3, column=0, sticky="ew", padx=12, pady=6)
         advanced.columnconfigure(1, weight=1)
         backend_label = ttk.Label(advanced, text="Backend  ⓘ")
@@ -688,9 +730,16 @@ class AssetBrowserApp:
         self.clear_cache_button = ttk.Button(advanced, text="Clear cache…", command=self._clear_cache)
         self.clear_cache_button.grid(row=2, column=2, sticky="e", pady=4)
         self._tip(HELP["cache"], cache_label, cache_size, self.clear_cache_button)
+        limit_label = ttk.Label(advanced, text="Cache limit  ⓘ")
+        limit_label.grid(row=3, column=0, sticky="w", pady=4)
+        self.cache_limit_var = remember_var(tk.StringVar(value=DEFAULT_LIMIT), "cache.limit", tuple(LIMITS))
+        limit_box = ttk.Combobox(advanced, textvariable=self.cache_limit_var, values=tuple(LIMITS), state="readonly", width=10)
+        limit_box.grid(row=3, column=1, sticky="w", padx=6, pady=4)
+        limit_box.bind("<<ComboboxSelected>>", lambda _event: self._trim_cache())
+        self._tip(HELP["cache_limit"], limit_label, limit_box)
 
-        display = ttk.Frame(window, padding=(12, 6))
-        display.grid(row=4, column=0, sticky="ew")
+        display = self.options_footer = ttk.Frame(window, padding=(12, 6))
+        display.grid(row=1, column=0, sticky="ew")
         self.dark_mode_var = tk.BooleanVar(value=self.dark)
         dark_box = ttk.Checkbutton(display, text="Dark mode  ⓘ", variable=self.dark_mode_var, command=self._dark_mode_changed)
         dark_box.pack(side="left", padx=(0, 18))
@@ -715,11 +764,13 @@ class AssetBrowserApp:
 
     def show_options(self) -> None:
         window = self.options_window
+        self.options_footer.update_idletasks()
+        self.options_scroll.request(self.root.winfo_screenheight() - self.options_footer.winfo_reqheight() - 130)   # title and task bar
         window.deiconify()
         window.update()   # mapped first: the title bar is only repainted for a window that exists on screen
         apply_titlebar(window)
         x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - window.winfo_reqwidth()) // 2)
-        y = self.root.winfo_rooty() + 60
+        y = max(0, min(self.root.winfo_rooty() + 60, self.root.winfo_screenheight() - window.winfo_reqheight() - 90))
         window.geometry(f"+{x}+{y}")
         window.lift()
         window.focus_set()
@@ -743,6 +794,31 @@ class AssetBrowserApp:
         worker = threading.Thread(target=count, daemon=True)
         worker.start()
         self.root.after(100, show)
+
+    CACHE_CHECK_MS = 30 * 60 * 1000
+
+    def _check_cache(self) -> None:
+        """Keep the disk cache under its limit: soon after the start, then every half hour."""
+        self._trim_cache()
+        self.root.after(self.CACHE_CHECK_MS, self._check_cache)
+
+    def _trim_cache(self) -> None:
+        """Bring the disk cache under the limit on a worker (nwo.app.cache.trim_cache); the log says what was removed."""
+        from nwo.app.cache import LIMITS, size_text, trim_cache
+        limit = LIMITS[self.cache_limit_var.get()]
+        if not limit or getattr(self, "_trimming", False):
+            return
+        self._trimming = True
+
+        def work() -> None:
+            try:
+                result = trim_cache(limit)
+                if result["files"]:
+                    self.events.put(("log", {"message": f"Disk cache over its limit: removed {result['files']:,} old files "
+                                                        f"({size_text(result['bytes'])}); {size_text(result['total'])} left."}))
+            finally:
+                self._trimming = False
+        threading.Thread(target=work, daemon=True).start()
 
     def _clear_cache(self) -> None:
         """Options… > Clear cache: after a confirmation, stop what writes to the cache (the thumbnail renderer, the
@@ -801,7 +877,7 @@ class AssetBrowserApp:
         self.dark_mode_var.set(self.dark)
         apply_theme(self.root, self.ttk, self.dark)
         self.root.state("normal")
-        self.root.geometry("1420x980")
+        self.root.geometry(self._default_geometry())
         self.root.state("zoomed")
         self.root.after(200, lambda: self.browser_split.sashpos(0, int(self.root.winfo_width() * self._saved_split())))
 
@@ -989,6 +1065,7 @@ class AssetBrowserApp:
 
     def _ui_scale_changed(self) -> None:
         apply_ui_scale(self.root, self.ttk, int(self.ui_scale_var.get().rstrip("%")))
+        self._fit_minimum()
         settings = _load_settings()
         settings["ui_scale"] = self.ui_scale_var.get()
         _save_settings(settings)
@@ -1964,12 +2041,15 @@ class AssetBrowserApp:
         saved = _load_settings()
         match = re.fullmatch(r"(\d+)x(\d+)\+(\d+)\+(\d+)", saved.get("window.geometry", ""))
         on_screen = match and int(match[3]) < self.root.winfo_screenwidth() and int(match[4]) < self.root.winfo_screenheight()
-        self.root.geometry(match.group(0) if on_screen else "1420x980")
+        self.root.geometry(match.group(0) if on_screen else self._default_geometry())
         if saved.get("window.zoomed", "1") == "1":
             try:
                 self.root.state("zoomed")
             except Exception:
                 pass
+
+    def _default_geometry(self) -> str:
+        return f"{min(1420, self.root.winfo_screenwidth() - 20)}x{min(980, self.root.winfo_screenheight() - 100)}"
 
     def _saved_split(self) -> float:
         """Fraction of the window width that the Browser's list pane had last time."""

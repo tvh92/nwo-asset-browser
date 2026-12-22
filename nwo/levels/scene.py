@@ -386,6 +386,7 @@ def save_cached_geometry(path, geometry):
 def load_cached_geometry(path):
     """model_geometry's dict from save_cached_geometry, or None if absent or unreadable."""
     import json
+    import os
     import numpy as np
     try:
         with np.load(path, allow_pickle=False) as stored:
@@ -396,6 +397,7 @@ def load_cached_geometry(path):
                 values = array(code)
                 values.frombytes(np.ascontiguousarray(stored[name], dtype).tobytes())
                 geometry[name] = values
+        os.utime(path)   # recency for the cache limit (nwo.app.cache)
     except Exception:
         return None
     return geometry

@@ -19,7 +19,9 @@ Module map:
 | `nwo/app/window.py` | `AssetBrowserApp`: main window, Options window, scan and export wiring |
 | `nwo/app/batch.py` | Model discovery, output verification, `BatchRunner`, `PipelineBatchRunner`, `ExportBatchRunner`, `PipelineIndexScanner` |
 | `nwo/app/theme.py`, `nwo/app/settings.py` | Light and dark palettes (`apply_theme`, `track` for classic Tk widgets), tooltips, UI scale, Tk runtime bootstrap; settings file, project paths, Python/Blender discovery |
-| `nwo/app/browser.py` | Model/Level/Flash UI views, 3D/Textures/Details notebook, model details |
+| `nwo/app/browser.py` | `AssetBrowser`: Model/Level/Flash UI views, 3D/Textures/Details notebook, loading the selected model and its workers |
+| `nwo/app/view_controls.py`, `animation_controls.py`, `saved_review.py` | The parts of `AssetBrowser` (as base classes) for the controls beside the 3D view, the clip list and playback, and saved scenes |
+| `nwo/app/model_details.py`, `clip_list.py` | Without Tk: the Details text and shading rule wording; order, grouping and naming of clips |
 | `nwo/app/gallery.py` | Grid view of the model list: virtualised thumbnail grid, selection and render-queue rules |
 | `nwo/app/thumbnails.py` | Thumbnail cache index, offscreen renderer and its CLI (`python -m nwo.app.thumbnails`) |
 | `nwo/app/catalog.py`, `nwo/app/workers.py` | Read-only result catalog; coalesced background workers and owned-process cleanup |
@@ -315,7 +317,7 @@ The Details tab lists, under each material slot, which rule matched the material
 - **generic reading**: no rule (coloured F0 with gloss alpha);
 - **no material graph**.
 
-The first matching hand rule is tested for precedence, then an eligible native translation replaces its generic/family reading. `nwo.formats.links.rule_coverage` accepts the selected translation receipt; `material_rules` in `nwo/viewer/loader.py` uses the same selector. `rule_text` in `nwo/app/browser.py` provides the wording, and switching Native translation off restores the fallback wording in Details.
+The first matching hand rule is tested for precedence, then an eligible native translation replaces its generic/family reading. `nwo.formats.links.rule_coverage` accepts the selected translation receipt; `material_rules` in `nwo/viewer/loader.py` uses the same selector. `rule_text` in `nwo/app/model_details.py` provides the wording, and switching Native translation off restores the fallback wording in Details.
 
 The model list's **Shading** filter uses the same classification (a model matches when any of its materials has that kind; Exact rules only requires every material to be exact). It reads the links table, built on first use.
 
@@ -659,7 +661,7 @@ clip**, Rift Apart only, a layer with a partner is written over its first partne
 
 **Options...** (in the main window) holds the formats, textures, game DDS, animations (all/none), LOD (a folder whose `export.json` already matches the source and options is kept, not exported again), Python and Blender paths, the Blender Scene (.blend) switch with its group option, backend and clip prefixes, and UI scale. Export choices are saved in the settings file.
 
-**Disk cache** (Options, Advanced) shows the size of the app's cache folder (`.cache`: shader translations, decoded textures, thumbnails, archive indexes, level data). **Clear cache…** deletes all of it after a confirmation: it stops the thumbnail renderer and the translation workers, drops the in-memory copies and deletes on a worker (`nwo.app.cache`); an entry another process holds open is reported and removed next time. Everything is rebuilt when needed; settings are kept.
+**Disk cache** (Options, Advanced) shows the size of the app's cache folder (`.cache`: shader translations, decoded textures, thumbnails, archive indexes, level data). **Clear cache…** deletes all of it after a confirmation: it stops the thumbnail renderer and the translation workers, drops the in-memory copies and deletes on a worker (`nwo.app.cache`); an entry another process holds open is reported and removed next time. Everything is rebuilt when needed; settings are kept. **Cache limit** (10 GB by default; 5, 20, 50 GB or none) covers the whole folder: 20 s after the start and every half hour, `trim_cache` removes the least recently used files on a worker until 90 % of the limit is left. It removes only files made again on a miss (level geometry, light grids, environments, GL programs, translations, decoded textures, Blender images, and the per-version `links_` and `layout_` indexes), none newer than an hour; the asset indexes, thumbnails and extracted assets stay but count.
 
 **Reset to defaults** (bottom of the Options window) puts every option and toggle, the Vertical layout, the 100% UI scale and the window and Browser split back to their first-start values. The game folder, output folder, Python and Blender paths are kept.
 
@@ -692,6 +694,8 @@ For saved Blender scenes the output root can drive an isolated review (`nwo/pipe
 - Review work uses bounded background queues, one owned process, stale-result tokens, cancellation and double-submit guards. Closing the UI cancels its review process; unrelated Blender processes are never stopped.
 - The Blender proof controls are built but not shown in the notebook, and a proof never substitutes for the 3D model.
 - Catalog discovery lists a passed `runs/<run>/variant_assemblies/<name>/assembly_receipt.json` (schema `fusion-source-linked-assembly-cache-v1`, exactly one matching input) under its V1 source identity, labelled "(V1/V5 assembly)"; master and validation hashes are verified on selection.
+
+**Window size:** the smallest window follows the UI scale and the width of the list's tools (about 1000 x 600 at 100 %), never more than the screen. When the toolbar is too narrow for one row, the list's tools move to a second one. The controls beside a viewport take at most 60 % of the width until their divider is dragged. The Options window scrolls on a screen too low for it.
 
 **Queue and cancel:** while an extraction runs, **Add to queue** keeps the selected models with the options as they are at that moment (`_batch_settings`) and lists them below the running ones. **Cancel** stops the running model at its next step, ends its Blender process at once and drops the queued extractions; finished models are kept. A model exported in several looks is deselected only when every one of them was written. The game folder cannot change during an extraction. A folder becomes the source only once its game is recognised; when a scan fails, the folder of the models still listed comes back.
 

@@ -2,7 +2,8 @@
 plays the row the arrow keys stop on, and steps to the previous and next clip."""
 import unittest
 
-from nwo.app.browser import PREVIEW_DELAY_MS, REST_POSE, AssetBrowser, clip_length, step_clip
+from nwo.app.browser import AssetBrowser
+from nwo.app.clip_list import PREVIEW_DELAY_MS, REST_POSE, clip_length, step_clip
 
 MARK = "▶  "
 

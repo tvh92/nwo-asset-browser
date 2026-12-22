@@ -1,7 +1,7 @@
 """Animation picker for a batch export: shown when a model has more clips than the threshold set under Options."""
 from __future__ import annotations
 
-from nwo.app.browser import NOTE_TEXT, PREVIEW_DELAY_MS, STEP_KEYS, clip_length, group_clips, step_clip
+from nwo.app.clip_list import NOTE_TEXT, PREVIEW_DELAY_MS, STEP_KEYS, clip_length, group_clips, step_clip
 from nwo.app.clip_viewer import ClipViewer
 from nwo.app.theme import CHECK_GAP, CHECK_SIZE, _draw_check_box, apply_titlebar, current_palette
 

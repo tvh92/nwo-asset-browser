@@ -295,6 +295,36 @@ class WindowTests(unittest.TestCase):
         states = [self.app._record_status(record, self.out)[0] for record in self.records]
         self.assertEqual(states, ['READY', 'EXPORTED', 'READY'])
 
+    def test_a_narrow_toolbar_moves_the_list_tools_to_their_own_row(self):
+        app = self.app
+        app.asset_type_var.set('Model')
+        app.browser.show_asset_type('Model')
+        for width, row in ((900, 1), (3000, 0), (900, 1)):
+            with patch.object(app.toolbar, 'winfo_width', lambda width=width: width):
+                app._arrange_toolbar()
+            self.assertEqual(int(app.model_tools.grid_info()['row']), row)
+        app.model_tools.grid_remove()   # as for a type without list tools: still hidden after a move
+        with patch.object(app.toolbar, 'winfo_width', lambda: 3000):
+            app._arrange_toolbar()
+        self.assertEqual(app.model_tools.winfo_manager(), '')
+        app.model_tools.grid()
+
+    def test_the_window_and_the_options_fit_a_small_screen(self):
+        app = self.app
+        with patch.object(app.root, 'winfo_screenwidth', lambda: 1366), patch.object(app.root, 'winfo_screenheight', lambda: 768):
+            app._fit_minimum()
+            width, height = app.root.minsize()
+            self.assertLessEqual((width, height), (1366, 688))
+            self.assertGreater(width, app.model_tools.winfo_reqwidth())
+            self.assertEqual(app._default_geometry(), '1346x668')
+            app.options_scroll.request(768 - app.options_footer.winfo_reqheight() - 130)
+        app.options_window.update_idletasks()
+        self.assertLess(app.options_window.winfo_reqheight(), 768 - 100)
+        self.assertGreater(app.options_scroll.inner.winfo_reqheight(), app.options_window.winfo_reqheight())
+        app.options_scroll.request(5000)   # a tall screen shows them all
+        app.options_window.update_idletasks()
+        self.assertGreaterEqual(app.options_window.winfo_reqheight(), app.options_scroll.inner.winfo_reqheight())
+
     def test_the_grid_leaves_the_keyboard_to_a_text_box(self):
         gallery = self.app.browser.gallery
         for kind, taken in (('TEntry', 0), ('TButton', 1)):

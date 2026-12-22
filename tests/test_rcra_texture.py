@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from nwo.app.browser import rule_text
+from nwo.app.model_details import rule_text
 from nwo.games.rcra import material as rmat
 from nwo.games.rcra import texture as rt
 

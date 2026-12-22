@@ -334,7 +334,7 @@ class FacePerformanceTests(unittest.TestCase):
             ra.performance_frames(poses, [0, 1], dict(index=np.full((1, 8), 2), weight=np.full((1, 8), 0.1)))
 
     def test_face_section_of_the_clip_list(self):
-        from nwo.app.browser import face_clips, group_clips
+        from nwo.app.clip_list import face_clips, group_clips
         labels = ['hero_ratchet: Walk', 'ratc_corv: RATC_CORV_001', 'ratc_corv: RATC_CORV_002', 'shot_1']
         animsets = ['characters/hero/hero_ratchet/hero_ratchet.animset', 'localization/ratc/ratc_corv.animset',
                     'cinematics/x/x.cinematic2']
