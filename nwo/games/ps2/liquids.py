@@ -22,8 +22,9 @@ import numpy as np
 from nwo.games.ps2 import effects, gs, world
 
 # {level: the CRC-32 of its program} on the disc of Ratchet & Clank (USA), SCUS-971.99.
-BUILDS = {1: 0x52C1916A, 2: 0x80E4B768, 3: 0xA432B0B6, 5: 0xFC6103B6, 7: 0x481229D5, 8: 0x15FBA582, 9: 0xD32291F2,
-          11: 0xEC566235, 12: 0x4DD2876F, 13: 0x6BF0BEB8, 14: 0x07362F9E, 15: 0xEA528C7A, 16: 0x9D461233}
+BUILDS = {0: 0x701FC3B2, 1: 0x52C1916A, 2: 0x80E4B768, 3: 0xA432B0B6, 4: 0x3EBF3E57, 5: 0xFC6103B6, 6: 0xF30A4806, 7: 0x481229D5,
+          8: 0x15FBA582, 9: 0xD32291F2, 10: 0xE9369B1D, 11: 0xEC566235, 12: 0x4DD2876F, 13: 0x6BF0BEB8, 14: 0x07362F9E,
+          15: 0xEA528C7A, 16: 0x9D461233, 17: 0x729F7300, 18: 0x9624D452}
 EFFECT_TABLE, EFFECT_BANK = 0x58, 0x68   # core index: the effect textures and where their pictures start in the core
 PARTICLE_LISTS, HEIGHT_MAP = 0x6C, 0xA4  # core index: the pictures each kind of particle takes; the height map for the weather
 PVARS, PVAR_DATA, PVAR_INDEX = 0x54, 0x58, 0x58          # the gameplay file's object settings, and which of them an object has
