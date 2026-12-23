@@ -157,6 +157,7 @@ class Effects:
         self.names, self.sheet_name, self.buffers, self.at = {}, 0, {}, 0
         self.made, self.stepped = [], None    # the computed effects, and the level time they stand at
         self.objects = {}        # model path -> [per frame: the instances' (n, 16) rows]
+        self.groups = {}         # model path -> what computes them, or None
 
     def add(self, message):
         kind = message[0]
@@ -200,9 +201,11 @@ class Effects:
                 (particles if weather else surfaces).append(in_rows(effect.frame(eye, forward)))
         return surfaces, particles
 
-    def set_objects(self, view, path, rows):
+    def set_objects(self, view, path, rows, group=None):
         """``rows``: per frame the matrices of the instances of model ``path``, their fourth number the row of their light, their
-        eighth their alpha and their twelfth 1 for one that adds to the picture."""
+        eighth their alpha and their twelfth 1 for one that adds to the picture. ``group``: gives them at any time instead, by
+        ``rows(seconds, eye)``."""
+        self.groups[path] = group
         self.objects[path] = [np.ascontiguousarray(r, np.float32).reshape(-1, 16) for r in rows]
 
     def refresh(self, view):
@@ -225,6 +228,9 @@ class Effects:
                 model["groups_for"], model["groups_version"] = view.zone_state(model), -name.value
                 view._draw_list = None
             rows = frames[self.at % len(frames)] if shown and frames else ()
+            if len(rows) and self.groups[path] is not None:
+                eye = view._eye
+                rows = np.ascontiguousarray(self.groups[path].rows(view.game_time(), np.array([-eye[1], eye[0], eye[2]], np.float64)))
             view._cull_counts[self.buffers[path]] = len(rows)
             if len(rows):
                 ext["glBindBuffer"](view.GL_ARRAY_BUFFER, self.buffers[path])

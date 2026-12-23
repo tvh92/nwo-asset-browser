@@ -99,7 +99,7 @@ class Pictures:
 
 
 def objects(gameplay):
-    """[dict(number, position, rotation, scale, colour, group, settings)] of the objects a level places, in the table's order;
+    """[dict(number, position, rotation, scale, colour, select, group, settings)] of the objects a level places, in the table's order;
     ``settings``: the bytes its class reads."""
     word, size, number, position, colour = world._MOBYS['rac1']
     table, data = (struct.unpack_from('<i', gameplay, at)[0] for at in (PVARS, PVAR_DATA))
@@ -113,7 +113,8 @@ def objects(gameplay):
         place = struct.unpack_from('<6f', row, position)
         found.append(dict(number=struct.unpack_from('<i', row, number)[0], scale=struct.unpack_from('<f', row, number + 4)[0],
                           position=place[:3], rotation=place[3:], settings=own, group=struct.unpack_from('<i', row, GROUP)[0],
-                          colour=tuple(value & 0xFF for value in struct.unpack_from('<3i', row, colour))))
+                          colour=tuple(value & 0xFF for value in struct.unpack_from('<3i', row, colour)),
+                          select=world.moby_select(struct.unpack_from('<i', row, colour + 12)[0])))
     return found
 
 

@@ -17,7 +17,7 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import anim, effects, liquids, moby, moby_motion, spawned, world
+from nwo.games.ps2 import effects, liquids, spawned, world
 
 TICK = effects.TICK
 KEEP = 0x60                                      # the alpha from which these are written to the depth buffer
@@ -89,6 +89,7 @@ class Glows:
     """All parts of a level as one effect of ``effects``' kind."""
 
     clock = None                  # the viewer's level time in seconds, which the placed characters move by
+    hidden = frozenset()          # classes whose own effects are not drawn, for leaving characters and crates out
 
     def __init__(self, parts):
         self.parts = parts
@@ -99,9 +100,10 @@ class Glows:
 
     def frame(self, eye, forward):
         eye, forward = np.asarray(eye, np.float64), np.asarray(forward, np.float64)
-        for part in self.parts:
+        shown = [part for part in self.parts if not self.hidden.intersection(part.owners)]
+        for part in shown:
             part.clock = part.time * TICK if self.clock is None else self.clock
-        found = [batch for part in self.parts for batch in part.batches(eye, forward) if len(batch[0])]
+        found = [batch for part in shown for batch in part.batches(eye, forward) if len(batch[0])]
         if not found:
             return effects.surface(np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 4), np.uint8), [])
         runs, first = [], 0
@@ -116,7 +118,7 @@ class Glows:
 
 
 class Part:
-    time, clock = 0, 0.0
+    time, clock, owners = 0, 0.0, ()     # ``owners``: the classes of the characters or crates it belongs to
 
     def step(self, ticks, _eye, _forward):
         self.time += ticks
@@ -425,6 +427,8 @@ class Vendors(Part):
 
 class Balls(Part):
     """shared/pickups/nanotech_ball.c: the balls in the nanotech crates."""
+
+    owners = (501,)
 
     BOB, SWING, SIZE, HALO = 0.06, math.radians(2.0), 0.3, 1.125
 
@@ -1005,7 +1009,7 @@ def searchlights(r):
     if not things or r.number not in SEARCHLIGHTS:
         return {}
     function, at = SEARCHLIGHTS[r.number]
-    places = Joints(r, things, 0)(0.0)
+    places = spawned.Joints(r, things, 0)(0.0)
     return {function: [Searchlights(places, np.array([thing['rotation'][2] for thing in things]), r.vectors(at + 0x20, 4), r.vectors(at + 0x60, 4),
                                     r.places(at, 4), (rgba(0x40807070), rgba(0x804040)), r.picture(0x13))]}
 
@@ -1037,19 +1041,12 @@ def fires(r):
     return {function: [Fires(found, tables)]} if found else {}
 
 
-PATHS = 0x70                             # the gameplay file's paths
-
-
 def lightning(r):
     """l14/mobys/path_lightning_controller.c, class 684."""
     things = r.objects(684) if r.number == 14 else []
     if not things:
         return {}
-    start = struct.unpack_from('<i', r.gameplay, PATHS)[0]
-    index, data = struct.unpack_from('<i', things[0]['settings'])[0], start + struct.unpack_from('<i', r.gameplay, start + 4)[0]
-    at = data + struct.unpack_from('<i', r.gameplay, start + 16 + index * 4)[0]
-    count = struct.unpack_from('<i', r.gameplay, at)[0]
-    path = np.frombuffer(r.gameplay, '<f4', count * 4, at + 16).reshape(-1, 4)[:, :3].astype(np.float64)
+    path = spawned.path(r.gameplay, struct.unpack_from('<i', things[0]['settings'])[0])
     return {0x2EDC18: [Lightning(path, (r.picture(0x2D), r.picture(0x2C)), (rgba(0x7F7F7F), rgba(0x7F4040)))]}
 
 
@@ -1059,61 +1056,9 @@ def ship(r):
     if not things:
         return {}
     faces = r.array(0x1DEE10, '<i2', 74 * 12).reshape(74, 4, 3).astype(int)
-    frames = [Joints(r, [thing], 0).frames(0.0)[0] for thing in things]
+    frames = [spawned.Joints(r, [thing], 0).frames(0.0)[0] for thing in things]
     return {0x2D19B0: [Glass((r.vectors(0x1DE7B0, 102), r.vectors(0x1DF9A0, 102), faces, None, None, None), frames, r.picture(0x15), BLENDED,
                              rgba(0x50807060))]}
-
-
-POINTS = 0x1C                            # a class's points: a count and an offset each to (u16 joints, u16, the joints down to it)
-
-
-def point_joint(blob, point):
-    """The joint a point of a class sits on."""
-    at = struct.unpack_from('<i', blob, POINTS)[0]
-    if at <= 0 or not 0 <= point < struct.unpack_from('<i', blob, at)[0]:
-        raise ValueError(f'the class has no point {point}')
-    at = struct.unpack_from('<i', blob, at + 4 + point * 4)[0]
-    return blob[at + 3 + struct.unpack_from('<H', blob, at)[0]]
-
-
-class Joints:
-    """Where a point of objects of one class is as they move: the sequence the viewer shows them in (``moby_motion``), at its
-    clock."""
-
-    def __init__(self, r, things, point):
-        number, level = things[0]['number'], r.level
-        start = next(row[1] for row in level.classes('moby') if row[0] == number)
-        blob = level.block(start)
-        skeleton, joint = moby.skeleton(blob, level.game), point_joint(blob, point)
-        self.matrices = np.stack([columns(thing, thing['scale']) for thing in things])
-        self.rate, offsets = 0.0, dict(anim.sequence_offsets(blob))
-        if offsets:
-            slot, whose = moby_motion.choice(level.game, number, sorted(offsets), True)
-            keys = anim.read(blob, offsets[slot], len(skeleton['joints']), level.game, skeleton['inherits'])
-            rig = anim.rig(skeleton, anim.own_joints(keys, skeleton['joints']))
-            fps, q, t, s = anim.pose(keys, rig)
-            frames = anim.worlds(q, t, s, [j['parent'] for j in rig['joints']])[:, joint]
-            if whose == moby_motion.ASSUMED and not moby_motion.closes(keys, skeleton['scale'] / moby.UNITS):
-                frames = frames[:1]
-            self.rate = fps
-        else:
-            frames = skeleton['binds'][None, joint]
-        back = np.argsort(moby.AXES)                         # from the viewer's axes to the games', a row an axis
-        self.turns, self.places = frames[:, :3, :3][:, back][:, :, back].transpose(0, 2, 1), frames[:, :3, 3][:, back]
-
-    def _now(self, values, clock):
-        at = clock * self.rate % len(values)
-        first = int(at)
-        return values[first] + (values[(first + 1) % len(values)] - values[first]) * (at - first)
-
-    def __call__(self, clock):
-        """The joint's (n, 3) places."""
-        return self._now(self.places, clock) @ self.matrices[:, :3, :3] + self.matrices[:, 3, :3]
-
-    def frames(self, clock):
-        """Its (n, 4, 3) matrices, their axes one long."""
-        turn = unit(self._now(self.turns, clock) @ self.matrices[:, :3, :3])
-        return np.concatenate([turn, self(clock)[:, None]], 1)
 
 
 MAKERS = (mirrors, ripples, panes, lifts, fields, containers, beams, sparks, belts, ribbons, lasers, backdrop, vendors, balls, lamps,
