@@ -647,12 +647,10 @@ class Lightning(Part):
         """How wide it is at a share of the way down."""
         return self.WIDE + (self.THIN - self.WIDE) * (2 * share - share ** 2)
 
-    def _ribbon(self, points, widths, alphas, way, eye):
+    def _ribbon(self, points, sides, alphas):
         """The two lights along ``points``."""
-        ahead = unit(eye - points)
-        side = np.cross(ahead, way) * widths[:, None]
         for wide, texture, colour, share in ((1.0, self.textures[0], self.colours[0], 1), (self.GLOW, self.textures[1], self.colours[1], 2)):
-            one, two = points + side * wide, points - side * wide
+            one, two = points + sides * wide, points - sides * wide
             tint = np.empty((len(points), 4), np.uint8)
             tint[:, :3], tint[:, 3] = colour[:3], alphas // share
             yield quads(np.stack([one[:-1], two[:-1], one[1:], two[1:]], 1), SPRITE_UVS,
@@ -669,14 +667,15 @@ class Lightning(Part):
         placed[-1] = self.end
         placed[0] = placed[1]
         rows = np.maximum(np.arange(self.POINTS) - 1, 0)
-        yield from self._ribbon(placed, self._narrow(rows / self.POINTS), alphas, way, eye)
+        alphas[-1] = 0
+        yield from self._ribbon(placed, np.cross(unit(eye - placed), way) * self._narrow(rows / self.POINTS)[:, None], alphas)
         for start, steps in self.branches:
             points = np.concatenate([self.points[start][None], self.points[start] + steps]) @ frame + self.top
             age = np.minimum(self.ages[start:start + 1].repeat(self.BRANCH), self.GROW)
             age[1:] = self.ages[start + 1:start + self.BRANCH]
             shown = np.clip(age * 255 // self.GROW - self.fade, 0, 255)
             widths = self._narrow(start / self.POINTS) * 0.75 * 0.95 ** np.maximum(np.arange(self.BRANCH) - 1, 0)
-            yield from self._ribbon(points[:-1], widths, shown, way, eye)
+            yield from self._ribbon(points[:-1], frame[2] * widths[:, None], shown)     # the branches do not turn to the camera
 
 
 # -- what the parts are made of, read from the disc ----------------------------------------------------------
