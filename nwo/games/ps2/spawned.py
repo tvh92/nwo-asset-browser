@@ -430,6 +430,7 @@ class Fronts(Group):
     def __init__(self, parts, makers):
         self.parts, self.sizes = parts, [maker['scale'] for maker in makers]
         super().__init__(1264, self.at(0.0, None)[0], makers)
+        self.paces = np.ones(len(makers))
 
     def at(self, clock, _eye):
         found = np.stack([matrix(*self.parts.front(k, clock)) for k in range(len(self.sizes))])
@@ -491,60 +492,141 @@ class Drips(Group):
         return self._matrices(), np.ones(self.MOST)
 
 
+class Flight:
+    """l08/mobys/gunship.c, shrub.c and heavy_gunship.c: a ship that goes round its path from the start of the level on, always
+    straight for the next point until it is near it. ``turning``: (acceleration, top speed) in degrees a second for one that turns
+    with a weight of its own; the others turn over the length of a leg."""
+
+    NEAR = 0.5
+
+    def __init__(self, way, speed, turning=None):
+        step, place, point = speed / 60, np.array(way[0]), 0
+        places, yaws, laps = [place[None]], [], []
+        heading = lambda a, b: math.atan2(b[1] - a[1], b[0] - a[0])
+        yaw, turn = heading(way[0], way[1]), 0.0
+        yaws.append([yaw])
+        for _lap in range(2):                                  # the second starts as every later one does
+            laps.append(sum(map(len, places)))
+            for _leg in range(len(way)):
+                goal, after = way[(point + 1) % len(way)], way[(point + 2) % len(way)]
+                far = np.linalg.norm(goal - place)
+                ticks = max(math.ceil((far - self.NEAR) / step + 1e-9), 0) + 1
+                gone = np.minimum(np.arange(1, ticks + 1) * step, far)
+                leg = place + (goal - place) * (gone / max(far, 1e-9))[:, None]
+                if turning is None:
+                    this, then = heading(way[point], goal), heading(goal, after)
+                    left = (far - np.concatenate([[0.0], gone[:-1]])) / np.linalg.norm(goal - way[point])
+                    yaws.append(then + wrapped(this - then) * left)
+                else:
+                    most, brake, found = math.radians(turning[1]) / 60, math.radians(turning[0]) / 3600, []
+                    for x, y in np.concatenate([place[None], leg[:-1]])[:, :2].tolist():
+                        yaw, turn = approach(yaw, turn, math.atan2(goal[1] - y, goal[0] - x), brake, most)
+                        found.append(yaw)
+                    yaws.append(found)
+                places.append(leg)
+                place, point = leg[-1], (point + 1) % len(way)
+        self.places, self.yaws, self.lap = np.concatenate(places), np.concatenate(yaws), laps[1]
+
+    def at(self, clock):
+        """(place, yaw)."""
+        tick, count = max(clock, 0.0) * 60, len(self.places)
+        if tick >= count - 1:
+            tick = self.lap + (tick - self.lap) % (count - 1 - self.lap)
+        first, share = int(tick), tick % 1.0
+        place = self.places[first] + (self.places[first + 1] - self.places[first]) * share
+        return place, self.yaws[first] + wrapped(self.yaws[first + 1] - self.yaws[first]) * share
+
+
+def wrapped(angle):
+    return (angle + math.pi) % math.tau - math.pi
+
+
+def approach(angle, speed, target, weight, most):
+    """math/interpolation/advance_accelerated_scalar.c for an angle: one tick of (angle, speed) toward ``target``."""
+    far, toward = wrapped(target - angle), lambda value, goal, step: min(value + step, goal) if value < goal else max(value - step, goal)
+    if speed * far < 0 or far == 0:
+        speed = toward(speed, 0.0, weight)
+        return angle + speed, speed
+    stop = speed * speed / weight / 2
+    if abs(far) < stop:
+        speed = toward(speed, 0.0, weight if stop < abs(far) + abs(speed) else weight * 1.1)
+    else:
+        speed = toward(speed, math.copysign(min(math.sqrt(2 * weight * abs(far)), most), far), weight)
+    return angle + (speed if abs(speed) < abs(far) else far), speed
+
+
+RINGS = lambda first, on: {first + k: (443, on, 0, k + 2, False) for k in range(8)}
+
+
 class Gunship:
-    """l08/mobys/gunship.c: the parts of the gunship. Three of them turn, and carry the rest. The one with the gun looks at the
-    camera, which stands for Ratchet."""
+    """l08/mobys/gunship.c, shrub.c, heavy_gunship.c: a flying gunship and its parts. Some of them turn, and carry the rest. The big
+    one's gun looks at the camera, which stands for Ratchet."""
 
     SPIN = math.radians(30.0)
-    # (class, the part it hangs on, its own point, that part's point, mirrored); part 0 is the ship.
-    LINKS = {3: (449, 0, 0, 2, False), 1: (450, 0, 0, 3, False), 2: (450, 0, 0, 4, True), 7: (448, 0, 0, 0, False), 8: (448, 0, 1, 1, False),
-             9: (448, 8, 1, 0, False), 5: (445, 9, 0, 0, False), 6: (442, 7, 1, 1, False), 4: (441, 6, 0, 0, False),
-             **{first + k: (443, on, 0, k + 2, False) for first, on in ((10, 7), (18, 8), (26, 9)) for k in range(8)}}
-    TURNS = {7: 1, 8: -1, 9: 1}
+    # {class: {part: (class, the part it hangs on, its own point, that part's point, mirrored)}}; part 0 is the ship.
+    LINKS = {
+        444: {3: (449, 0, 0, 2, False), 1: (450, 0, 0, 3, False), 2: (450, 0, 0, 4, True), 7: (448, 0, 0, 0, False), 8: (448, 0, 1, 1, False),
+              9: (448, 8, 1, 0, False), 5: (445, 9, 0, 0, False), 6: (442, 7, 1, 1, False), 4: (441, 6, 0, 0, False),
+              **RINGS(10, 7), **RINGS(18, 8), **RINGS(26, 9)},
+        462: {3: (448, 0, 1, 0, False), 1: (445, 0, 0, 2, False), 2: (442, 0, 1, 1, False), 4: (441, 2, 0, 0, False), **RINGS(5, 3)},
+        463: {3: (448, 0, 0, 0, False), 1: (445, 0, 0, 2, False), 2: (442, 3, 1, 1, False), 4: (441, 2, 0, 0, False),
+              5: (464, 0, 0, 1, False), 6: (464, 0, 0, 1, True), 7: (465, 2, 0, 0, False), 8: (465, 2, 0, 0, True), **RINGS(9, 3)}}
+    TURNS = {444: {7: 1, 8: -1, 9: 1}, 462: {3: 1}, 463: {3: 1}}
+    SIZES = {462: {1: 0.75}, 463: {1: 0.75}}
+    LOOKS = {444: 3}
+    FLIGHTS = {444: (0x161C38, 0x161C44), 462: (0x161D24, None), 463: (0x161D34, None)}   # its speed, and how it turns
 
     def __init__(self, r, ship):
-        points = {(number, point) for number, _on, point, _at, _m in self.LINKS.values()}
-        points |= {(ship['number'] if on == 0 else self.LINKS[on][0], at) for _n, on, _p, at, _m in self.LINKS.values()}
-        self.local, zero = {}, dict(position=(0, 0, 0), rotation=(0, 0, 0), settings=b'')
-        for number, point in points:
-            self.local[number, point] = Joints(r, [dict(zero, number=number, scale=ship['scale'] if number == ship['number'] else 1.0)], point)(0.0)[0]
-        self.ship = ship
-        self.clock, self.found = None, None
+        number = self.number = ship['number']
+        self.links, self.turns, self.sizes = self.LINKS[number], self.TURNS[number], self.SIZES.get(number, {})
+        speed, turning = self.FLIGHTS[number]
+        self.flight = Flight(path(r.gameplay, struct.unpack_from('<i', ship['settings'], 0x44)[0]), float(r.array(speed, '<f4', 1)[0]),
+                             None if turning is None else r.array(turning, '<f4', 2).tolist())
+        points = {(link[0], link[2]) for link in self.links.values()}
+        points |= {(number if link[1] == 0 else self.links[link[1]][0], link[3]) for link in self.links.values()}
+        zero = dict(position=(0, 0, 0), rotation=(0, 0, 0), settings=b'')
+        self.local = {(own_number, point): Joints(r, [dict(zero, number=own_number, scale=ship['scale'] if own_number == number else 1.0)],
+                                                  point)(0.0)[0] for own_number, point in points}
+        self.ship, self.clock, self.found = ship, None, None
 
     def parts(self, clock, eye):
-        """{part: its (4, 3) matrix}."""
-        if self.found and self.clock == (clock, *(() if eye is None else eye)):
+        """{part: its (4, 3) matrix}, the ship itself among them."""
+        key = clock, *(() if eye is None else eye)
+        if self.found and self.clock == key:
             return self.found
-        yaw, found, turned = self.ship['rotation'][2], {0: own(self.ship)}, {}
-        for part, (number, on, point, at, mirrored) in self.LINKS.items():
+        place, yaw = self.flight.at(clock)
+        found, turned = {0: matrix(place, (0.0, 0.0, yaw), self.ship['scale'])}, {}
+        for part, (number, on, point, at, mirrored) in self.links.items():
             holder = found[on]
-            holding = self.local[self.ship['number'] if on == 0 else self.LINKS[on][0], at] @ holder[:3] + holder[3]
+            holding = self.local[self.number if on == 0 else self.links[on][0], at] @ unit(holder[:3]) + holder[3]
             turn = (0.0, 0.0, yaw)
-            if part in self.TURNS:
-                turn = (self.TURNS[part] * self.SPIN * clock, 0.0, yaw)
-            elif part == 3 and eye is not None:
+            if part in self.turns:
+                turn = (self.turns[part] * self.SPIN * clock, 0.0, yaw)
+            elif part == self.LOOKS.get(self.number) and eye is not None:
                 turn = (0.0, 0.0, math.atan2(eye[1] - holding[1], eye[0] - holding[0]))
             if (turn, mirrored) not in turned:
                 turned[turn, mirrored] = matrix((0, 0, 0), turn, mirrored=mirrored)
             frame = turned[turn, mirrored].copy()
+            frame[:3] *= self.sizes.get(part, 1.0)
             frame[3] = holding - self.local[number, point] @ frame[:3]
             found[part] = frame
-        self.clock, self.found = (clock, *(() if eye is None else eye)), found
+        self.clock, self.found = key, found
         return found
 
 
 class Parts(Group):
-    """The gunship's parts of one class."""
+    """The gunships' parts of one class, or the ships themselves."""
 
     moves = True
 
-    def __init__(self, number, gunship):
-        self.gunship, self.which = gunship, [part for part, link in gunship.LINKS.items() if link[0] == number]
-        super().__init__(number, self.at(0.0, None)[0], [gunship.ship])
+    def __init__(self, number, ships):
+        self.which = [(ship, part) for ship in ships for part in (0, *ship.links) if (ship.links[part][0] if part else ship.number) == number]
+        super().__init__(number, self.at(0.0, None)[0])
+        self.colours, self.selects = ([ship.ship[key] for ship, _part in self.which] for key in ('colour', 'select'))
+        self.paces = np.ones(len(self.which)) if number in Gunship.LINKS else None
 
     def at(self, clock, eye):
-        parts = self.gunship.parts(clock, eye)
-        return np.stack([parts[k] for k in self.which]), np.ones(len(self.which))
+        return np.stack([ship.parts(clock, eye)[part] for ship, part in self.which]), np.ones(len(self.which))
 
 
 # -- what each level makes --------------------------------------------------------------------------------
@@ -721,12 +803,18 @@ def movers(r):
     return [Movers(898, [path(r.gameplay, struct.unpack_from('<i', thing['settings'])[0]) for thing in things], things)] if things else []
 
 
-def gunship(r):
-    things = r.objects(444) if r.number == 8 else []
-    if not things:
+def gunships(r):
+    ships = [Gunship(r, thing) for thing in r.objects(*Gunship.LINKS)] if r.number == 8 else []
+    return [Parts(number, ships) for number in sorted({ship.number for ship in ships} | {link[0] for ship in ships for link in ship.links.values()})]
+
+
+def cannon(r):
+    """l08/mobys/batalia_cannon.c: the guns and the mount of the cannon nobody sits in."""
+    if r.number != 8:
         return []
-    ship = Gunship(r, things[0])
-    return [Parts(number, ship) for number in sorted({link[0] for link in ship.LINKS.values()})]
+    offsets = np.stack([r.array(at, '<f4', 3) for at in (0x161B10, 0x161B20, 0x161BF0)])
+    hung = lambda thing, which: [np.vstack([own(thing)[:3], own(thing)[3] + offsets[k] @ own(thing)[:3]]) for k in which]
+    return still(566, r.objects(440), lambda thing: hung(thing, (0, 1))) + still(1808, r.objects(440), lambda thing: hung(thing, (2,)))
 
 
 def swarms(r):
@@ -754,11 +842,11 @@ def tankers(r):
 
 def replaced(level):
     """The classes of placed objects that a group here draws instead, where it takes them."""
-    return frozenset({1264}) if liquids.supported(level) and level.number == 11 else frozenset()
+    return frozenset({8: Gunship.LINKS, 11: (1264,)}.get(level.number, ()) if liquids.supported(level) else ())
 
 
 MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
-          gunship, swarms, asteroids, tankers)
+          gunships, cannon, swarms, asteroids, tankers)
 
 
 def made(level, reader):
