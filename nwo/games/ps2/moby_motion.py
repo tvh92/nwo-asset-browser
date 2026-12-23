@@ -22,9 +22,12 @@ from nwo.games.ps2 import anim, moby
 
 CLASS_TABLE = 3        # the level program's fourth record, lvl.vtbl: a class number, its update function and a table each
 MOST_FRAMES = 240      # sampled frames of a clip; a longer one is sampled more thinly
+TURN_KEYS, MOST_TURNING = 24, 480   # sampled frames a round of a joint that turns, and of the whole clip then
+LONGEST_TURNING = 30.0   # seconds of such a clip
 STILL = 1e-4           # a clip that moves no joint by more is a pose
 JUMP, TURN, MOVE = 2.5, 30.0, 0.5   # see ``closes``: times the largest step, degrees, model units
 GAME, CODE, ASSUMED, HELD = 'class without code', "its code's start", 'assumed', 'held: it does not run back into its start'
+TURNED = 'assumed, and turned by its code'
 KEEPS = {'rac1': frozenset((
     35, 38, 90, 99, 233, 326, 336, 417, 447, 466, 480, 485, 488, 490, 493, 494, 495, 712, 726, 750, 758, 774, 795, 816, 835, 851, 890,
     903, 924, 998, 1012, 1110, 1172, 1190, 1259, 1283, 1377, 1410, 1455, 1474))}
@@ -116,9 +119,46 @@ class Pose:
         return '' if not self.whose else f' · seq_{self.slot:02d} ({self.whose})'
 
 
-def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True):
+def turning(fps, q, t, s, turns):
+    """``anim.pose``'s keys with joints that the class's code turns on top of its sequence. ``turns``: [(joint, axis in the games'
+    axes, radians a second)]. The sequence repeats until each has come round nearly whole times, and its speed gives the rest."""
+    count, rates = len(q), [abs(rate) for _joint, _axis, rate in turns]
+    seconds = count / fps if count > 1 else 2 * np.pi / rates[0]
+    longest = max(1, round(LONGEST_TURNING / seconds))
+
+    def off(laps):
+        """The largest share by which the clip's length changes a joint's speed."""
+        turned = [rate * seconds * laps / 2 / np.pi for rate in rates]
+        return max(abs(max(1, round(whole)) / whole - 1) for whole in turned)
+    laps = next((n for n in range(1, longest + 1) if off(n) < 0.03), None) or min(range(1, longest + 1), key=off)
+    seconds *= laps
+    rounds = [max(1, round(rate * seconds / 2 / np.pi)) for rate in rates]
+    keys = min(max(count * laps if count > 1 else 1, TURN_KEYS * max(rounds)), MOST_TURNING)
+    at = np.arange(keys) * laps * count / keys
+    first, share = at.astype(int), (at - at.astype(int))[:, None, None]
+    first, after = first % count, (first + 1) % count
+    near = np.where((q[first] * q[after]).sum(-1, keepdims=True) < 0, -q[after], q[after])
+    q = q[first] * (1 - share) + near * share
+    q /= np.linalg.norm(q, axis=-1, keepdims=True)
+    t, s = (v[first] * (1 - share) + v[after] * share for v in (t, s))
+    for (joint, axis, rate), whole in zip(turns, rounds):
+        angle = np.arange(keys) / keys * whole * np.pi * np.sign(rate)
+        turn = np.zeros((keys, 4))
+        turn[:, list(moby.AXES).index(axis)], turn[:, 3] = np.sin(angle), np.cos(angle)
+        q[:, joint] = _product(q[:, joint], turn)
+    return keys / seconds, q, t, s
+
+
+def _product(a, b):
+    """Of quaternions (n, 4), xyzw."""
+    (ax, ay, az, aw), (bx, by, bz, bw) = a.T, b.T
+    return np.stack([aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+                     aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz], -1)
+
+
+def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True, turns=()):
     """The ``Pose`` of a class. ``sequence``: (data, offset, slot) of one kept outside the class (Ratchet's). ``moving``
-    False: only its first key."""
+    False: only its first key. ``turns``: what ``turning`` adds."""
     from nwo.games.ps2 import hooks
     out, skeleton = Pose(parts), moby.skeleton(blob, game)
     out.sphere = sphere(blob, moby.SPHERE, moby.header(blob)['scale'])
@@ -138,6 +178,11 @@ def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True):
     fps, q, t, s = anim.pose(keys, rig)
     if not moving:
         q, t, s = q[:1], t[:1], s[:1]
+    if turns:
+        if not moving or out.whose == ASSUMED and not closes(keys, skeleton['scale'] / moby.UNITS):
+            q, t, s = q[:1], t[:1], s[:1]
+        fps, q, t, s = turning(fps, q, t, s, turns)
+        out.whose = out.whose if out.whose != ASSUMED else TURNED
     skin = anim.worlds(q, t, s, [j['parent'] for j in rig['joints']]) @ rig['inverse_binds']
     if not np.isfinite(skin).all():
         raise ValueError('its pose is not finite')
@@ -153,7 +198,7 @@ def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True):
     numbers = np.zeros(len(rig['joints']), np.int64)
     numbers[used] = np.arange(len(used))
     out.bind = [dict(part, joints=np.where(part['weights'] > 0, numbers[part['joints']], 0)) for part in parts]
-    out.clip = thinned(skin)
+    out.clip = thinned(skin, MOST_TURNING if turns else MOST_FRAMES)
     out.rate = len(out.clip) * fps / len(skin)
     return out
 

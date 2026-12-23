@@ -98,6 +98,18 @@ class PoseTests(unittest.TestCase):
         self.assertEqual((look.clip, look.note()), (None, ''))
         self.assertAlmostEqual(abs(look.parts[0]['positions'][1, 0]), 2 * np.cos(np.radians(40)))
 
+    def test_a_joint_that_the_code_turns_goes_round_over_the_sequence(self):
+        look = self.pose([0, 0], turns=((1, 2, np.pi),))      # half a turn a second
+        self.assertAlmostEqual(len(look.clip) / look.rate, 2.0, delta=0.1)
+        angles = np.unwrap(np.arctan2(look.clip[:, 0, 0, 2], look.clip[:, 0, 0, 0]))
+        self.assertAlmostEqual(abs(angles[-1] - angles[0]), 2 * np.pi * (1 - 1 / len(angles)), places=5)
+        self.assertEqual(look.whose, moby_motion.TURNED)
+        self.assertEqual(self.pose([0, 0], turns=((1, 2, np.pi),), moving=False).slot, 3)
+
+    def test_a_one_way_sequence_holds_still_under_a_joint_that_turns(self):
+        look = self.pose([0, 10, 20, 30, 40], turns=((1, 2, np.pi),))
+        self.assertAlmostEqual(len(look.clip) / look.rate, 2.0)
+
     def test_a_body_is_shown_with_its_metal_layer_and_without_its_bangles(self):
         found = [dict(self.part, role=role) for role in ('body', 'low', 'metal', 'bangle')]
         asset = mock.Mock(blob=b'', packets=None)

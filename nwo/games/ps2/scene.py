@@ -323,7 +323,8 @@ class _Loader:
         level, hero = self.source.level(self.number), None
         if number == 0:
             hero = next(((level.block(at), 0, slot) for slot, at in level.hero_sequences()), None)
-        return dict(number=number, code=codes is None or number in codes, sequence=hero)
+        return dict(number=number, code=codes is None or number in codes, sequence=hero,
+                    turns=ambient.TURNS.get(number, ()) if ambient.supported(level) else ())
 
     def mobys(self, placed, names):
         rows, reasons, drawn, codes = self.rows('moby'), Counter(), 0, None

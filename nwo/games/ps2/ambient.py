@@ -763,6 +763,11 @@ def grill_door(room, o):
     return put(o, rotation=(*o['rotation'][:2], o['rotation'][2] + (-1 if _numbers(o, 'i', 0)[0] else 1) * math.pi / 2))
 
 
+def vendor_orb(room, o):
+    """shared/vendor/vendor_orb.c."""
+    return spins(o, math.pi / 4)
+
+
 def turning_platform(room, o):
     """l02/mobys/platform.c."""
     return spins(o, 0.08726646)
@@ -1025,6 +1030,62 @@ def path_mover(room, o):
     return Still(tuple(room.path(index)[0 if o['settings'][0xA0] else -1, :3]), o['rotation'], o['scale'])
 
 
+def along_axis(o, axis, by, **more):
+    """The object ``by`` units along one of its own axes."""
+    return put(o, *(_columns(dict(o, scale=1.0))[axis, :3] * by), **more)
+
+
+def round_door(room, o):
+    """shared/props/group_rotator.c: the hub of a round door."""
+    return along_axis(o, 2, 3.109)
+
+
+def swinging_vent(room, o):
+    """l06/mobys/toxic_gas_vent.c. Those that do not swing blow by turns; they stand still, and so does the group that
+    l06/mobys/countdown_sequence.c holds until its countdown runs."""
+    swings, amplitude, period, begin = _numbers(o, 'i3f', 0x60)
+    if not swings or any(o['group'] == _numbers(c, 'i', 0)[0] for c in room.objects if c['number'] == 1108):
+        return None
+
+    def place(times):
+        rotations = np.repeat(np.array([o['rotation']], np.float64), len(times), 0)
+        rotations[:, 2] += math.radians(amplitude) * np.sin(math.radians(begin) + times / period * TURN)
+        return np.repeat(np.array([o['position']], np.float64), len(times), 0), rotations, o['scale']
+    return Moves(period, place)
+
+
+def beam_barrier(room, o):
+    """l06/mobys/beam_barrier.c. Its beams are not shown."""
+    return spins(dict(o, scale=1.75), math.radians(5), axis=0)
+
+
+def warship_piece(room, o):
+    """l06/mobys/breakaway_piece.c: the pieces of the warship bob together, by 3 units in ten seconds."""
+    def place(times):
+        positions = np.repeat(np.array([o['position']], np.float64), len(times), 0)
+        positions[:, 2] += 3 * np.sin(times / 10 * TURN)
+        return positions, np.repeat(np.array([o['rotation']], np.float64), len(times), 0), o['scale']
+    return Moves(10.0, place)
+
+
+def split_door(room, o):
+    """l06/mobys/split_door.c: one half of an open door."""
+    box, mode = _numbers(o, '2i', 0)
+    return along_axis(o, 2, 2.0) if box < 0 and mode == 0 else None
+
+
+def ring_elevator(room, o):
+    """l06/mobys/elevator.c: waits at the top of the box it names."""
+    matrix, _into, _rotation = room.box(_numbers(o, 'i', 0x78)[0])
+    return Still((*o['position'][:2], matrix[3, 2] + matrix[2, 2]), o['rotation'], 1.1)
+
+
+def pressed_button(room, o):
+    """l06/mobys/red_button.c: leans until it is used."""
+    x, y, z = o['rotation']
+    return put(o, rotation=(x - math.pi / 4, y, z))
+
+
 RULES = {
     660: fighter_jet, 688: bomber, 666: stationary_ship, 703: piston_platform, 705: fan, 715: piston_platform, 730: hidden, 746: bridge_half, 790: hidden,
     **dict.fromkeys((75, 115, 116, 117, 118, 119, 120, 132, 795), traffic),
@@ -1032,13 +1093,21 @@ RULES = {
     617: last_point, 434: booster, 481: hovering_platform, **dict.fromkeys((466, 480, 485, 486, 488, 490, 493, 494, 495, 498, 555), plow),
     810: rocking_platform, 812: riding, 79: scenery_ship, 984: television, 823: swaying_lamp, 998: hovering_taxi, 1139: hidden,
     843: sliding_door, 852: lowered(8.0), 853: lowered(8.0), 893: puzzle_door, 895: grill_door, 830: lowered(0.35),   # rising_gate.c, floor_button.c
-    707: turning_platform, 734: turning_platform, 1212: background_ship, 1213: background_ship, 1973: background_ship, 733: rocket_launcher,
+    1143: vendor_orb, 707: turning_platform, 734: turning_platform, 1212: background_ship, 1213: background_ship, 1973: background_ship, 733: rocket_launcher,
     1564: pterodactyl, 438: flyer, 424: waiting_shuttle, 468: swing_gate, 469: swing_gate, 435: at_path_start,
     664: floating_platform, 1766: docked_shuttle, 1320: sunken_piece, HULL: airship, LINK: airship_chain,
     792: liftcar, 713: transport_pod, 1033: cycling_platform, 1117: bobbing_platform,
     1417: flying_car, 908: enemy_fighter, 309: level_platform, 903: path_mover,
+    1021: round_door, 911: swinging_vent, 1035: beam_barrier, 1054: split_door, 1118: pressed_button, 1061: ring_elevator, 1083: sized(0.7),
+    1123: sized(2.5), 1048: sized(0.8), 1068: sized(2.5), **dict.fromkeys((*range(1091, 1099), 1103), warship_piece),
     13: sized(0.65),   # shared/pickups/bolt.c
 }
+_FAST = 4 * math.pi
+# {class: ((joint, axis, radians a second), ...)}: joints that the class's code turns, over its sequence.
+TURNS = {**dict.fromkeys((466, 480), ((0, 0, _FAST),)), **dict.fromkeys((485, 486, 494, 495, 498, 555), ((0, 2, _FAST),)),   # l04/mobys/snow_plow.c
+         **dict.fromkeys((488, 493), ((0, 2, _FAST), (1, 2, _FAST))), 1143: ((1, 2, -math.pi / 2),),   # shared/vendor/vendor_orb.c
+         481: tuple((joint, 2, 18.85) for joint in range(3)),   # l04/mobys/floating_platform.c; that it is about Z is inferred
+         424: ((0, 0, math.pi / 2),)}   # l08/mobys/shuttle.c
 ONLY = {}    # class: the levels whose update function a rule follows, where another level gives the class another
 
 

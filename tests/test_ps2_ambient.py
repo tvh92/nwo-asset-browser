@@ -94,6 +94,23 @@ class PathTests(unittest.TestCase):
         self.assertIn('1564', room.notes[0])
 
 
+class NebulaTests(unittest.TestCase):
+    def test_a_vent_swings_unless_a_countdown_holds_its_group(self):
+        settings = struct.pack('<i3f', 1, 45, 6, 0).rjust(0x70, b'\0')
+        vent, held = (dict(placed(911, settings, k, rotation=(0, 0, 1)), group=k) for k in range(2))
+        room = Room([vent, held, dict(placed(1108, struct.pack('<i', 1), 2), group=-1)])
+        swing = ambient.swinging_vent(room, vent)
+        self.assertEqual(swing.seconds, 6)
+        self.assertAlmostEqual(swing.place(np.array([1.5]))[1][0, 2], 1 + math.pi / 4)
+        self.assertIsNone(ambient.swinging_vent(room, held))
+
+    def test_the_ends_of_doors_and_buttons(self):
+        door = ambient.round_door(None, placed(scale=3.0))
+        np.testing.assert_allclose(door.position, (1, 2, 3 + 3.109))
+        self.assertAlmostEqual(ambient.pressed_button(None, placed()).rotation[0], -math.pi / 4)
+        self.assertIsNone(ambient.split_door(None, placed(settings=struct.pack('<2i', 4, 0))))
+
+
 class LapTests(unittest.TestCase):
     def test_a_loop_goes_on_when_the_levels_clock_starts_again(self):
         matrices = np.zeros((7, 3, 4))
