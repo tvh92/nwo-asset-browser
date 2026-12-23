@@ -74,7 +74,9 @@ The Level type lists the disc's levels and loads one as a scene (`scene.py`, `wo
 | --- | --- |
 | `terrain`, `terrain_chunk_<n>` | The ground and large structures. The chunks are the parts the later games stream while Ratchet moves |
 | `ties`, `shrubs` | Level pieces and small scenery, one instance per placement |
-| `mobys`, `mobys_mission_<nn>` | Characters, crates and other objects where the level places them, [moving](#what-placed-mobys-play). The later games tie some to a mission |
+| `mobys`, `mobys_mission_<nn>` | Placed objects that are part of the level: doors, machines, lamps, traffic, [moving](#what-placed-mobys-play). The later games tie some to a mission |
+| `characters`, `crates` | The other two [kinds](#kinds-of-mobys) of placed objects. They start switched off |
+| `characters_missions`, `crates_missions` | Those that belong to missions, of all missions together. They start switched off |
 | `effects`, `particles`, `point_lights`, `mobys_spawned` | Ratchet & Clank only: what the running level makes ([below](#what-a-running-level-makes)) |
 
 A picked model opens in the Model tab, except terrain, which has no entry there.
@@ -127,6 +129,16 @@ The sky is up to eight shells around the camera, drawn one over the other. `sky.
 - The angles turn about Z first, then Y, then X.
 - In Going Commando's two Aranos levels (0 and 14) the game multiplies the speed by how far the camera looks along the level's X axis. The viewer does the same with its own camera. In one camera state of level 0 the game takes the Y axis instead; that is not applied.
 - **Stars** (Ratchet & Clank levels 0, 2, 5, 6, 7, 13, 15 and 17): 128 or 256 sprites between two shells, added to the picture. Most stand still and flicker, 8 to 16 cross the sky, and six in level 6 glow in turn. Numbers, sizes, colours, paths and pictures are the game's. The places and the flicker are random in the game and depend on all that happened before, so here they are one possible sky, the same every time.
+
+### Kinds of mobys
+
+A level opens without its entities; a tick in the zone list brings them back. Which class is what is in `nwo/games/ps2/data/<game>.kinds`, a line for each character or crate with where that is known from. The discs make no such difference, so the rule is this browser's own:
+
+- **Characters**: Ratchet, Clank, the people and robots he meets, and whatever attacks him: enemies, their craft, guns and mines.
+- **Crates**: crates, and what lies about to be picked up: bolts, ammo, nanotech, gadgets, weapons.
+- **Mobys**: everything else. Animals that only decorate, traffic, an arena's audience and the empty turrets and vehicles of multiplayer maps count as part of the level, and so does every class that is not clear.
+
+Ratchet & Clank is sorted by the code of each class in Lombyte, the later games by the modders' names. Of the classes without a name (most of Going Commando's) the model decided; those lines end with `(look)`.
 
 ### What placed mobys play
 

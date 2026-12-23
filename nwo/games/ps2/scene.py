@@ -1,6 +1,6 @@
 """The PS2 levels for the level viewer (nwo.levels.panel): the level list and the background loader.
 
-``load_level`` posts the events the panel's own loader posts: the level's zones (terrain, ties, shrubs, mobys), each model once
+``load_level`` posts the events the panel's own loader posts: the level's zones (terrain, ties, shrubs, the ``kinds`` of mobys), each model once
 with its instances, and its materials; plus ('world', ...): the fog, the sky and the colour behind it; and after ('done', ...),
 for a game whose level programs run (``live``), ('effects', ...): what the running level makes, and ('zone_text', ...). A model is the
 browser's own entry of the class (``Ps2Source``), so a picked one opens in the Model tab. Terrain has no entry there.
@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import effects, hooks, level as level_mod, liquids, live, moby, moby_motion, scenery, static, world
+from nwo.games.ps2 import effects, hooks, kinds, level as level_mod, liquids, live, moby, moby_motion, scenery, static, world
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
 
@@ -299,10 +299,10 @@ class _Loader:
             self.models += 1
 
     def moby_zones(self, placed):
-        """Per moby its zone's name: the later games tie some to a mission."""
-        if placed.missions is None:
-            return ['mobys'] * len(placed.numbers)
-        return ['mobys' if m < 0 else f'mobys_mission_{m:02d}' for m in placed.missions.tolist()]
+        """Per moby its zone's name, by its class's kind; the later games tie some to a mission."""
+        known, numbers = kinds.load(self.game), placed.numbers.tolist()
+        missions = [-1] * len(numbers) if placed.missions is None else placed.missions.tolist()
+        return [kinds.zone(known.get(number, kinds.MOBYS), mission) for number, mission in zip(numbers, missions)]
 
     def choice(self, number, codes):
         """What ``moby_motion.pose`` picks a class's sequence by. Ratchet's own sequences lie outside his class."""
@@ -484,7 +484,9 @@ class _Loader:
         except _ERRORS as error:
             self.error('sky', error)
         out.put(('world', view))
-        out.put(('zones', [self.zone(name) for name in every if self.wanted(name)] + [self.zone(name) for name in effect_zones]))
+        listed = [name for name in every if self.wanted(name)]
+        out.put(('zones', [self.zone(name) for name in listed + effect_zones],
+                 [self.zone(name) for name in listed if kinds.starts_off(name) and not self.zone_filter]))
         for name, block in blocks:
             if self.wanted(name) and not self.cancel.is_set():
                 try:

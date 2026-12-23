@@ -42,6 +42,7 @@ def zone_names(zones):
 ZONE_GROUPS = {"art": (0, "Art"), "gp": (1, "Gameplay"), "lgt": (2, "Lighting & atmosphere"), "lighting": (2, "Lighting & atmosphere"),
                "atm": (2, "Lighting & atmosphere"), "atmosphere": (2, "Lighting & atmosphere"), "vfx": (3, "Effects"), "fx": (3, "Effects"),
                "terrain": (0, "Art"), "ties": (0, "Art"), "shrubs": (0, "Art"), "mobys": (1, "Gameplay"),   # the PS2 games' layers
+               "characters": (1, "Gameplay"), "crates": (1, "Gameplay"),
                "effects": (3, "Effects"), "particles": (3, "Effects"), "point": (3, "Effects"),   # and what they make while running
                "neb": (3, "Effects"), "sound": (4, "Audio"), "music": (4, "Audio"), "nav": (5, "Navigation")}
 OTHER_GROUP = (6, "Other")
@@ -275,7 +276,7 @@ class MaterialJobs:
 
 
 def load_level(get_archive, level_path, out, cancel, zone_filter=None, workers=None, probe_position=None):
-    """Background loader. Posts, in order: ('zones', paths), ('zone', scene summary) per zone,
+    """Background loader. Posts, in order: ('zones', paths), a game's loader also with the paths that start switched off, ('zone', scene summary) per zone,
     ('bounds', native bounds), ('sky', level_sky result or None) for a .level, ('model', path, geometry, hidden, [(zone, groups)]) per model with
     groups keyed by (mirrored, effective material changes), ('overrides', running totals) after each
     model, ('materials', {path: entry}) batches, then ('done', timings). Errors: ('error', what, message)
@@ -1082,7 +1083,8 @@ class LevelPanel:
         except ValueError:
             self.boost_var.set(f"{self.view.boost:.1f}")
 
-    def _add_zone_rows(self, zones):
+    def _add_zone_rows(self, zones, off=()):
+        """A row per zone; those in ``off`` start switched off."""
         names = zone_names(zones)
         for title, members in zone_order(zones):
             header = self.ttk.Label(self.zone_list, style="Muted.TLabel", cursor="hand2")
@@ -1091,7 +1093,9 @@ class LevelPanel:
             header.bind("<Button-1>", lambda _e, h=header, g=group, t=title, n=len(members): self._toggle_group(h, g, t, n))
             header.configure(text=f"▶ {title} ({len(members)})")
             for zone in members:
-                var = self.tk.BooleanVar(value=True)
+                var = self.tk.BooleanVar(value=zone not in off)
+                if zone in off:
+                    self.view.set_zone_visible(zone, False)
                 row = self.ttk.Checkbutton(group, text=names[zone] + " …", variable=var,
                                            command=lambda z=zone, v=var: self.view.set_zone_visible(z, v.get()))
                 row.pack(anchor="w", padx=(8, 0))
@@ -1212,7 +1216,7 @@ class LevelPanel:
             self.status_var.set(item[1])
             return
         elif kind == "zones":
-            self._add_zone_rows(item[1])
+            self._add_zone_rows(*item[1:3])
             p["zones"] = len(item[1])
         elif kind == "zone":
             summary = item[1]

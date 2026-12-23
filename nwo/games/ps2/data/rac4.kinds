@@ -1,0 +1,28 @@
+# Deadlocked: the placed mobys that are characters or crates (kind.class=what it is); every other class is part of the level.
+# The rule is this browser's own (docs/ps2.md, "Kinds of mobys").
+# From the names in rac4.names.
+characters.2460=Bladeball
+characters.8200=Conquest Turret (Campaign)
+characters.8273=Swarmer (Red/Orange)
+characters.8284=Dreadzone Enemy Shuttle
+characters.8353=Executioner
+characters.8359=Dreadzone Enemy Drop Pod
+characters.8388=Leviathan Tail
+characters.8438=Robot Zombie
+characters.8496=DZ Striker Legs
+characters.9215=Swarmer (Swamp)
+characters.9276=Land Mine (Vehicle Missions)
+characters.9279=Cycloid
+characters.9320=Executioner (Green)
+characters.9465=Laserback
+characters.9521=Skin: Eugene
+characters.10032=Conquest Laser Turret (Campaign)
+characters.10038=Stalker Turret base
+characters.10070=Cycloid (Green)
+crates.501=Health Box With Health
+crates.503=Jackpot Crate
+crates.504=Quad Crate
+crates.506=Shield Crate
+crates.511=Ammo Crate
+crates.6898=Health Box (Mult)
+crates.9278=Weapon Pickup
