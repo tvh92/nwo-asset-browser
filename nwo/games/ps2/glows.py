@@ -508,9 +508,14 @@ class Vendors(Part):
 
     def batches(self, eye, forward):
         turns = self.time * len(self.places)                # each vendor moves on what they share
+        yield from self.beams(forward, turns * 0.01 % 1.0)
+        light = np.array([0, 0, int(math.sin(turns * 0.05) * 48) + 96, 0x80], np.uint8)
+        yield sprites(self.lights, eye, self.SIZE, light, self.textures[2])
+
+    def beams(self, forward, ring):
+        """The light and the ring above each that is open."""
         yaw = math.atan2(forward[1], forward[0])
         axes = np.array([(math.cos(yaw), math.sin(yaw), 0), (-math.sin(yaw), math.cos(yaw), 0), (0, 0, 1)])
-        ring = turns * 0.01 % 1.0
         for place, size in zip(self.places, self.size):
             if size > 0:
                 wide = np.array([size, size, 1.0])
@@ -519,8 +524,26 @@ class Vendors(Part):
                 corners = np.array([(x * half, y * half, ring * 1.4 + (1.1 if x < 0 else 0.9)) for y in (-1, 1) for x in (-1, 1)])
                 yield quads((corners @ axes + place)[None], SPRITE_UVS[:, ::-1], np.array([128, 128, 128, int((1 - ring) * 128)], np.uint8),
                             self.textures[1], 0x4044)
-        light = np.array([0, 0, int(math.sin(turns * 0.05) * 48) + 96, 0x80], np.uint8)
-        yield sprites(self.lights, eye, self.SIZE, light, self.textures[2])
+
+
+class Locks(Vendors):
+    """shared/props/bot_door_lock.c, class 1302: the light and the ring above a lock that Gadgetbots open, as a vendor's. In the game
+    the number of bots it wants hangs in it once Ratchet carries what commands them."""
+
+    OPEN, SHUT, STEP, WIDEST = 32.0, 36.0, 2 * TICK, 0.75
+
+    def __init__(self, things, vertices, uvs, colours, corners, textures):
+        self.places = np.array([thing['position'] for thing in things], np.float64)
+        self.beam, self.uvs, self.colours, self.textures = vertices[corners], uvs[corners], colours[corners], textures
+        self.near, self.size = np.ones(len(things), bool), np.full(len(things), self.WIDEST)
+
+    def step(self, ticks, eye, forward):
+        Part.step(self, ticks, eye, forward)
+        away = np.linalg.norm(self.places - eye, axis=1)
+        self.size = np.clip(self.size + self.STEP * ticks * ((away < self.OPEN) * 1.0 - (away > self.SHUT)), 0, self.WIDEST)
+
+    def batches(self, _eye, forward):
+        yield from self.beams(forward, self.time * 0.01 % 1.0)
 
 
 class Balls(Part):
@@ -1099,6 +1122,18 @@ def vendors(r):
                                r.array(at + 0x100, '<i4', 16).reshape(4, 4), [r.picture(n) for n in (0x18, 0x1B, 0xB)])]}
 
 
+LOCKS = {6: (0x307578, 0x1FE8D0), 10: (0x2E7520, 0x1DA110)}              # {level: (the lock's function, its tables)}
+
+
+def locks(r):
+    things = [thing for thing in r.objects(1302) if struct.unpack_from('<i', thing['settings'])[0] != -1]
+    if not things or r.number not in LOCKS:
+        return {}
+    function, at = LOCKS[r.number]
+    return {function: [Locks(things, r.vectors(at, 9), r.places(at + 0x90, 9), r.array(at + 0xD8, 'u1', 36).reshape(9, 4),
+                             r.array(at + 0x100, '<i4', 16).reshape(4, 4), [r.picture(n) for n in (0x18, 0x1B)])]}
+
+
 # {level: (the ball's function, its tables)}: shared/pickups/nanotech_ball.c, class 806. A nanotech crate, class 501, makes one.
 BALLS = {0: (0x2D9810, 0x1E14C0), 1: (0x301C00, 0x1FBE20), 2: (0x2E4280, 0x1D3F90), 3: (0x2D2B20, 0x1D2D90), 4: (0x2DB9A0, 0x1D3BD0),
          5: (0x30B820, 0x1D3130), 6: (0x2E80C0, 0x1D5680), 7: (0x304180, 0x1D75A0), 8: (0x2FB390, 0x1E9F60), 9: (0x2FAAC0, 0x200940),
@@ -1226,7 +1261,7 @@ def ship(r):
                              rgba(0x50807060))]}
 
 
-MAKERS = (mirrors, ripples, panes, lifts, fields, containers, beams, bolts, sparks, belts, ribbons, lasers, backdrop, vendors, balls, lamps,
+MAKERS = (mirrors, ripples, panes, lifts, fields, containers, beams, bolts, sparks, belts, ribbons, lasers, backdrop, vendors, locks, balls, lamps,
           searchlights, fires, screens, lightning, ship)
 
 
