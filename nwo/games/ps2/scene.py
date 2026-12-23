@@ -366,7 +366,7 @@ class _Loader:
                                                     for k in ('position', 'rotation', 'scale')))
                     if life < LIVES:
                         first = items[0][1]
-                        colours.append(world.lit_moby(normals, columns[0], first['select'] & 0xF, first['colour'], self.sets, metal))
+                        colours.append(world.lit_moby(normals, columns[0], world.moby_select(first['select']), first['colour'], self.sets, metal))
                     matrices = world.rows(columns)
                     matrices[:, 3] = life % LIVES
                     matrices[:, 7] = [min(item['alpha'], 0x80) / 0x80 for _at, item in items]

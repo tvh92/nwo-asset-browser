@@ -43,6 +43,13 @@ class LightTests(unittest.TestCase):
         out = world.lit(one_light(), 0x80 << 8 | 1 << 4, np.array([[0, 0, 1.0]]), np.zeros((1, 3)))
         self.assertEqual(out[0].tolist(), [64, 64, 64])
 
+    def test_a_moby_names_its_sets_and_their_blend_in_bytes(self):
+        self.assertEqual(world.moby_select(0x0F0F), 0xFF)   # no share: the first set alone
+        blend = world.moby_select(0x800100)
+        self.assertEqual(blend, 0x80 << 8 | 1 << 4)
+        out = world.lit_moby(np.array([[0, 0, 1.0]]), np.eye(4), blend, (0, 0, 0), one_light())
+        self.assertEqual(out[0].tolist(), [64, 64, 64, 128])
+
     def test_only_deadlocked_repeats_the_high_bits(self):
         self.assertEqual(world.unpack_5551([0x801F]).tolist(), [[248, 0, 0, 128]])
         self.assertEqual(world.unpack_5551([0x801F], replicate=True).tolist(), [[255, 0, 0, 128]])

@@ -85,7 +85,8 @@ Not shown:
 - What level code changes on the objects a level places: colours, positions, visibility, and any animation past the one they start in. Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
 - Water, particles, point lights and created objects of Going Commando, Up Your Arsenal and Deadlocked, and the turning of the sky shells.
-- A blend of two light sets on a moby (its first set is used), and the second texture pass of ties.
+- The second texture pass of ties.
+- The fades between two light sets that level code gives a moby. The placed record has room for one, but none of the four discs uses it, so the set a moby is placed with is the one it starts in.
 
 ### What placed mobys play
 

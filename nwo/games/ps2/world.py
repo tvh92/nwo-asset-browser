@@ -311,15 +311,14 @@ def shrubs(data, game):
 
 
 def mobys(data, game):
-    """The level's mobys. The selector's second byte is a second light set the game fades to while it runs; the first is
-    taken."""
+    """The level's mobys, their light selectors as ``moby_select`` gives them."""
     word, size, number, position, colour = _MOBYS[game]
     table = _table(data, word, size)
     place = _field(table, position, '<f4', 6).astype(np.float64)
     columns = euler_columns(place[:, :3], place[:, 3:], _field(table, number + 4, '<f4')[:, 0])
     if not np.isfinite(columns).all():
         raise ValueError('a moby is placed at no finite position')
-    return Placed(_field(table, number, '<i4')[:, 0], columns, _field(table, colour + 12, '<i4')[:, 0] & 0xF,
+    return Placed(_field(table, number, '<i4')[:, 0], columns, moby_select(_field(table, colour + 12, '<i4')[:, 0]),
                   _field(table, colour, '<i4', 3) & 0xFF, _field(table, 4, '<i4')[:, 0] if game != 'rac1' else None)
 
 
@@ -344,6 +343,13 @@ def lit_static(light, columns, select, colours, sets, white=None):
     if light.get('flat') is not None:   # the class's own colour, in the last slot
         out[-1] = light['flat']
     return np.clip(light['weights'] @ out, 0, 255).astype(np.uint8)
+
+
+def moby_select(word):
+    """The selector ``_selected`` takes, from a moby's: byte 0 names its light set, byte 1 a second and byte 2 the second's
+    share / 256 (Ratchet & Clank copies the placed word to the moby whole). No disc places a moby with a share: the games
+    set one only while they run."""
+    return word & 0xF | (word >> 8 & 0xF) << 4 | (word >> 16 & 0xFF) << 8
 
 
 def lit_moby(normals, columns, select, colour, sets, metal=None):
