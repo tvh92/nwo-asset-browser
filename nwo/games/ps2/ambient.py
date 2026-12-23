@@ -1320,12 +1320,13 @@ RULES = {
     13: sized(0.65),   # shared/pickups/bolt.c
 }
 _FAST = 4 * math.pi
-# {class: ((joint, axis, radians a second), ...)}: joints that the class's code turns, over its sequence.
+# {class: ((joint, axis, radians a second), ...)}: joints that the class's code turns, over its sequence, by the numbers it gives
+# them: see ``moby.listed_joint``.
 TURNS = {**dict.fromkeys((466, 480), ((0, 0, _FAST),)), **dict.fromkeys((485, 486, 494, 495, 498, 555), ((0, 2, _FAST),)),   # l04/mobys/snow_plow.c
          **dict.fromkeys((488, 493), ((0, 2, _FAST), (1, 2, _FAST))), 1143: ((1, 2, -math.pi / 2),),   # shared/vendor/vendor_orb.c
          481: tuple((joint, 2, 18.85) for joint in range(3)),   # l04/mobys/floating_platform.c; that it is about Z is inferred
          424: ((0, 0, math.pi / 2),),   # l08/mobys/shuttle.c
-         1075: tuple((joint, 0, 2.6179938) for joint in range(4))}   # l11/mobys/pokitaru_boat.c, its water wheels
+         1075: tuple((joint, 0, 2.6179938) for joint in range(4))}   # l11/mobys/pokitaru_boat.c, its propellers
 ONLY = {}    # class: the levels whose update function a rule follows, where another level gives the class another
 
 

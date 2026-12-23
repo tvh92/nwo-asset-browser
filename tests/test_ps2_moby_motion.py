@@ -106,6 +106,16 @@ class PoseTests(unittest.TestCase):
         self.assertEqual(look.whose, moby_motion.TURNED)
         self.assertEqual(self.pose([0, 0], turns=((1, 2, np.pi),), moving=False).slot, 3)
 
+    def test_the_code_names_a_joint_by_the_list_that_ends_in_it(self):
+        data = bytearray(0x40)
+        data[8] = 8
+        struct.pack_into('<i', data, 0x1C, 0x20)
+        struct.pack_into('<2i', data, 0x20, 1, 0x28)
+        data[0x28:0x30] = bytes((2, 0, 1, 0, 0, 4, 5, 255))
+        self.assertEqual(moby_motion.moby.listed_joint(bytes(data), 0), 5)
+        with self.assertRaises(ValueError):
+            moby_motion.moby.listed_joint(bytes(data), 1)
+
     def test_a_one_way_sequence_holds_still_under_a_joint_that_turns(self):
         look = self.pose([0, 10, 20, 30, 40], turns=((1, 2, np.pi),))
         self.assertAlmostEqual(len(look.clip) / look.rate, 2.0)

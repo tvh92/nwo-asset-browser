@@ -38,6 +38,19 @@ def header(data):
                 scale=struct.unpack_from('<f', data, 0x24)[0])
 
 
+def listed_joint(data, index):
+    """The joint that the games' code means by a number: the last of one of the class's lists of joints
+    (Lombyte's mobys/attach_manipulator.c)."""
+    table = struct.unpack_from('<i', data, 0x1C)[0]
+    if table <= 0 or not 0 <= index < struct.unpack_from('<i', data, table)[0]:
+        raise ValueError(f'the class has no list {index} of joints')
+    at = struct.unpack_from('<i', data, table + 4 + 4 * index)[0]
+    joint = data[at + data[at] + 4]
+    if joint >= data[8]:
+        raise ValueError(f'the list {index} of joints ends in joint {joint}')
+    return joint
+
+
 def is_packet_file(data):
     """True for a pack that holds packets only (Ratchet's armours): four counts, then the packet table at 0x10."""
     return len(data) > 16 and struct.unpack_from('<i', data, 4)[0] == 0x10

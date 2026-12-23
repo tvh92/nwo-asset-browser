@@ -110,6 +110,7 @@ def moby_look(asset, game, **choice):
     if not chosen:
         raise ValueError('the class has no mesh')
     try:
+        choice['turns'] = [(moby.listed_joint(asset.blob, index), *turn) for index, *turn in choice.get('turns', ())]
         return moby_motion.pose(chosen, asset.blob, game, **choice), []
     except _ERRORS as error:
         return moby_motion.Pose(chosen), [f'shown in its bind pose: {error}']
