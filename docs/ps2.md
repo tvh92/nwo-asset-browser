@@ -143,13 +143,13 @@ A level opens without its entities; a tick in the zone list brings them back. Wh
 
 Ratchet & Clank places objects that it does not draw until something happens: Ratchet comes near, a race or a boss fight begins, a mission is done. These are in the zone `hidden_at_start`, at the place the level gives them, except for what its code moves at the start. The zone holds objects of every kind and wins over the others: a character or a crate in it does not show when only `characters` or `crates` is on. What such an object makes goes with it: a teleporter's leaves, the rays around an infobot, the ball in a nanotech crate.
 
-`hidden.py` sorts by placed object, not by class, because often only some of a class are hidden. Most rules read a setting of the object, as the class's code does at the start (Lombyte, `src/overlays`; each rule names its file). Some objects hide whole groups: the arena's courses in Kalebo III, the crates behind Quartu's codebot slot, the platforms of the last fight. `LISTED` holds 45 objects in five levels that no setting explains. They were hidden while the level's own program ran from its start.
+`hidden.py` sorts by placed object, not by class, because often only some of a class are hidden. Most rules read a setting of the object, as the class's code does at the start (Lombyte, `src/overlays`; each rule names its file). Some objects hide whole groups: the arena's courses in Kalebo III, the crates behind Quartu's codebot slot, the platforms of the last fight. `LISTED` holds 48 objects in six levels that no setting explains. They were hidden while the level's own program ran from its start.
 
 - The rules were compared with all 19 levels running in the emulator, ten ticks after the start. They agree, except for six frogs in Nebula G34 that were too far away to have started.
 - An object that waits for Ratchet to enter a box shows if he starts in it: Novalis' large carrier, and one transport each in Kalebo III and Veldin Orbit.
 - **Out of reach is not hidden.** Class 258 hides groups while Ratchet is outside an area, and sentry-bots, robot dogs and some troopers show only while the camera is in theirs. These stay in their usual zones, as nothing else here is cut off by distance.
 - Models the game never draws are left out and are not in the zone (`NEVER`): the tiles that stand for water, and the bodies of vents, conveyor belts and ripples, whose light is drawn as an effect.
-- Ratchet himself, hidden in Orxon for its opening scene, stays with the characters. The bolt crate around ten of Nebula G34's hidden frogs is made by their code and is not shown.
+- Ratchet himself, hidden when Orxon starts, stays with the characters. The bolt crate around ten of Nebula G34's hidden frogs is made by their code and is not shown.
 - What a cleared level or a second play changes is not followed.
 
 Ratchet & Clank is sorted by the code of each class in Lombyte, the later games by the modders' names. Of the classes without a name (most of Going Commando's) the model decided; those lines end with `(look)`.

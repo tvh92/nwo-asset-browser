@@ -16,10 +16,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from nwo.games.ps2 import hidden as waiting, liquids, world
+from nwo.games.ps2 import effects, hidden as waiting, liquids, world
 
 TICK = 60.0            # updates a second
-PATHS, CUBOIDS = 0x70, 0x60   # the gameplay file's words that point to its paths and its boxes
+PATHS, CUBOIDS, CYLINDERS = 0x70, 0x60, 0x68   # the gameplay file's words that point to its paths, its boxes and its cylinders
 TOLERANCE = 0.03       # units a surface may be off between two keys
 MOST_KEYS = 24000      # keys of one movement
 STEPS = (60, 45, 30, 20, 15, 12, 10, 8, 6, 5, 4, 3, 2, 1)   # ticks between two keys, the longest that is good enough is taken
@@ -424,6 +424,18 @@ class Room:
                     self.notes.append(f'class {o["number"]} stands still: {error}')
         return self.found.get(index)
 
+    def words(self, at, layout='f'):
+        """A constant of the level's program."""
+        if 'program' not in self.kept:
+            self.kept['program'] = liquids.Program(self.level)
+        return self.kept['program'].words(at, layout)
+
+    def ground(self, spot):
+        """The height of the ground from half a unit above a place down, 0 where there is none."""
+        if 'ground' not in self.kept:
+            self.kept['ground'] = effects.Collision(self.level.block(struct.unpack_from('<i', self.level.index, 0x14)[0]))
+        return self.kept['ground'].highest(spot[0], spot[1], spot[2] + 0.5, 0.01) or 0.0
+
     def path(self, index):
         """The (n, 4) points of a path of the gameplay file; the fourth number is the path's own."""
         start = struct.unpack_from('<i', self.gameplay, PATHS)[0]
@@ -434,9 +446,9 @@ class Room:
         points = struct.unpack_from('<i', self.gameplay, at)[0]
         return np.frombuffer(self.gameplay, '<f4', points * 4, at + 16).reshape(-1, 4).astype(np.float64)
 
-    def box(self, index):
+    def box(self, index, kind=CUBOIDS):
         """(matrix (4, 4) as columns, the three rows that take a point into it, its rotation) of a box of the gameplay file."""
-        start = struct.unpack_from('<i', self.gameplay, CUBOIDS)[0]
+        start = struct.unpack_from('<i', self.gameplay, kind)[0]
         if not 0 <= index < struct.unpack_from('<i', self.gameplay, start)[0]:
             raise ValueError(f'the level has no box {index}')
         rows = np.frombuffer(self.gameplay, '<f4', 32, start + 16 + index * 128).reshape(8, 4).astype(np.float64)
@@ -512,13 +524,9 @@ def stationary_ship(room, o):
     path, (tension, bias, speed) = _numbers(o, 'i', 0x74)[0], _numbers(o, '3f', 0xF4)
     if path < 0:
         return None
-    course = Spline(room.path(path), tension, bias)
-    ends = np.concatenate([[0.0], np.cumsum(course.lengths[:-2])])   # at the last point but one it is taken away
-    ticks = np.arange(int(ends[-1] / speed) + 1)
-    positions = course.at(np.interp(ticks * speed, ends, np.arange(len(ends))))
-    ahead = np.gradient(positions, axis=0)
-    rotations = np.stack([0 * ticks, 0 * ticks, np.arctan2(ahead[:, 1], ahead[:, 0])], -1)
-    return along_ticks(positions, rotations, 0, len(ticks) - 1, o['scale'], gone=[((len(ticks) - 1) / TICK,) * 2])
+    course, us, positions, rotations = _flight(Spline(room.path(path), tension, bias), speed, 0.0, 0.0, 1.0, 0.0, 0.0, 0, True)
+    end = int(np.searchsorted(us, len(course.points) - 2))   # at the last point but one it is taken away
+    return along_ticks(positions, rotations, 0, end, o['scale'], gone=[(end / TICK,) * 2])
 
 
 def bomber(room, o):
@@ -740,8 +748,8 @@ def swaying_lamp(room, o):
 
 
 def hovering_taxi(room, o):
-    """l05/mobys/taxi.c and shared/vehicles/taxi_path.c: waits at a stop, bobbing."""
-    stops = [b for b in _numbers(o, '5i', 0x80)]
+    """l05/mobys/taxi.c, shared/vehicles/taxi_path.c, l14/ and l16/mobys/taxi.c: waits at a stop, bobbing."""
+    stops = [b for b in _numbers(o, '5i' if o['number'] == 998 else '3i', 0x80)]
     near = [i for i, b in enumerate(stops) if b >= 0 and np.linalg.norm(room.box(b)[0][3, :3] - o['position']) < 1]
     if not near:
         return None
@@ -1089,8 +1097,214 @@ def pressed_button(room, o):
     return put(o, rotation=(x - math.pi / 4, y, z))
 
 
+def hoven_platform(room, o):
+    """l12/mobys/platform.c: between two points, seventy degrees of a sine a second, unless it waits for something to be destroyed; or
+    beside a pool, 0.4 units above it. One follows a path in the game, but none is placed to."""
+    path, group, kind, level, held = (_numbers(o, 'i', at)[0] for at in (0xB4, 0xDC, 0xE4, 0xF0, 0xFC))
+    if kind == 3:
+        return undrawn(room, o)
+    if kind == 4:
+        return Still((*o['position'][:2], room.objects[level]['position'][2] + 0.4), o['rotation'], o['scale']) if level >= 0 else None
+    if kind not in (1, 2) or path < 0 or group >= 0 or held >= 0:
+        return None
+    x, y, z = o['rotation']
+    start = room.random(o).uniform(0, TURN) if kind == 1 else 0.0
+    return between(room.path(path)[:2, :3], 1.2217305, start, (x, -math.pi / 2, z + math.pi) if kind == 2 else o['rotation'], o['scale'])
+
+
+def between(ends, rate, start, rotation, scale):
+    """Back and forth between two points by a sine."""
+    def place(times):
+        share = (np.sin(rate * times + start) + 1) / 2
+        return ends[0] + (ends[1] - ends[0]) * share[:, None], np.repeat(np.array([rotation], np.float64), len(times), 0), scale
+    return Moves(TURN / rate, place)
+
+
+def beam_post(room, o):
+    """l12/mobys/oscillating_target_link.c: a post that slides between two points and faces the one its beam goes to."""
+    path, target, start = _numbers(o, '2if', 0x2310)
+    if target < 0:
+        return None
+    other, rate = room.objects[target], math.radians(_numbers(o, 'f', 0x2328)[0])
+    own = between(room.path(path)[:2, :3], rate, start, (0, 0, 0), 1.0)
+    if other['number'] == o['number']:
+        far, at = _numbers(other, 'i', 0x2310)[0], _numbers(other, 'f', 0x2318)[0]
+        theirs = between(room.path(far)[:2, :3], math.radians(_numbers(other, 'f', 0x2328)[0]), at, (0, 0, 0), 1.0).place
+    else:
+        theirs = lambda times: (np.array([other['position']]),)
+
+    def place(times):
+        here, turned, _scale = own.place(times)
+        to = theirs(times)[0] - here
+        turned[:, :2], turned[:, 2] = o['rotation'][:2], np.unwrap(np.arctan2(to[:, 1], to[:, 0]))
+        return here, turned, o['scale']
+    return Moves(own.seconds, place)
+
+
+def planet_buster(room, o):
+    """l12/mobys/planetbuster_maximus_part.c: the machine waits at the start of its path, bobbing and rocking, with its 17 parts. The
+    game adds 0.7 units of a sine and pulls the height back by a spring; what is left of it, 0.14, was measured."""
+    path = room.path(_numbers(o, 'i', 0x5C0)[0])[:, :3]
+    ahead, (rock, one, two) = path[1] - path[0], (room.words(at)[0] for at in (0x161F30, 0x161F28, 0x161F2C))
+    whole = sways(room, o, [(2, 0.14, 1.2217305)], position=path[0] + (0, 0, 3), rotation=(0, 0, math.atan2(ahead[1], ahead[0])),
+                  product=(rock, math.radians(one), math.radians(two)))
+    parts = [_numbers(o, 'i', 0x20 + 0x30 * k)[0] for k in range(17)]
+    return {o['index']: whole, **{i: carried(room.objects[i], o, whole) for i in parts if i >= 0}}
+
+
+def freight(room, o):
+    """l14/mobys/shuttle.c: a ship on its path with a Versa-target 3.5 units above it, which keeps its own turn."""
+    flight, (target, joint) = pilot(room, o, 0xF0, False, 0x130), _numbers(o, '2i', 0x150)
+    if flight is None or target < 0 or joint >= 0:
+        return flight
+    offset, own = np.eye(4), np.eye(4)
+    offset[3, :3], thing = _numbers(o, '3f', 0x160), room.objects[target]
+    own[:3, :3] = _columns(thing)[:3, :3]
+    return {o['index']: flight, target: Hung(flight.seconds, flight.sample, flight.start, flight.gone, offset=offset, own=own)}
+
+
+def column_pieces(room, o):
+    """l14/mobys/unfolding_column.c: its six pieces, stacked above it until it unfolds."""
+    ahead = _columns(dict(o, scale=1.0))[0, :3] * 0.48
+    pieces = [room.objects[i] for i in _numbers(o, '6i', 0x28)]
+    return {piece['index']: Still(tuple(ahead + o['position'] + (0, 0, 1.05 * k)), piece['rotation'], piece['scale'])
+            for k, piece in enumerate(pieces)}
+
+
+def path_lift(room, o):
+    """l14/mobys/elevator.c: waits at the start of its path."""
+    return Still(tuple(room.path(_numbers(o, 'i', 0xA0)[0])[0, :3]), _numbers(o, '3f', 0xD0), o['scale'])
+
+
+def skyline(room, o):
+    """l16/mobys/path_walker.c: the traffic around Kalebo III. The ships of a path are spread over it in any order, each a little above
+    or below it. In the game each has a speed of its own, 5 to 15 points of the path a second, and a faster ship trades it with the one
+    ahead; it also moves ships that nobody sees. Here all go at the middle of those speeds, which keeps them apart."""
+    index, key = _numbers(o, 'i', 0)[0], ('skyline', o['group'])
+    if key not in room.kept:
+        members = [thing['index'] for thing in room.objects if thing['group'] == o['group'] and 1667 <= thing['number'] <= 1671]
+        room.kept[key] = np.random.default_rng(o['group']).permutation(members).tolist()
+    order, points = room.kept[key], room.path(index)
+    (slow, fast), (up, down), size = room.words(0x161E70, '2f'), room.words(0x161E7C, '2f'), room.words(0x161E94)[0]
+    seconds, lift = (len(points) - 1) / ((slow + fast) / 2), room.random(o).uniform(down, up)
+
+    def place(times):
+        positions, rotations, _lean = camera_path(points, times / seconds * (len(points) - 1), False)
+        return positions + (0, 0, lift), rotations, o['scale'] * size
+    return Moves(seconds, place, (order.index(o['index']) + 1) / len(order) * seconds, [(seconds, seconds)])
+
+
+def sign(room, o):
+    """l16/mobys/gadgetron_sign.c"""
+    return replace(spins(o, -0.2617994, position=(*o['position'][:2], 160.0)), scale=4.0)
+
+
+def replace(movement, scale):
+    """The same movement of an object ``scale`` times as large."""
+    place = movement.place
+
+    def larger(times):
+        positions, rotations, size = place(times)
+        return positions, rotations, size * scale
+    return Moves(movement.seconds, larger, movement.start, movement.gone)
+
+
+def floating_prize(room, o):
+    """l16/mobys/spinning_sprite_effect.c: 0.9 units above the ground, if that is near."""
+    x, y, z = o['position']
+    ground = room.ground(o['position'])
+    return replace(spins(o, 4.1887903, position=(x, y, ground + 0.9 if abs(ground - z) < 1 else z)), scale=0.9)
+
+
+def box_lift(room, o):
+    """l16/mobys/elevator.c: waits at the top of its cylinder."""
+    matrix, _into, _rotation = room.box(_numbers(o, 'i', 0xA0)[0], CYLINDERS)
+    return Still((*o['position'][:2], matrix[3, 2] + matrix[2, 2] + room.words(0x161EAC)[0]), o['rotation'], o['scale'])
+
+
+def course_door(room, o):
+    """l16/mobys/door.c: open by 1.5 units where a course begins that waits for Ratchet (l16/mobys/test_dummy_challenge.c)."""
+    groups = {_numbers(course, 'i', 4)[0] for course in room.objects if course['number'] == 654 and _numbers(course, 'i', 0xC)[0] != -1}
+    return along_axis(o, 0, 1.5) if o['group'] in groups else None
+
+
+def moored_boat(room, o):
+    """l11/mobys/pokitaru_boat.c: waits at the start of its path, bobbing."""
+    path = room.path(_numbers(o, 'i', 0xA0)[0])
+    return sways(room, o, [(2, 0.13, 1.5707964)], position=path[0, :3], product=(0.0418879, 0.43633232, 0.61086524))
+
+
+def hatch(room, o):
+    """l11/mobys/link_triggered_moby_motion.c: the first of a pair; ``spawned.halves`` has the second."""
+    size = _numbers(o, 'f', 0xC)[0]
+    return put(o, dz=size * 1.9, scale=size)
+
+
+def bottom_lift(room, o):
+    """l13/mobys/elevator.c: goes down when the level starts, and waits there."""
+    return Still((*o['position'][:2], _numbers(o, 'f', 0x64)[0]), o['rotation'], o['scale'])
+
+
+def _is_open(room, link, state):
+    """Whether a door of Oltanis Orbit is open that waits for something to be in a state: nothing, or a lift that is down."""
+    return link < 0 or room.objects[link]['number'] == 244 and state == 7
+
+
+def turned_flap(room, o):
+    """l13/mobys/linked_moby_rotation.c: a door's flap; it hangs open where the lift it waits for is down."""
+    (link, state), size, begins = _numbers(o, '2i', 0x10), _numbers(o, 'f', 0x38)[0], _numbers(o, 'i', 0x3C)[0]
+    turn = np.radians(_numbers(o, '3f', 0x1C)) if begins or _is_open(room, link, state) else np.zeros(3)
+    return put(o, rotation=np.add(o['rotation'], turn), scale=size if size > 0 else None)
+
+
+def lift_door(room, o):
+    """l16/mobys/door.c as Oltanis Orbit uses it: a half of a lift's door, away from its place where the lift is there."""
+    link, state = _numbers(o, '2i', 0x10)
+    return put(o, *_numbers(o, '3f', 0x1C)) if _is_open(room, link, state) else None
+
+
+def barn_door(room, o):
+    """l15/mobys/swinging_door.c: shut, 35 degrees from where it is placed. It opens for whoever comes near."""
+    turn = math.radians(-35.0 if _numbers(o, 'i', 0x10)[0] else 35.0)
+    return put(o, rotation=(*o['rotation'][:2], o['rotation'][2] + turn))
+
+
+def fleet_shuttle(room, o):
+    """l17/mobys/shuttle.c: waits at the second of its stops."""
+    matrix, _into, rotation = room.box(_numbers(o, 'i', 0x7C)[0])
+    return Still(tuple(matrix[3, :3]), tuple(rotation), room.words(0x1623AC)[0])
+
+
+def green_lock(room, o):
+    """l18/mobys/thruster_pack_lock_green.c: sunk into the ground below it. ``spawned.locks`` has what stands above."""
+    x, y, z = o['position']
+    return Still((x, y, room.ground((x, y, z + 1.0)) + room.words(0x1619A0)[0]), o['rotation'], room.words(0x161998)[0])
+
+
+def red_lock(room, o):
+    """l18/mobys/thruster_pack_lock_red.c: one of the two rises when the level starts."""
+    return put(o, dz=room.words(0x161A18)[0], scale=room.words(0x161A10)[0]) if _numbers(o, 'i', 0x60)[0] else None
+
+
+def on_the_ground(room, o):
+    """shared/props/hydrodisplacer_faucet.c and l07's class 878: put on the ground below them, if there is any within 10 units."""
+    x, y, z = o['position']
+    ground = room.ground(o['position'])
+    return Still((x, y, ground), o['rotation'], o['scale']) if ground and abs(ground - z) < 10 else None
+
+
+def falling_platform(room, o):
+    """l07/mobys/command_falling_platform.c: half of them, at random, are turned around."""
+    return put(o, rotation=np.add(o['rotation'], (0, 0, math.pi))) if room.random(o).integers(2) else None
+
+
 RULES = {
-    660: fighter_jet, 688: bomber, 666: stationary_ship, 703: piston_platform, 705: fan, 715: piston_platform, 746: bridge_half,
+    341: on_the_ground, 878: on_the_ground, 1069: falling_platform,
+    240: hoven_platform, 1259: beam_post, 1274: planet_buster, 557: freight, 1395: column_pieces, 685: path_lift, 1416: lowered(0.35),
+    **dict.fromkeys(range(1667, 1672), skyline), 1891: sign, 470: floating_prize, 1826: box_lift, 647: course_door, 1410: hovering_taxi,
+    1075: moored_boat, 1159: hatch, 244: bottom_lift, **dict.fromkeys((127, 128, 159, 169), turned_flap), 129: lift_door, 130: lift_door,
+    93: barn_door, 1448: fleet_shuttle, 583: green_lock, 586: red_lock,
+    660: fighter_jet, 688: bomber, 666: stationary_ship, 703: piston_platform, 705: fan, 712: hovering_taxi, 715: piston_platform, 746: bridge_half,
     **dict.fromkeys((75, 115, 116, 117, 118, 119, 120, 132, 795), traffic),
     822: train, 825: spinning_sign, 868: gliding_platform, 905: gliding_platform, 928: gliding_platform,
     617: last_point, 434: booster, 481: hovering_platform, **dict.fromkeys((466, 480, 485, 486, 488, 490, 493, 494, 495, 498, 555), plow),
@@ -1110,7 +1324,8 @@ _FAST = 4 * math.pi
 TURNS = {**dict.fromkeys((466, 480), ((0, 0, _FAST),)), **dict.fromkeys((485, 486, 494, 495, 498, 555), ((0, 2, _FAST),)),   # l04/mobys/snow_plow.c
          **dict.fromkeys((488, 493), ((0, 2, _FAST), (1, 2, _FAST))), 1143: ((1, 2, -math.pi / 2),),   # shared/vendor/vendor_orb.c
          481: tuple((joint, 2, 18.85) for joint in range(3)),   # l04/mobys/floating_platform.c; that it is about Z is inferred
-         424: ((0, 0, math.pi / 2),)}   # l08/mobys/shuttle.c
+         424: ((0, 0, math.pi / 2),),   # l08/mobys/shuttle.c
+         1075: tuple((joint, 0, 2.6179938) for joint in range(4))}   # l11/mobys/pokitaru_boat.c, its water wheels
 ONLY = {}    # class: the levels whose update function a rule follows, where another level gives the class another
 
 

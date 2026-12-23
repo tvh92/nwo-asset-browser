@@ -111,6 +111,20 @@ class NebulaTests(unittest.TestCase):
         self.assertIsNone(ambient.split_door(None, placed(settings=struct.pack('<2i', 4, 0))))
 
 
+class DoorTests(unittest.TestCase):
+    def test_a_door_that_waits_for_nothing_is_open_and_one_that_waits_is_shut(self):
+        lift, other = placed(244, index=0), placed(1, index=1)
+        door = lambda link, state: placed(129, struct.pack('<4x3i', 0, 0, 0) + struct.pack('<3i3f', link, state, 0, 0.0, 0.0, 1.65), index=2)
+        for link, state, height in ((-1, 7, 1.65), (0, 7, 1.65), (0, 6, None), (1, 7, None)):
+            thing = door(link, state)
+            moved = ambient.lift_door(Room([lift, other, thing]), thing)
+            self.assertEqual(moved and round(moved.position[2] - thing['position'][2], 4), height)
+
+    def test_a_post_slides_between_two_points_by_a_sine(self):
+        moves = ambient.between(np.array([[0.0, 0, 0], [4, 0, 0]]), 2.0, 0.0, (0, 0, 0), 1.0)
+        np.testing.assert_allclose(moves.place(np.array([0.0, math.pi / 4, 3 * math.pi / 4]))[0][:, 0], (2, 4, 0), atol=1e-9)
+
+
 class LapTests(unittest.TestCase):
     def test_a_loop_goes_on_when_the_levels_clock_starts_again(self):
         matrices = np.zeros((7, 3, 4))
@@ -147,6 +161,26 @@ class DiscTests(unittest.TestCase):
             self.assertEqual(sum(isinstance(found.get(i), ambient.Moves) for i in np.flatnonzero(numbers == number)), count)
         links = [found[i].columns() for i in np.flatnonzero(numbers == 1181) if i in found]
         self.assertGreater(len(links), 100)
+
+    def test_no_rule_stumbles_on_any_level(self):
+        for number in range(19):
+            self.assertEqual(ambient.movements(level.Level(self.disc, number))[1], [], number)
+
+    def test_the_traffic_around_kalebo_keeps_apart(self):
+        source = level.Level(self.disc, 16)
+        found, _notes = ambient.movements(source)
+        ships = [found[i] for i, o in enumerate(ambient.liquids.objects(source.gameplay())) if 1667 <= o['number'] <= 1671 and o['group'] == 40]
+        self.assertEqual(len(ships), 15)
+        starts = sorted(ship.start for ship in ships)
+        np.testing.assert_allclose(np.diff(starts), ships[0].seconds / 15)
+
+    def test_planet_buster_brings_its_parts(self):
+        source = level.Level(self.disc, 12)
+        found, _notes = ambient.movements(source)
+        objects = ambient.liquids.objects(source.gameplay())
+        parts = [found.get(i) for i, o in enumerate(objects) if 1272 <= o['number'] <= 1280]
+        self.assertEqual(len(parts), 17 + 1)
+        self.assertTrue(all(isinstance(part, ambient.Moves) for part in parts))
 
     def test_other_games_have_no_rules_yet(self):
         class Other:
