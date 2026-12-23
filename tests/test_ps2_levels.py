@@ -59,6 +59,42 @@ class LightTests(unittest.TestCase):
             self.assertEqual(static._later_normals(bytes(data), 'rac2')[1]['flat'], (9, 8, 7, 6))
 
 
+def terrain_block(strip=(0, 1, 2, 3)):
+    """A block of one fragment: three vertices, and a fourth the finest detail adds on the first one's position."""
+    def vif(command, count, *chunks):
+        data = b''.join(chunks)
+        return struct.pack('<I', command << 24 | count << 16) + data + bytes(-len(data) % 4)
+    counts = [3, 0, 0, 0, 0, 1] + [0] * 14
+    common = (vif(world.V4_16, 5, struct.pack('<20H', *counts)) + vif(world.V4_32, 5, bytes(80)) + vif(world.STROW, 0, bytes(16))
+              + vif(world.V4_16, 3, *(struct.pack('<4h', 0, 0, 0, 2 * i) for i in range(3)))
+              + vif(world.STROW, 0, struct.pack('<4i', 1024, 0, 0, 0))
+              + vif(world.V3_16, 3, struct.pack('<9h', 0, 0, 0, 1024, 0, 0, 0, 1024, 0)))
+    common += bytes(-len(common) % 16)
+    fine = (vif(world.V4_8, 2, struct.pack('<8b', len(strip) - 128, 0, 0, 0, 0, 0, 0, 0)) + vif(world.V4_8, 1, bytes(strip))
+            + vif(world.V4_16, 1, struct.pack('<4h', 4096, 0, 0, 0)))
+    end = len(common) + len(fine)
+    header = bytearray(64)
+    struct.pack_into('<I', header, 0x10, 64)
+    struct.pack_into('<5H', header, 0x16, 0, len(common), len(common), 0, end)
+    header[0x22], header[0x28], header[0x3C] = len(common) // 16, 1, 3
+    struct.pack_into('<H', header, 0x30, end)
+    return struct.pack('<2I', 16, 1) + bytes(8) + bytes(header) + common + fine + bytes(16 + 3 * 8)
+
+
+class TerrainTests(unittest.TestCase):
+    def test_the_finest_detail_may_add_vertices_without_a_position(self):
+        part, notes = world.terrain(terrain_block(), one_light(), 'rac3')
+        self.assertEqual(notes, [])
+        self.assertEqual(part['faces'][0].tolist(), [[0, 1, 2], [1, 2, 3]])
+        self.assertEqual(part['positions'][3].tolist(), part['positions'][0].tolist())
+        self.assertEqual(part['uvs'][3].tolist(), [1, 0])
+
+    def test_a_strip_that_names_no_vertex_leaves_its_fragment_out(self):
+        part, notes = world.terrain(terrain_block((0, 1, 2, 4)), one_light(), 'rac3')
+        self.assertIsNone(part)
+        self.assertIn('names no vertex', notes[0])
+
+
 class PlacementTests(unittest.TestCase):
     def test_rows_turn_the_games_axes_to_y_up(self):
         columns = world.euler_columns(np.array([[1.0, 2, 3]]), np.zeros((1, 3)), np.array([2.0]))

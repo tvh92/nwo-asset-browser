@@ -148,14 +148,13 @@ def _fragment(data, table, header, game):
     positions, infos = [common[5][2]], [common[3][2]]
     strips = indices = None
     for stage, piece in enumerate((_span(data, start + fine, finest - fine), _span(data, start + finest, end - finest))):
-        count = vu[2 + stage * 2]
+        count, more = vu[2 + stage * 2:4 + stage * 2]   # vertices with a position, then further ones on known positions
         packets = _packets(piece)
-        placed = [p for p in packets if p[0] == V3_16]
-        if count:
-            if len(placed) != 1 or placed[0][1] != count:
-                raise ValueError('unexpected terrain refinement')
-            positions.append(placed[0][2])
-            infos += [p[2] for p in packets if p[0] == V4_16]
+        placed, added = ([p for p in packets if p[0] == kind] for kind in (V3_16, V4_16))
+        if sum(p[1] for p in placed) != count or sum(p[1] for p in added) != count + more:
+            raise ValueError('unexpected terrain refinement')
+        positions += [p[2] for p in placed]
+        infos += [p[2] for p in added]
         if stage == 1:
             bytes_ = [p[2] for p in packets if p[0] == V4_8]
             if len(bytes_) < 2:
