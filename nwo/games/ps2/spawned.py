@@ -364,6 +364,7 @@ class Rocks(Group):
     def __init__(self, asteroids, kind):
         self.asteroids, self.which = asteroids, np.flatnonzero(asteroids.kinds == kind)
         super().__init__(asteroids.CLASSES[kind], self.at(0.0, None)[0])
+        self.colours = [(0x80,) * 3 if k < asteroids.DRIFTING else colour for k, colour in zip(self.which, self.colours)]
 
     def at(self, clock, eye):
         matrices, alphas = self.asteroids.all(clock, eye)
@@ -603,6 +604,11 @@ def gates(r):
     return still(1247, r.objects(1248), place) if r.number == 11 else []
 
 
+def bars(r):
+    """l11/mobys/pokitaru_paired_rotation.c: the mirrored half, until the two turn."""
+    return still(65, r.objects(65) if r.number == 11 else [], lambda thing: own(thing) * np.array([*MIRROR, 1.0])[:, None])
+
+
 def shields(r):
     """l13/mobys/forcefield_tower.c, hit_proxy.c"""
     things = r.objects(170) if r.number == 13 else []
@@ -690,7 +696,7 @@ def replaced(level):
     return frozenset({1264}) if liquids.supported(level) and level.number == 11 else frozenset()
 
 
-MAKERS = (halos, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
+MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
           gunship, swarms, asteroids, tankers)
 
 
