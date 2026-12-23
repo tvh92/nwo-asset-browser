@@ -58,6 +58,16 @@ class EngineTests(unittest.TestCase):
         self.assertLessEqual(len(engine), 21)
         self.assertGreater(len(engine), 15)
 
+    def test_a_flame_stops_at_a_wall(self):
+        grid = types.SimpleNamespace(around=lambda _low, _high: np.array([[(1, -9, -9), (1, 9, -9), (1, 0, 20)]], float))
+        engine = particles.Particles([], lambda _kind: [7])
+        engine.collision, engine.eye = grid, np.zeros(3)
+        particles.flames(engine, np.zeros((2, 3)), np.array([(0.3, 0, 0), (-0.3, 0, 0)]), 0x40, 18)
+        engine.step(6, engine.eye, AHEAD)
+        stopped, free = engine.living[40].position[:, 0]
+        self.assertTrue(0.85 < stopped < 0.95)                         # 0.055 before it, and crawling back
+        self.assertLess(free, -1.7)
+
     def test_too_many_shorten_the_reach(self):
         engine = self.engine(Steady([[k / 4, 0, 0] for k in range(200)], count=5, life=30))
         engine.step(400, (0, 0, 0), AHEAD)
@@ -150,7 +160,7 @@ class LightTests(unittest.TestCase):
         balls = matrices[np.abs(matrices[:, :3]).sum((1, 2)) > 0, 3]
         glows_ = engine.frame(None, None)['particles']['position'][:, np.argsort(effects._ORDER)]
         self.assertGreater(len(balls), 5)
-        self.assertTrue(all(np.linalg.norm(glows_ - ball, axis=1).min() < 0.1 for ball in balls))
+        self.assertTrue(all(np.linalg.norm(glows_ - ball, axis=1).min() < 1e-3 for ball in balls))
 
     def test_the_viewer_keeps_the_eight_nearest(self):
         effects = live_effects.Effects.__new__(live_effects.Effects)

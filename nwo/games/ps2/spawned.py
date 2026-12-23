@@ -551,7 +551,7 @@ class Balls(Group):
         for wire, rows in zip(self.wires, found):
             turn, since = wire.run(tick)
             starts, slows = wire.births(turn)
-            ages = since - starts
+            ages = since - starts + 1
             living = (ages > 0) & (ages < wire.LIFE)
             starts, slows, ages = starts[living], slows[living], ages[living]
             places = wire.along(wire.SPEED * (starts + (1 - slows ** ages) / (1 - slows)))

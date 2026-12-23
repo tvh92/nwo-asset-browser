@@ -226,7 +226,7 @@ The game makes them near the camera and Ratchet only. Here an object starts when
 What is not the game's, or is missing:
 
 - The flashes over electric water never pause: the length of the pause is nought in the program, and the first wait of 200 ticks is left out. They show from inside the object's volume, as in the game, but for the camera instead of Ratchet.
-- Orxon's flames go through walls; the game stops them there.
+- Orxon's flames stop at the walls of the collision grid, as in the game, but go through placed objects, which the game's stop at.
 - The rays stay at the place in the gameplay file. The game lifts and rocks some of these objects.
 - What only a fight, Ratchet or a switch starts is left out. So are, for now: the sparks of Kerwan's traffic of classes 75 and 119, which are objects of their own, and those of the platforms of class 240 in Hoven. The recording still shows those of them that it caught.
 

@@ -225,7 +225,7 @@ GROWTH, FLAMES = 260000 / 18, 12   # of a flame, a tick; the list its pictures a
 
 def flame(p, e):
     """Kind 40, update_splitting_effect_particle_with_collision_response_and_fade: grows until its time is up, then breaks in two
-    again and again while it shrinks. The game also stops one at a wall, which is left out."""
+    again and again while it shrinks. One that meets a wall crawls on along it, twice as large at first, and shrinks as well."""
     r, waiting = e.random, p.life > 0
     out = np.flatnonzero(timer(p.life) & waiting)
     if len(out):
@@ -241,6 +241,13 @@ def flame(p, e):
         p.position[out] = moved()
     first = e.pictures(FLAMES)[0]
     p.b[:, 2] = first + (p.life + p.h[:, 27] + (p.b[:, 2].astype(np.int64) - first) & 7)
+    if e.collision is not None:
+        stopped, places, out = met(e.collision, p.position, p.f[:, 8:11])
+        speed = p.f[stopped, 8:11]
+        p.f[stopped, 8:11] = (speed - 2 * (speed * out).sum(1, keepdims=True) * out) * 0.02
+        p.position[stopped] = places + out * 0.055 - p.f[stopped, 8:11]      # which is added below
+        p.size[stopped] *= np.where((p.size[stopped] < 200000) & (p.b[stopped, 0x38] & 8 == 0), 2, 1)
+        p.b[stopped, 0x38] |= 8
     p.position[:] += p.f[:, 8:11]
     ending = p.b[:, 0x38] & 8 != 0
     p.h[:, 27] += ending.astype(np.int16)
@@ -253,6 +260,21 @@ def flame(p, e):
     p.f[:, 12] += np.where(p.f[:, 12] < 0, 1, np.where(p.f[:, 12] > 1, -1, 0))
     p.spin[:] = (p.f[:, 12] * 256).astype(np.int64) & 255
     return p.size <= 0
+
+
+def met(collision, places, ways):
+    """What of (n, 3) ``places`` meets a wall on its way: (their numbers, where, the directions out of the wall)."""
+    starts, ways = places.astype(np.float64), ways.astype(np.float64)
+    cells, whose = np.unique(np.floor(starts / 4).astype(int), axis=0, return_inverse=True)
+    shares, out = np.ones(len(starts)), np.zeros((len(starts), 3))
+    for k in range(len(cells)):
+        own = np.flatnonzero(whose.ravel() == k)
+        ends = np.concatenate([starts[own], starts[own] + ways[own]])
+        walls = collision.around(ends.min(0), ends.max(0))
+        if len(walls):
+            shares[own], out[own] = effects.faces(starts[own], ways[own], np.tile(walls, (len(own), 1, 1)), np.repeat(np.arange(len(own)), len(walls)))
+    stopped = np.flatnonzero(out.any(1))
+    return stopped, (starts + ways * shares[:, None])[stopped], out[stopped]
 
 
 def flames(e, places, speeds, flags, life, size=10000.0):
@@ -467,6 +489,7 @@ class Particles:
         self.random, self.tick, self.pictures = np.random.default_rng(seed), 0, pictures
         self.emitters, self.living, self.new = emitters, {}, {}
         self.eye, self.share, self.sources = None, 1.0, np.zeros((0, 32), np.float32)
+        self.collision = None         # the level's ``effects.Collision``, where an emitter's particles need it
         self.now, self.clock = 0, 0   # the tick of the level's time that is made, and that of the last step's end
         self.hidden = frozenset()     # the classes that give nothing now: the viewer puts ``tied`` here when it hides the objects
         for emitter in emitters:
@@ -1108,12 +1131,16 @@ class Smoke(Emitter):
 class Torches(Emitter):
     """l10/mobys/timed_effect_emitter.c, class 702: flames that blow for a time and rest for a time."""
 
-    def __init__(self, things):
+    def __init__(self, things, collision=None):
         super().__init__([t['position'] for t in things], [t['rotation'] for t in things])
+        self.collision = collision
         self.speeds, self.times = np.zeros(len(things)), np.zeros((len(things), 2), int)
         for k, thing in enumerate(things):
             self.speeds[k], *self.times[k] = struct.unpack_from('<f2i', thing['settings'])
         self.blows = np.zeros(len(things), bool)
+
+    def start(self, engine):
+        engine.collision = self.collision
 
     def tick(self, e, on):
         blowing_ = on[self.blows[on]]
@@ -1422,7 +1449,7 @@ SHARED = {1134: rays(sparks=bolt_sparks), 750: waiting, 803: targets, 78: standi
 directed = lambda _r, things: [Directed(things)]
 GIVERS = {0: {760: smoke}, 2: {1479: vents}, 6: {1512: cables, 911: lambda r, t: [Gas(t, r.program.words(0x161CEC, '4f2I5i3f'))]},
           8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)]},
-          10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda _r, t: [Torches(t)], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners)},
+          10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda r, t: [Torches(t, r.collision())], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners)},
           14: {1224: beams}}
 
 
