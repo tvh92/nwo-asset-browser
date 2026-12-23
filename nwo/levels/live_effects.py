@@ -195,6 +195,7 @@ class Effects:
         for effect in self.made:
             weather = getattr(effect, "weather", False)
             if not hidden(view, PARTICLES if weather else SURFACES):
+                effect.clock = now   # what the placed characters move by
                 effect.step(ticks, eye, forward)
                 (particles if weather else surfaces).append(in_rows(effect.frame(eye, forward)))
         return surfaces, particles

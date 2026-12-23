@@ -17,7 +17,7 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import effects, liquids, spawned, world
+from nwo.games.ps2 import anim, effects, liquids, moby, moby_motion, spawned, world
 
 TICK = effects.TICK
 KEEP = 0x60                                      # the alpha from which these are written to the depth buffer
@@ -44,6 +44,27 @@ def quads(corners, uvs, colours, texture, blend, clamp=(0, 0), keep=KEEP):
             np.broadcast_to(colours, (count, 4, 4))[:, CORNERS].reshape(-1, 4), texture, blend, clamp, keep)
 
 
+FACING = np.array([(-1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (1.0, -1.0)])      # a sprite's corners across and up, and their uvs
+SPRITE_UVS = np.array([(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)])
+UP = np.array([0.0, 0.0, 1.0])
+
+
+def facing(places, eye):
+    """The axes (toward the camera, across, up), each (n, 3), of flat things at ``places`` that turn to the camera."""
+    ahead = unit(eye - places)
+    across = unit(np.cross(ahead, UP))
+    return ahead, across, np.cross(across, ahead)
+
+
+def sprites(places, eye, sizes, colours, texture, offset=0.0):
+    """The batch of glows that face the camera: shared/rendering/effects/draw_textured_effect_strip.c. ``offset``: how much nearer to
+    it they are drawn."""
+    ahead, across, up = facing(places, eye)
+    sizes = np.broadcast_to(sizes, len(places))[:, None, None]
+    corners = (places + ahead * offset)[:, None] + sizes * (across[:, None] * FACING[:, :1] + up[:, None] * FACING[:, 1:])
+    return quads(corners, SPRITE_UVS, colours, texture, ADDED, (1, 1))
+
+
 def between(starts, ends, eye, wide, end_wide):
     """The corners (n, 4, 3) of quads from ``starts`` to ``ends`` that turn their flat side to the camera, half ``wide`` and
     ``end_wide`` across."""
@@ -67,6 +88,8 @@ def sphere_map(towards, normals):
 class Glows:
     """All parts of a level as one effect of ``effects``' kind."""
 
+    clock = None                  # the viewer's level time in seconds, which the placed characters move by
+
     def __init__(self, parts):
         self.parts = parts
 
@@ -76,6 +99,8 @@ class Glows:
 
     def frame(self, eye, forward):
         eye, forward = np.asarray(eye, np.float64), np.asarray(forward, np.float64)
+        for part in self.parts:
+            part.clock = part.time * TICK if self.clock is None else self.clock
         found = [batch for part in self.parts for batch in part.batches(eye, forward) if len(batch[0])]
         if not found:
             return effects.surface(np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 4), np.uint8), [])
@@ -91,7 +116,7 @@ class Glows:
 
 
 class Part:
-    time = 0
+    time, clock = 0, 0.0
 
     def step(self, ticks, _eye, _forward):
         self.time += ticks
@@ -136,9 +161,10 @@ class Mirrors(Part):
         yield (self.positions, uvs[self.order], self.colours, *self.state)
 
 
-class Containers(Part):
-    """shared/enemies/gadgebot_spawn_container.c: the glass of the boxes the gadgebots stand in. It shows its surroundings when
-    the camera is near."""
+class Glass(Part):
+    """Quads that show their surroundings while the camera is near: shared/enemies/gadgebot_spawn_container.c and
+    shared/vehicles/veldin_ship.c. ``mesh``: vertices and normals, the quads' (vertex, uv) numbers, the uvs of one seen from afar and
+    the quads' centres and normals, the last two None for one that is drawn whole. ``columns``: the matrices it is drawn with."""
 
     NEAR = 16.0
 
@@ -146,22 +172,21 @@ class Containers(Part):
         self.mesh, self.columns, self.state, self.colour = mesh, columns, (texture, blend), colour
 
     def batches(self, eye, _forward):
-        vertices, normals, faces, uvs, centres, facing = self.mesh
+        vertices, normals, faces, uvs, centres, facings = self.mesh
         for matrix in self.columns:
             turn, place = matrix[:3, :3], matrix[3, :3]
-            world_vertices = vertices @ turn + place
-            shown = ((centres @ turn + place - eye) * (facing @ turn)).sum(1) <= 0
-            corners = faces[shown]
-            if (np.abs(place - eye)[:2] < self.NEAR).all():
+            placed, corners = vertices @ turn + place, faces
+            if centres is not None:
+                corners = faces[((centres @ turn + place - eye) * (facings @ turn)).sum(1) <= 0]
+            if uvs is None or (np.abs(place - eye)[:2] < self.NEAR).all():
                 # The game leaves the normals a tenth long, so the picture hardly depends on them.
-                around = unit(world_vertices - eye)
-                short = unit(normals @ turn) * 0.1
+                around, short = unit(placed - eye), unit(normals @ turn) * 0.1
                 seen = unit(around - 2 * (around * short).sum(-1, keepdims=True) * short)
                 high = np.sqrt(np.maximum(2 * (seen[:, 2:] + 1), 1e-9))
                 places = (seen[:, :2] / (2 * high) + 0.5)[corners[..., 0]]
             else:
                 places = uvs[corners[..., 1]]
-            yield quads(world_vertices[corners[..., 0]], places, self.colour, *self.state)
+            yield quads(placed[corners[..., 0]], places, self.colour, *self.state)
 
 
 class Ripples(Part):
@@ -311,32 +336,26 @@ class Belts(Part):
 
 class Lasers(Part):
     """l17/mobys/fleet_beam.c: beams that reach to the first wall, some of which go to and fro. ``beams``: [(place, direction, the
-    place it goes to or None, its speed)]."""
+    place it goes to, its own for one that stays, and its speed)]."""
 
     REACH, BEHIND, BREATH = 13.0, 0.2, 29 / 0.5      # the last: its model's first clip lasts 29 frames, half a frame a tick
     START = 2                                        # and has played for so long when the level starts
 
     def __init__(self, beams, collision, uvs, colour, texture, blend):
-        self.beams, self.collision, self.uvs, self.colour, self.state = beams, collision, uvs, colour, (texture, blend)
-        self.still = [target is None and self.end(place, way) for place, way, target, _speed in beams]
-
-    def end(self, place, way):
-        share = self.collision.line(place, place + way * self.REACH) if self.collision else None
-        return place + way * self.REACH * (1.0 if share is None else share)
+        self.uvs, self.colour, self.state = uvs, colour, (texture, blend)
+        self.places, self.ways, targets, self.speeds = (np.array(column, np.float64) for column in zip(*beams))
+        self.go, self.ways = targets - self.places, self.ways * self.REACH
+        walls = []
+        for ends in zip(self.places, targets, self.places + self.ways, targets + self.ways):
+            walls.append(collision.around(np.min(ends, 0) - 0.1, np.max(ends, 0) + 0.1) if collision else np.zeros((0, 3, 3)))
+        self.walls, self.owners = np.concatenate(walls), np.repeat(np.arange(len(walls)), [len(w) for w in walls])
 
     def batches(self, eye, _forward):
-        starts, ends = [], []
-        for (place, way, target, speed), end in zip(self.beams, self.still):
-            if target is not None:
-                far = np.linalg.norm(target - place)
-                gone = self.time * TICK * speed / max(far, 1e-6) % 2.0
-                place = place + (target - place) * min(gone, 2.0 - gone)
-                end = self.end(place, way)
-            starts.append(place - way * self.BEHIND)
-            ends.append(end)
-        if not starts:
-            return
-        starts, ends = np.array(starts), np.array(ends)
+        far = np.linalg.norm(self.go, axis=1)
+        gone = self.time * TICK * self.speeds / np.maximum(far, 1e-6) % 2.0
+        places = self.places + self.go * np.minimum(gone, 2.0 - gone)[:, None]
+        starts = places - self.ways * (self.BEHIND / self.REACH)
+        ends = places + self.ways * effects.shares(places, self.ways, self.walls, self.owners)[:, None]
         wide = 0.09 - 0.02 * math.cos((self.time + self.START) / self.BREATH * 2 * math.pi)
         yield quads(between(starts, ends, eye, wide, wide), self.uvs, self.colour, *self.state)
 
@@ -364,6 +383,300 @@ class Backdrop(Part):
             colours = np.concatenate([effects.tween(*pair, [share]) for pair, share in zip(self.colours, np.minimum(swing, 2 - swing))])
             yield quads(corners, np.stack([np.sin(turn), np.cos(turn)], -1) * 0.5 + 0.5, colours, self.textures[2], ADDED,
                         keep=effects.NO_DEPTH)
+
+
+class Vendors(Part):
+    """shared/vendor/vendor.c: the four lights of a Gadgetron vendor, and the light and the ring above it, which open as the camera
+    comes near and close as it goes."""
+
+    OPEN, SHUT, STEP = (16.0, 8.0), (18.0, 10.0), 0.1       # how near across and in height; how much it opens a tick
+    AROUND, HIGH, SIZE = 1.1, 0.59, 0.1333                  # the lights
+
+    def __init__(self, things, vertices, uvs, colours, corners, textures):
+        self.places = np.array([thing['position'] for thing in things], np.float64)
+        angle = np.arange(4) * math.pi / 2 - math.pi
+        ring = np.stack([np.cos(angle) * self.AROUND, np.sin(angle) * self.AROUND, np.full(4, self.HIGH)], -1)
+        self.lights = np.concatenate([ring @ columns(thing)[:3, :3] + thing['position'] for thing in things])
+        self.beam, self.uvs, self.colours, self.textures = vertices[corners], uvs[corners], colours[corners], textures
+        self.near, self.size = np.zeros(len(things), bool), np.zeros(len(things))
+
+    def step(self, ticks, eye, forward):
+        super().step(ticks, eye, forward)
+        away = np.stack([np.linalg.norm((self.places - eye)[:, :2], axis=1), np.abs(self.places[:, 2] - eye[2])], -1)
+        self.near = np.where(self.near, (away <= self.SHUT).all(1), (away <= self.OPEN).all(1))
+        self.size = np.clip(self.size + np.where(self.near, self.STEP, -self.STEP) * ticks, 0, 1)
+
+    def batches(self, eye, forward):
+        turns = self.time * len(self.places)                # each vendor moves on what they share
+        yaw = math.atan2(forward[1], forward[0])
+        axes = np.array([(math.cos(yaw), math.sin(yaw), 0), (-math.sin(yaw), math.cos(yaw), 0), (0, 0, 1)])
+        ring = turns * 0.01 % 1.0
+        for place, size in zip(self.places, self.size):
+            if size > 0:
+                wide = np.array([size, size, 1.0])
+                yield quads(self.beam @ axes * wide + place, self.uvs + (0, ring), self.colours, self.textures[0], 0x4044)
+                half = ring * 1.2 * size
+                corners = np.array([(x * half, y * half, ring * 1.4 + (1.1 if x < 0 else 0.9)) for y in (-1, 1) for x in (-1, 1)])
+                yield quads((corners @ axes + place)[None], SPRITE_UVS[:, ::-1], np.array([128, 128, 128, int((1 - ring) * 128)], np.uint8),
+                            self.textures[1], 0x4044)
+        light = np.array([0, 0, int(math.sin(turns * 0.05) * 48) + 96, 0x80], np.uint8)
+        yield sprites(self.lights, eye, self.SIZE, light, self.textures[2])
+
+
+class Balls(Part):
+    """shared/pickups/nanotech_ball.c: the balls in the nanotech crates."""
+
+    BOB, SWING, SIZE, HALO = 0.06, math.radians(2.0), 0.3, 1.125
+
+    def __init__(self, things, ball, halo, shine, textures, seed=1):
+        self.places = np.array([thing['position'] for thing in things], np.float64)
+        self.turns = np.stack([columns(thing)[:3, :3] for thing in things])
+        self.phases = np.random.default_rng(seed).uniform(0, math.pi, len(things))
+        (vertices, uvs, colours), strips, self.textures = ball, [(0, 148), (146, 109), (254, 36)], textures
+        order = np.concatenate([effects.strips([count]) + first for first, count in strips])
+        self.ball = vertices[order], uvs[order], colours[order]
+        self.halo = halo * (self.SIZE * np.array([1, 1, self.HALO, self.HALO])[:, None])
+        self.shine = shine
+
+    def batches(self, eye, _forward):
+        swing = np.sin(self.phases + self.time * self.SWING)
+        middles = self.places + (0, 0, 0.5) + swing[:, None] * self.BOB * UP
+        ahead = unit(eye - middles)
+        across = unit(np.cross(self.turns[:, 2], ahead))
+        axes = np.stack([ahead, across, np.cross(ahead, across)], 1)
+        count = len(middles)
+        tint = np.zeros((count, 4, 4), np.uint8)
+        tint[:, :2, :3], tint[:, :2, 3] = (0x20, 0x20, 0x80), (swing * 64 + 128).astype(int)[:, None]
+        corners = (self.halo.reshape(-1, 3) @ axes + middles[:, None]).reshape(-1, 4, 3)
+        yield quads(corners, np.array([(0.5, 0.5), (0.5, 0.5), (0.5, 1.0), (0.5, 1.0)]), np.repeat(tint, len(self.halo), 0),
+                    self.textures[1], ADDED, keep=effects.NO_DEPTH)
+        corners = (self.shine.reshape(-1, 3) @ self.turns + self.places[:, None]).reshape(-1, 4, 3)
+        away = (corners - eye)[..., ::2]                    # across and up; the game leaves out how far
+        yield quads(corners, np.fmod(unit(away) + 0.5, 8.0), np.array([0x7F, 0x7F, 0x7F, 0x10], np.uint8), self.textures[2], BLENDED,
+                    keep=effects.NO_DEPTH)
+        vertices, uvs, colours = self.ball
+        yield ((vertices @ axes + middles[:, None]).reshape(-1, 3), np.tile(uvs, (count, 1)), np.tile(colours, (count, 1)),
+               self.textures[0], BLENDED, (0, 0), effects.NO_DEPTH)
+
+
+class Lights(Part):
+    """shared/props/breakable_lamp.c: a glow at the top of each lamp; some flicker."""
+
+    def __init__(self, places, sizes, colours, flickers, texture, seed=1):
+        self.places, self.sizes, self.colours, self.flickers, self.texture = places, sizes, colours, flickers, texture
+        self.random = np.random.default_rng(seed)
+
+    def batches(self, eye, _forward):
+        colours = self.colours
+        if self.flickers.any():
+            colours = colours.copy()
+            colours[self.flickers & (self.random.integers(0, 8, len(colours)) == 0), 3] >>= 1
+        yield sprites(self.places, eye, self.sizes, colours, self.texture, -0.1)
+
+
+class Searchlights(Part):
+    """shared/props/lamp.c: the two beams of a lamp that swings, each of ten quads that widen and fade."""
+
+    WIDE, QUADS = math.radians(30.0), 10
+
+    def __init__(self, places, yaws, first, second, uvs, colours, texture, seed=1):
+        random, count = np.random.default_rng(seed), len(places)
+        self.places, self.yaws, self.uvs, self.texture = places, yaws, uvs, texture
+        self.phases = random.uniform(-math.pi, math.pi, (2, count))
+        turn = lambda low, high: np.radians(random.uniform(low, high, count) * random.choice((-1, 1), count))
+        self.rates = np.stack([turn(12, 15), turn(27, 30)])
+        steps = (np.arange(self.QUADS)[:, None] + (0, 1, 0, 1)) * 0.1
+        side, up = np.array([1, 1, -1, -1]), np.arange(self.QUADS)[:, None] * np.ones(4)
+        shift = lambda wide, high: np.stack([steps * wide * side, steps * 0, up * high], -1)
+        self.corners = np.concatenate([first + shift(8.0, 10.0), second + shift(6.0, 12.0)])
+        self.colours = np.tile(effects.tween(*colours, steps.ravel()).reshape(-1, 4, 4), (2, 1, 1))
+
+    def batches(self, eye, _forward):
+        swing = np.sin(self.phases + self.rates * self.time * TICK) * self.WIDE
+        turns = np.stack([swing[0] * 0, swing[1] + self.WIDE, self.yaws + swing[0]], -1)
+        up = world.euler_columns(self.places, turns, np.ones(len(turns)))[:, 2, :3]
+        across = np.cross(unit(eye - self.places), up)
+        axes = np.stack([across, np.cross(up, across), up], 1)
+        for frame, place in zip(axes, self.places):
+            yield quads(self.corners @ frame + place, self.uvs, self.colours, self.texture, ADDED)
+
+
+class Fires(Part):
+    """shared/props/particle_spawner_smoke_fire.c: what these draw themselves: flames that rise, spread and go out in a box, others that
+    stand, and the bed below them. Their smoke is made of particles. ``fires``: a dict each."""
+
+    FADE, FULL, REPEAT, DRIFT = 60, 127, 8.0, 0.0025
+
+    def __init__(self, fires, tables, seed=1):
+        random = self.random = np.random.default_rng(seed)
+        self.fires, self.tables = fires, tables
+        self.places = np.array([fire['place'] for fire in fires], np.float64)
+        self.boxes = np.stack([fire['box'] for fire in fires])
+        counts, extras = (np.array([fire[name] for fire in fires]) for name in ('count', 'extra'))
+        self.owner = np.concatenate([np.repeat(np.arange(len(fires)), n) for n in (counts, extras)])
+        total, self.count = len(self.owner), int(counts.sum())              # first those that come and go, then those that stand
+        self.order = np.concatenate([np.arange(n) for n in counts]) + 1
+        self.at, self.flip = random.uniform(-1, 1, (total, 3)), random.integers(0, 2, total) == 1
+        self.wide, self.high, self.speed, self.scroll = np.zeros((4, total))
+        self.rise, self.stay, self.fall = np.zeros((3, self.count), int)
+        self.ranges = {name: np.array([fire[name] for fire in fires], np.float64).T for name in ('wide', 'high', 'speed')}
+        self._new(np.arange(self.count))
+        self.rise[:] = 0
+        rest, own = slice(self.count, None), self.owner[self.count:]
+        reach, tall = (np.array([fire[name] for fire in fires], np.float64)[own] for name in ('reach', 'tall'))
+        self.wide[rest], self.high[rest] = random.uniform(reach, reach + 2.0), random.uniform(tall, tall + 4.0)
+        self.speed[rest] = random.uniform(0.003, 0.005, len(own))
+        self.runs = [(texture, np.flatnonzero([fires[k]['textures'][0] == texture for k in self.owner]))
+                     for texture in dict.fromkeys(fire['textures'][0] for fire in fires)]
+
+    def _new(self, rows):
+        self.at[rows] = self.random.uniform(-1, 1, (len(rows), 3))
+        for name, (low, high) in self.ranges.items():
+            getattr(self, name)[rows] = self.random.uniform(low[self.owner[rows]], high[self.owner[rows]])
+        self.scroll[rows], self.rise[rows], self.fall[rows], self.stay[rows] = 0, self.FADE, 0, self.order[rows] * self.FADE
+
+    def step(self, ticks, eye, forward):
+        super().step(ticks, eye, forward)
+        for _ in range(ticks):
+            self.scroll = np.fmod(self.scroll - self.speed, self.REPEAT)
+            rising, falling = self.rise > 0, (self.rise == 0) & (self.fall > 0)
+            staying = ~rising & ~falling
+            self.rise[rising] -= 1
+            self.stay[staying] -= 1
+            self.fall[staying & (self.stay <= 0)] = self.FADE
+            self.fall[falling] -= 1
+            out = np.flatnonzero(falling & (self.fall == 0))
+            if len(out):
+                self._new(out)
+                self.flip[out] = self.random.integers(0, 2, len(out)) == 1
+
+    def batches(self, eye, _forward):
+        quad, quad_uvs, bed, mesh, faces, bed_uvs, mesh_uvs, lit = self.tables
+        fires, own, none = self.fires, self.owner, effects.NO_DEPTH
+        _ahead, across, up = facing(self.places, eye)
+        across = -across
+        boxes = self.boxes[own]
+        middles = (self.at[:, None] @ boxes[:, :3])[:, 0] + boxes[:, 3]
+        sides, ups = (np.where(self.flip, -1.0, 1.0)[:, None] * across[own] * self.wide[:, None]), up[own] * self.high[:, None]
+        placed = lambda rows, points: middles[rows, None] + sides[rows, None] * points[:, 1:2] + ups[rows, None] * points[:, 2:]
+        alpha = np.where(self.rise > 0, self.FULL * (1 - self.rise / self.FADE), np.where(self.fall > 0, self.fall / self.FADE * self.FULL, self.FULL))
+        tints = np.array([fire['colour'] for fire in fires], np.uint8)
+        shades = np.zeros((len(fires), 12, 4), np.uint8)
+        shades[..., :3] = np.array([fire['mesh_colour'] for fire in fires])[:, None]
+        shades[..., 3] = lit * np.array([fire['mesh_alpha'] for fire in fires])[:, None]
+        flat = lambda values, rows: values[:, faces[rows]].reshape(-1, 4, values.shape[-1])
+        for texture, rows in self.runs:                      # the game draws them without depth, the flames first
+            come, stand = rows[rows < self.count], rows[rows >= self.count]
+            colours = np.zeros((len(come), 4, 4), np.uint8)
+            colours[..., :3], colours[..., 3] = tints[own[come], None], alpha[come, None].astype(int) * np.array([0, 1, 0, 1])
+            moved = np.stack([self.scroll, self.scroll * 0], -1)[:, None]
+            yield quads(placed(come, quad), quad_uvs - moved[come], colours, texture, ADDED, keep=none)
+            if len(stand):
+                uvs = mesh_uvs + moved[stand]
+                yield quads(flat(placed(stand, mesh), slice(2, 4)), flat(uvs, slice(2, 4)), flat(shades[own[stand]], slice(2, 4)), texture,
+                            BLENDED, keep=none)
+        shades[..., 3] = lit * 0xFF
+        uvs = bed_uvs - (self.time * self.DRIFT % 1.0, 0)
+        for k, fire in enumerate(fires):
+            if fire['bed']:
+                points = self.boxes[k, 3] - UP * fire['deep'] + across[k] * bed[:, 1:2] * fire['reach'] + up[k] * bed[:, 2:] * fire['tall']
+                yield quads(points[faces], uvs[faces], shades[k][faces], fire['textures'][1], BLENDED, keep=none)
+
+
+class Lightning(Part):
+    """l14/mobys/path_lightning_controller.c: every few seconds an arc with three branches from the sky to a point of a path that the
+    camera sees."""
+
+    POINTS, BRANCH, GROW, WAIT, REACH = 40, 16, 10, 180, 350.0
+    WIDE, THIN, GLOW = 5.0, 0.5, 4.0            # half its width at the top and at the ground, and how much wider the outer light is
+
+    def __init__(self, path, textures, colours, seed=1):
+        self.random, self.path, self.textures, self.colours = np.random.default_rng(seed), path, textures, colours
+        self.left, self.wait = 0, 1
+
+    def _strike(self, eye, forward):
+        random = self.random
+        way = self.path + (0, 0, 10.0) - eye
+        far = np.linalg.norm(way, axis=1)
+        seen = np.flatnonzero((far < 255.0) & (way @ forward > 0.7 * far))[:5]
+        if not len(seen):
+            return
+        self.end = self.path[random.choice(seen)]
+        self.top = np.array([*(self.end[:2] + random.uniform(0, 20, 2) * random.choice((-1, 1), 2)), self.REACH])
+        along = np.arange(self.POINTS) * np.linalg.norm(self.top - self.end) / self.POINTS
+        off = np.zeros(self.POINTS)
+        for i in range(self.POINTS - 1):
+            off[i] = np.clip((off[i - 1] if i else 0) + random.uniform(0, 3) * random.choice((-1, 1)), -8, 8)
+        self.points, self.ages = np.stack([along, along * 0, off], -1), -(self.GROW * np.arange(self.POINTS) // self.POINTS)
+        self.life = self.left = int(random.integers(56, 91))
+        self.pulse, self.fade, side = 0, 0, random.choice((-1.0, 1.0))
+        self.branches = []
+        for _ in range(3):
+            start, angle, steps = int(random.integers(5, 23)), random.uniform(math.radians(30), math.radians(80)) * side, []
+            for k in range(self.BRANCH):
+                if k:
+                    step = math.radians(random.uniform(0, 40) * random.choice((-1, 1)))
+                    angle += step if abs(angle + step) <= math.radians(80) and angle * (angle + step) > 0 else -step
+                size = random.uniform(1, 10)
+                steps.append((size * math.cos(angle), 0, size * math.sin(angle)))
+            self.branches.append((start, np.cumsum(steps, 0)))
+            side = -side
+
+    def step(self, ticks, eye, forward):
+        super().step(ticks, eye, forward)
+        for _ in range(ticks):
+            if self.left == 0:
+                self.wait -= 1
+                if self.wait <= 0:
+                    self._strike(eye, forward)
+                continue
+            self.left -= 1
+            self.ages = np.minimum(self.ages + 1, self.GROW)
+            share = np.maximum(np.arange(self.POINTS) - 35, 0) / 5
+            self.points[:, 2] *= 1 - share
+            if self.left < self.life - self.GROW:
+                flash = 0
+                if self.life > 60 and self.pulse < 20:                  # a long one flares up again
+                    flash = int(math.sin(self.pulse * math.pi / 10) * 128) & 0xFF
+                    self.pulse += 1
+                self.fade = flash + int(255 - self.left / (self.life - self.GROW) * 255)
+            if self.left == 0:
+                self.wait = self.WAIT
+
+    def _narrow(self, share):
+        """How wide it is at a share of the way down."""
+        return self.WIDE + (self.THIN - self.WIDE) * (2 * share - share ** 2)
+
+    def _ribbon(self, points, widths, alphas, way, eye):
+        """The two lights along ``points``."""
+        ahead = unit(eye - points)
+        side = np.cross(ahead, way) * widths[:, None]
+        for wide, texture, colour, share in ((1.0, self.textures[0], self.colours[0], 1), (self.GLOW, self.textures[1], self.colours[1], 2)):
+            one, two = points + side * wide, points - side * wide
+            tint = np.empty((len(points), 4), np.uint8)
+            tint[:, :3], tint[:, 3] = colour[:3], alphas // share
+            yield quads(np.stack([one[:-1], two[:-1], one[1:], two[1:]], 1), SPRITE_UVS,
+                        np.stack([tint[:-1], tint[:-1], tint[1:], tint[1:]], 1), texture, ADDED)
+
+    def batches(self, eye, _forward):
+        if self.left == 0:
+            return
+        way = unit(self.end - self.top)
+        across = unit(np.cross(way, (1.0, 0, 0)))
+        frame = np.array([way, across, np.cross(across, way)])
+        alphas = np.clip((np.maximum(self.ages, -self.GROW) * 255 // self.GROW) - self.fade, 0, 255)
+        placed = self.points @ frame + self.top
+        placed[-1] = self.end
+        placed[0] = placed[1]
+        rows = np.maximum(np.arange(self.POINTS) - 1, 0)
+        yield from self._ribbon(placed, self._narrow(rows / self.POINTS), alphas, way, eye)
+        for start, steps in self.branches:
+            points = np.concatenate([self.points[start][None], self.points[start] + steps]) @ frame + self.top
+            age = np.minimum(self.ages[start:start + 1].repeat(self.BRANCH), self.GROW)
+            age[1:] = self.ages[start + 1:start + self.BRANCH]
+            shown = np.clip(age * 255 // self.GROW - self.fade, 0, 255)
+            widths = self._narrow(start / self.POINTS) * 0.75 * 0.95 ** np.maximum(np.arange(self.BRANCH) - 1, 0)
+            yield from self._ribbon(points[:-1], widths, shown, way, eye)
 
 
 # -- what the parts are made of, read from the disc ----------------------------------------------------------
@@ -535,7 +848,7 @@ def containers(r):
             r.vectors(at + 0xE30, 42), r.vectors(at + 0x800, 42))
     found = [columns(dict(thing, position=place, rotation=(0.0, 0.0, thing['rotation'][2])))
              for thing, place in spawned.on_ground(r, r.objects(spawned.GADGEBOT))]
-    return {function: [Containers(mesh, found, r.picture(0x29), 0x2064, rgba(0x80808080))]}
+    return {function: [Glass(mesh, found, r.picture(0x29), 0x2064, rgba(0x80808080))]}
 
 
 def beams(r):
@@ -560,15 +873,16 @@ def sparks(r):
     found = {}
     for number, side, function, colours, divisors, cosines, uvs, first, second in SPARKS.get(r.number, ()):
         rows = lambda at, kind: r.array(at, kind, 12).reshape(6, 2)
+        placed = []
         for thing in r.objects(number):
-            size = (1.0, 1.0, 1.0)
-            if number == 1378:
+            matrix = columns(thing)
+            if number == 1378:                   # a vent's settings say how wide and high it is
                 wide, high = struct.unpack_from('<2f', thing['settings'])
-                size = wide, 1.0, high
-            found.setdefault(function, []).append(Sparks(
-                [columns(thing)], r.vectors(first, 4) * size, r.vectors(second, 4) * size, r.places(uvs, 4),
-                r.array(colours, 'u1', 24).reshape(6, 4), rows(divisors, '<f4').astype(np.float64), rows(cosines, '<i4') != 0,
-                r.picture(0x2C), (0x8068, 0x80A1), side))
+                matrix[:3] *= np.array([wide, 1.0, high])[:, None]
+            placed.append(matrix)
+        if placed:
+            found[function] = [Sparks(placed, r.vectors(first, 4), r.vectors(second, 4), r.places(uvs, 4), r.array(colours, 'u1', 24).reshape(6, 4),
+                                      rows(divisors, '<f4').astype(np.float64), rows(cosines, '<i4') != 0, r.picture(0x2C), (0x8068, 0x80A1), side)]
     return found
 
 
@@ -611,7 +925,7 @@ def lasers(r):
     for thing in things:
         _volume, box, speed = struct.unpack_from('<2if', thing['settings'], 0x40)
         other = struct.unpack_from('<i', thing['settings'], 0x68)[0]
-        target = r.boxes([box])[0][3] if box >= 0 else np.array(r.placed[other]['position']) if other >= 0 else None
+        target = r.boxes([box])[0][3] if box >= 0 else np.array(r.placed[other]['position']) if other >= 0 else thing['position']
         found.append((np.array(thing['position']), columns(thing)[0, :3], target, speed))
     return {0x2A95B8: [Lasers(found, r.collision, r.places(0x1E6320, 4), rgba(0x80243278), r.picture(0xE), ADDED)]}
 
@@ -637,4 +951,199 @@ def backdrop(r):
                                 floats(0x1623C0, 2), floats(0x1DDFF8, 5), colours, floats(0x1DDFE0, 5), floats(0x1DE070, 5), pictures)]}
 
 
-MAKERS = mirrors, ripples, panes, lifts, fields, containers, beams, sparks, belts, ribbons, lasers, backdrop
+# {level: (the vendor's function, its tables)}: shared/vendor/vendor.c, class 11.
+VENDORS = {1: (0x2BA9C0, 0x1D77E0), 2: (0x2A4F78, 0x1CBDE0), 3: (0x295500, 0x1CB8E0), 4: (0x297248, 0x1CB960), 5: (0x2CEF48, 0x1CBC60),
+           6: (0x2B2030, 0x1CBF60), 7: (0x2CE150, 0x1CB860), 8: (0x2ADB20, 0x1CBFE0), 9: (0x2C3250, 0x1CB960), 10: (0x295F28, 0x1CBC60),
+           11: (0x2C8F28, 0x1CC1E0), 12: (0x2BCA00, 0x1CBC60), 13: (0x2B12A0, 0x1CBAE0), 14: (0x2AF098, 0x1D86D0), 15: (0x292E80, 0x1CBDE0),
+           16: (0x29DEA8, 0x1CBC60), 17: (0x29D198, 0x1CC0E0), 18: (0x2A4AE0, 0x1CC1E0)}
+
+
+def vendors(r):
+    things = r.objects(11)
+    if not things or r.number not in VENDORS:
+        return {}
+    function, at = VENDORS[r.number]
+    return {function: [Vendors(things, r.vectors(at, 9), r.places(at + 0x90, 9), r.array(at + 0xD8, 'u1', 36).reshape(9, 4),
+                               r.array(at + 0x100, '<i4', 16).reshape(4, 4), [r.picture(n) for n in (0x18, 0x1B, 0xB)])]}
+
+
+# {level: (the ball's function, its tables)}: shared/pickups/nanotech_ball.c, class 806. A nanotech crate, class 501, makes one.
+BALLS = {0: (0x2D9810, 0x1E14C0), 1: (0x301C00, 0x1FBE20), 2: (0x2E4280, 0x1D3F90), 3: (0x2D2B20, 0x1D2D90), 4: (0x2DB9A0, 0x1D3BD0),
+         5: (0x30B820, 0x1D3130), 6: (0x2E80C0, 0x1D5680), 7: (0x304180, 0x1D75A0), 8: (0x2FB390, 0x1E9F60), 9: (0x2FAAC0, 0x200940),
+         10: (0x2CBC00, 0x1D4740), 11: (0x301F58, 0x1D4310), 12: (0x2F9A70, 0x1F5CE0), 13: (0x2FC650, 0x1D4340), 14: (0x2F5B70, 0x1E07F0),
+         15: (0x2DD048, 0x1D3D10), 16: (0x2D83C0, 0x1D3230), 17: (0x2DB4F0, 0x1D4030), 18: (0x2E39A0, 0x1D4370)}
+
+
+def balls(r):
+    things = r.objects(501)
+    if not things or r.number not in BALLS:
+        return {}
+    function, at = BALLS[r.number]
+    shorts = lambda place, count: r.array(place, '<i2', count * 4).reshape(count, 4).astype(int)
+    return {function: [Balls(things, (r.vectors(at, 290), r.places(at + 0x1220, 290), r.array(at + 0x1B30, 'u1', 1160).reshape(-1, 4)),
+                             r.vectors(at + 0x1FC0, 96)[shorts(at + 0x25C0, 32)], r.vectors(at + 0x26C0, 16)[shorts(at + 0x27C0, 4)],
+                             [r.picture(n) for n in (0x15, 0xB, 0x15)])]}
+
+
+LAMPS = {5: 0x31CF58, 14: 0x308150}      # shared/props/breakable_lamp.c, class 1511
+
+
+def lamps(r):
+    things = r.objects(1511)
+    if not things or r.number not in LAMPS:
+        return {}
+    colours = np.array([[*thing['settings'][0x6C:0x70]] for thing in things], np.uint8)
+    return {LAMPS[r.number]: [Lights(np.array([columns(thing)[2, :3] * 4.0 + thing['position'] for thing in things]),
+                                     np.array([struct.unpack_from('<f', thing['settings'], 0x70)[0] for thing in things]), colours,
+                                     np.array([thing['settings'][0x67] != 0 for thing in things]), r.picture(0xB))]}
+
+
+SEARCHLIGHTS = {5: (0x30C220, 0x1D67B0), 7: (0x3048B0, 0x1DAC20)}        # shared/props/lamp.c, class 823
+
+
+def searchlights(r):
+    things = r.objects(823)
+    if not things or r.number not in SEARCHLIGHTS:
+        return {}
+    function, at = SEARCHLIGHTS[r.number]
+    places = Joints(r, things, 0)(0.0)
+    return {function: [Searchlights(places, np.array([thing['rotation'][2] for thing in things]), r.vectors(at + 0x20, 4), r.vectors(at + 0x60, 4),
+                                    r.places(at, 4), (rgba(0x40807070), rgba(0x804040)), r.picture(0x13))]}
+
+
+FIRES = {0: (0x2D73E8, 0x1E11A0, 0x1619A8), 1: (0x2FE080, 0x1FA840, 0x161CA0), 14: (0x2F3448, 0x1E04D0, 0x161D40)}
+
+
+def fires(r):
+    """shared/props/particle_spawner_smoke_fire.c, class 760."""
+    if r.number not in FIRES:
+        return {}
+    function, at, lit = FIRES[r.number]
+    pairs = lambda place: r.array(place, '<f4', 24).reshape(12, 2).astype(np.float64)
+    tables = (r.vectors(at, 4), r.places(at + 0x40, 4), r.vectors(at + 0x60, 12), r.vectors(at + 0x120, 12),
+              r.array(at + 0x1E0, '<i4', 24).reshape(6, 4), pairs(at + 0x240)[:, ::-1], pairs(at + 0x2A0)[:, ::-1], r.array(lit, 'u1', 12).astype(int))
+    found = []
+    for thing in r.objects(760):
+        q = thing['settings']
+        count, box = struct.unpack_from('<hi', q, 2)
+        if box < 0:
+            continue
+        box, floats = r.boxes([box])[0], struct.unpack_from('<6f', q, 8)
+        extra, smokes = struct.unpack_from('<2h', q, 0x40)
+        size = np.linalg.norm(box[:3], axis=1)
+        found.append(dict(place=thing['position'], box=box, count=count, extra=extra, speed=floats[:2], wide=floats[2:4], high=floats[4:6],
+                          colour=[*q[0x3C:0x3F]], bed=not smokes, reach=max(size[:2]), tall=struct.unpack_from('<f', q, 0x4C)[0],
+                          deep=size[2] / 2, mesh_alpha=q[0x5C], mesh_colour=[*q[0x5D:0x60]],
+                          textures=[r.picture(n + 0x28) for n in struct.unpack_from('<2i', q, 0x54)]))
+    return {function: [Fires(found, tables)]} if found else {}
+
+
+PATHS = 0x70                             # the gameplay file's paths
+
+
+def lightning(r):
+    """l14/mobys/path_lightning_controller.c, class 684."""
+    things = r.objects(684) if r.number == 14 else []
+    if not things:
+        return {}
+    start = struct.unpack_from('<i', r.gameplay, PATHS)[0]
+    index, data = struct.unpack_from('<i', things[0]['settings'])[0], start + struct.unpack_from('<i', r.gameplay, start + 4)[0]
+    at = data + struct.unpack_from('<i', r.gameplay, start + 16 + index * 4)[0]
+    count = struct.unpack_from('<i', r.gameplay, at)[0]
+    path = np.frombuffer(r.gameplay, '<f4', count * 4, at + 16).reshape(-1, 4)[:, :3].astype(np.float64)
+    return {0x2EDC18: [Lightning(path, (r.picture(0x2D), r.picture(0x2C)), (rgba(0x7F7F7F), rgba(0x7F4040)))]}
+
+
+def ship(r):
+    """shared/vehicles/veldin_ship.c, class 530: the glass of Ratchet's ship."""
+    things = r.objects(530) if r.number == 0 else []
+    if not things:
+        return {}
+    faces = r.array(0x1DEE10, '<i2', 74 * 12).reshape(74, 4, 3).astype(int)
+    frames = [Joints(r, [thing], 0).frames(0.0)[0] for thing in things]
+    return {0x2D19B0: [Glass((r.vectors(0x1DE7B0, 102), r.vectors(0x1DF9A0, 102), faces, None, None, None), frames, r.picture(0x15), BLENDED,
+                             rgba(0x50807060))]}
+
+
+POINTS = 0x1C                            # a class's points: a count and an offset each to (u16 joints, u16, the joints down to it)
+
+
+def point_joint(blob, point):
+    """The joint a point of a class sits on."""
+    at = struct.unpack_from('<i', blob, POINTS)[0]
+    if at <= 0 or not 0 <= point < struct.unpack_from('<i', blob, at)[0]:
+        raise ValueError(f'the class has no point {point}')
+    at = struct.unpack_from('<i', blob, at + 4 + point * 4)[0]
+    return blob[at + 3 + struct.unpack_from('<H', blob, at)[0]]
+
+
+class Joints:
+    """Where a point of objects of one class is as they move: the sequence the viewer shows them in (``moby_motion``), at its
+    clock."""
+
+    def __init__(self, r, things, point):
+        number, level = things[0]['number'], r.level
+        start = next(row[1] for row in level.classes('moby') if row[0] == number)
+        blob = level.block(start)
+        skeleton, joint = moby.skeleton(blob, level.game), point_joint(blob, point)
+        self.matrices = np.stack([columns(thing, thing['scale']) for thing in things])
+        self.rate, offsets = 0.0, dict(anim.sequence_offsets(blob))
+        if offsets:
+            slot, whose = moby_motion.choice(level.game, number, sorted(offsets), True)
+            keys = anim.read(blob, offsets[slot], len(skeleton['joints']), level.game, skeleton['inherits'])
+            rig = anim.rig(skeleton, anim.own_joints(keys, skeleton['joints']))
+            fps, q, t, s = anim.pose(keys, rig)
+            frames = anim.worlds(q, t, s, [j['parent'] for j in rig['joints']])[:, joint]
+            if whose == moby_motion.ASSUMED and not moby_motion.closes(keys, skeleton['scale'] / moby.UNITS):
+                frames = frames[:1]
+            self.rate = fps
+        else:
+            frames = skeleton['binds'][None, joint]
+        back = np.argsort(moby.AXES)                         # from the viewer's axes to the games', a row an axis
+        self.turns, self.places = frames[:, :3, :3][:, back][:, :, back].transpose(0, 2, 1), frames[:, :3, 3][:, back]
+
+    def _now(self, values, clock):
+        at = clock * self.rate % len(values)
+        first = int(at)
+        return values[first] + (values[(first + 1) % len(values)] - values[first]) * (at - first)
+
+    def __call__(self, clock):
+        """The joint's (n, 3) places."""
+        return self._now(self.places, clock) @ self.matrices[:, :3, :3] + self.matrices[:, 3, :3]
+
+    def frames(self, clock):
+        """Its (n, 4, 3) matrices, their axes one long."""
+        turn = unit(self._now(self.turns, clock) @ self.matrices[:, :3, :3])
+        return np.concatenate([turn, self(clock)[:, None]], 1)
+
+
+MAKERS = (mirrors, ripples, panes, lifts, fields, containers, beams, sparks, belts, ribbons, lasers, backdrop, vendors, balls, lamps,
+          searchlights, fires, lightning, ship)
+
+
+def parts(level, pictures):
+    """({function: the parts drawn instead of it}, notes) of a level."""
+    r, found, notes = Reader(level, pictures), {}, []
+    for make in MAKERS:
+        try:
+            found.update(make(r))
+        except (ValueError, IndexError, KeyError, StopIteration, struct.error) as error:
+            notes.append(f'{make.__name__} left out: {error}')
+    return found, notes
+
+
+def made(level):
+    """([the ``Glows`` of a level], {name: RGBA picture}, notes)."""
+    pictures = liquids.Pictures(level)
+    found, notes = parts(level, pictures)
+    return [Glows([part for group in found.values() for part in group])] if found else [], pictures.named, notes
+
+
+def drawn(level):
+    """Where a level's program draws what is drawn here instead."""
+    if not liquids.supported(level):
+        return ()
+    try:
+        return tuple(parts(level, liquids.Pictures(level))[0])
+    except ValueError:                   # another build of the level
+        return ()

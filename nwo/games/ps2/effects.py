@@ -493,27 +493,25 @@ class Collision:
                 return float(height[hit].max())
         return None
 
-    def line(self, start, end):
-        """The share of the way from ``start`` to ``end`` at which the first face is met, or None."""
-        start = np.asarray(start, np.float64)
-        way = np.asarray(end, np.float64) - start
-        steps = start + np.linspace(0, 1, int(np.abs(way).max() // 0.5) + 2)[:, None] * way
-        first = None
-        for key in dict.fromkeys(map(tuple, (steps // 4).astype(int).tolist())):   # the cells on the way
-            tris = self.cell(*key)
-            if tris is None:
-                continue
-            a, u, v = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
-            normal, off = np.cross(u, v), start - a
-            along = normal @ way
-            with np.errstate(divide='ignore', invalid='ignore'):
-                share = -(normal * off).sum(1) / along
-                turned = np.cross(off, way)
-                s, t = -(v * turned).sum(1) / along, (u * turned).sum(1) / along
-                hit = (along > 0) & (s >= 0) & (t >= 0) & (s + t <= 1) & (share >= 0) & (share <= 1)
-            if hit.any() and (first is None or share[hit].min() < first):
-                first = float(share[hit].min())
-        return first
+    def around(self, low, high):
+        """The triangles (n, 3, 3) of the cells a box reaches into."""
+        (x, y, z), (u, v, w) = (np.floor(np.asarray(corner) / 4).astype(int).tolist() for corner in (low, high))
+        found = [self.cell(i, j, k) for k in range(z, w + 1) for j in range(y, v + 1) for i in range(x, u + 1)]
+        return np.concatenate([np.zeros((0, 3, 3)), *(tris for tris in found if tris is not None)])
+
+
+def shares(starts, ways, triangles, owners):
+    """Per line from ``starts`` along ``ways`` (n, 3) the share of the way at which it meets the first of its triangles, 1 where it
+    meets none. ``owners``: the line each of the (m, 3, 3) ``triangles`` belongs to."""
+    a, u, v = triangles[:, 0], triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
+    off, way, first = starts[owners] - a, ways[owners], np.ones(len(starts))
+    normal, turned = np.cross(u, v), np.cross(off, way)
+    along = (normal * way).sum(1)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        share, s, t = -(normal * off).sum(1) / along, -(v * turned).sum(1) / along, (u * turned).sum(1) / along
+        hit = (along > 0) & (s >= 0) & (t >= 0) & (s + t <= 1) & (share >= 0) & (share <= 1)
+    np.minimum.at(first, owners[hit], share[hit])
+    return first
 
 
 class Ground:
