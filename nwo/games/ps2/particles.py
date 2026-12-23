@@ -165,6 +165,23 @@ def seeking(p, _e):
     return next_phase(p, first, second)
 
 
+def smoking(p, _e):
+    """Kind 23, update_moving_spinning_fade_in_out_effect_particle, as class 760 makes it: half a second to come in (3), then its
+    life to go out (2)."""
+    p.spin[:] += p.b[:, 0x28]
+    p.position[:] += p.f[:, 12:15]
+    p.size[:] *= p.f[:, 11]
+    out, whole, most = p.i[:, 9] == 2, p.b[:, 0x2B].astype(np.int64), p.b[:, 0x2A].astype(np.float64)
+    over = timer(p.life) & out
+    gone = whole - p.life
+    fade = np.where(out, p.life / np.maximum(whole, 1), np.minimum(gone / 30, 1))
+    p.colour[:] = alpha(p.w[:, 8], (most * fade).astype(np.int64))
+    turn = ~out & (gone >= 30)
+    p.i[turn, 9] = 2
+    p.b[turn, 0x2B] -= 30
+    return over
+
+
 def ageing(p, _e):
     """Kinds 41 and 59, tick_finite_effect_particle_lifetime and update_timed_hero_relative_particle: they stay where they are."""
     return timer(p.life)
@@ -307,7 +324,7 @@ def blowing(p, _e):
     return timer(p.life)
 
 
-UPDATES = {1: splash, 2: spark, 15: shrinking, 16: debris, 41: ageing, 45: rippling, 59: ageing, 60: drifting, 64: bursting, 71: seeking,
+UPDATES = {1: splash, 2: spark, 15: shrinking, 16: debris, 23: smoking, 41: ageing, 45: rippling, 59: ageing, 60: drifting, 64: bursting, 71: seeking,
            73: snowflake, 77: blowing}
 
 
@@ -774,6 +791,32 @@ class Foam(Emitter):
         p.f[:, 9], p.f[:, 10], p.f[:, 11] = r.uniform(*speeds[:2]) * TICK, r.uniform(*speeds[2:]) * TICK, life
 
 
+class Smoke(Emitter):
+    """shared/props/particle_spawner_smoke_fire.c, class 760: the smoke of those that smoke."""
+
+    reach = 224.0
+
+    def __init__(self, things, boxes, numbers):
+        super().__init__([t['position'] for t in things])
+        self.boxes, self.numbers = boxes, numbers
+        self.own = np.array([struct.unpack_from('<3f2h2i', t['settings'], 0x20) for t in things])
+
+    def tick(self, e, on):
+        jitter, growth, times, low, high, shade = self.numbers
+        now = np.repeat(on, times)
+        rise, small, large, faint, dense, short, long = self.own[now].T
+        r, count = e.random, len(now)
+        corner = np.concatenate([r.uniform(-1, 1, (count, 2)), np.ones((count, 2))], 1)
+        places = np.einsum('nk,nkj->nj', corner, self.boxes[now]) + (0, 0, 0.5) + r.uniform(-jitter, jitter, (count, 3))
+        most, life = r.integers(faint, dense + 1), r.integers(short, long + 1)
+        p = e.make(23, count, colour=alpha(np.full(count, shade, np.uint32), most | 0x20), life=life, size=r.uniform(small, large),
+                   position=places, far=224, blend=np.where(r.integers(0, 2, count), ADDED, BLENDED))
+        p.w[:, 8], p.i[:, 9], p.b[:, 0x2A], p.b[:, 0x2B] = shade, 3, most, life
+        p.b[:, 0x28] = r.integers(low, high + 1, count) * np.where(r.integers(0, 2, count), 1, -1) & 255
+        p.f[:, 11] = r.uniform(1, growth, count)
+        p.f[:, 12:14], p.f[:, 14] = r.uniform(-0.25, 0.25, (count, 2)) * TICK, rise * TICK
+
+
 class Veils(Emitter):
     """shared/props/linked_spark_emitter.c, class 78: the field of sparks that closes a way, 10 units wide and 5 high."""
 
@@ -914,6 +957,15 @@ def rays(**options):
     return lambda _r, things: [Rays(things, **options)]
 
 
+def smoke(r, things):
+    found = [t for t in things if struct.unpack_from('<h', t['settings'], 0x42)[0] and struct.unpack_from('<i', t['settings'], 4)[0] >= 0]
+    if not found:
+        return []
+    boxes = world._table(r.gameplay, liquids.BOXES, 0x80)
+    boxes = [np.frombuffer(boxes[struct.unpack_from('<i', t['settings'], 4)[0]].tobytes(), '<f4', 16).reshape(4, 4)[:, :3] for t in found]
+    return [Smoke(found, np.array(boxes, np.float64), r.program.words(0x1619B4, '2f3iI'))]
+
+
 def standing(kind):
     return lambda _r, things: [kind([t['position'] for t in things], [t['rotation'] for t in things])]
 
@@ -924,7 +976,7 @@ SHARED = {1134: rays(sparks=bolt_sparks), 750: waiting, 803: targets, 78: standi
           470: rays(above=0.1, sizes=(3.5, 4.2, 4.2, 3.5)), 1290: rays(), 1354: rays(above=0.1, sizes=(2.0, 2.5, 2.5, 2.0)),
           1120: rays(above=0.25), **dict.fromkeys((18, 1005, 1016, 1388, 1428), rays(above=0.5))}
 directed = lambda _r, things: [Directed(things)]
-GIVERS = {2: {1479: vents}, 6: {1512: cables, 911: lambda r, t: [Gas(t, r.program.words(0x161CEC, '4f2I5i3f'))]},
+GIVERS = {0: {760: smoke}, 2: {1479: vents}, 6: {1512: cables, 911: lambda r, t: [Gas(t, r.program.words(0x161CEC, '4f2I5i3f'))]},
           8: {648: directed, 1641: lambda _r, t: [Foam(t)]},
           10: {648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners)}}
 
@@ -954,7 +1006,7 @@ class Reader:
 
 # {level: the functions that give off what is made here}: a recording leaves them out. Where a class does more, that is only the
 # function that makes the particles.
-MADE = {0: (0x272F68,), 1: (0x288410, 0x3089F0), 2: (0x2E0450, 0x2EF020, 0x274530, 0x2EBA88), 3: (0x2D0BD8, 0x261458, 0x2DDED8),
+MADE = {0: (0x272F68, 0x26D000), 1: (0x288410, 0x3089F0), 2: (0x2E0450, 0x2EF020, 0x274530, 0x2EBA88), 3: (0x2D0BD8, 0x261458, 0x2DDED8),
         4: (0x2D9A58, 0x265A30, 0x2E2C88), 5: (0x3098D8, 0x29D258, 0x31A9B0), 6: (0x2E6270, 0x2F3AD8, 0x308C68, 0x281DF8,
         0x3060F8, 0x2F7628), 7: (0x302238, 0x29B3F8, 0x31C340), 8: (0x2F5830, 0x308C90, 0x27D448, 0x3040C0), 9: (0x2F8C70,
         0x291A80, 0x303040), 10: (0x2C74B8, 0x2C9590, 0x2E5BE0, 0x2BE858, 0x2EA1F0, 0x265FB0, 0x2DE630, 0x2D98F0), 11: (0x300010,

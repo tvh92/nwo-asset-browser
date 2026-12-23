@@ -194,7 +194,9 @@ class Effects:
         surfaces, particles = [], []
         for effect in self.made:
             weather = getattr(effect, "weather", False)
-            if not hidden(view, PARTICLES if weather else SURFACES):
+            if hasattr(effect, "lights"):   # it lights the level and draws nothing
+                effect.step(ticks, eye, forward)
+            elif not hidden(view, PARTICLES if weather else SURFACES):
                 effect.step(ticks, eye, forward)
                 (particles if weather else surfaces).append(in_rows(effect.frame(eye, forward)))
         return surfaces, particles
@@ -231,8 +233,19 @@ class Effects:
         ext["glBindBuffer"](view.GL_ARRAY_BUFFER, 0)
 
     def lights(self, view):
+        """Those of the frame and of the computed effects: of more than the games have, those whose reach is nearest the camera."""
+        if hidden(view, LIGHTS):
+            return []
         frame = self.frame(view)
-        return frame["lights"][:MAX_LIGHTS] if frame and not hidden(view, LIGHTS) else []
+        found = list(frame["lights"]) if frame else []
+        for effect in self.made:
+            if hasattr(effect, "lights"):
+                found += effect.lights()
+        if len(found) > MAX_LIGHTS:
+            x, y, z = view._eye
+            eye = x, z, -y
+            found.sort(key=lambda light: math.dist(light[0], eye) - light[1])
+        return found[:MAX_LIGHTS]
 
     # -- drawing ---------------------------------------------------------------------------------------------
 

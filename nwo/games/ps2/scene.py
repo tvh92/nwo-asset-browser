@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import effects, hooks, level as level_mod, liquids, live, moby, moby_motion, particles, scenery, static, world
+from nwo.games.ps2 import effects, hooks, level as level_mod, lights, liquids, live, moby, moby_motion, particles, scenery, static, world
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
 
@@ -374,7 +374,7 @@ class _Loader:
             return False
         try:
             settings, pictures = liquids.settings(level, self.world.sets[0, 1])
-            made = [*effects.made(settings, level), *particles.made(level)]
+            made = [*effects.made(settings, level), *particles.made(level), *lights.made(level)]
         except _ERRORS as error:
             self.error('effects', error)
             return False
