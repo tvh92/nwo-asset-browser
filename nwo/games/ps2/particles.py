@@ -26,6 +26,7 @@ from nwo.games.ps2.effects import TICK, _ORDER
 
 UNIT = 210000.0                # a particle's stored size for one unit
 LIMIT = 6000                   # living particles from which on the emitters furthest away stop; the game's pool holds 2048
+MOST = 8000                    # and from which on no new ones are made, as when the game's pool is full
 MARGIN = 16.0                  # emitters start this much before their particles come in sight
 JUMP, WARM_UP = 40.0, 150      # a camera moved further than this was put there: the ticks run at once, so particles are there
 SPLATTERS = 14                 # one in so many of Orxon's drops splashes high
@@ -361,10 +362,11 @@ class Particles:
             on = emitter.near(self.eye, self.share)
             if len(on):
                 emitter.tick(self, on)
-        new, self.new = self.new, {}
+        new, self.new, room = self.new, {}, MOST - len(self)
         for kind, parts in new.items():
-            old = self.living.get(kind)
-            self.living[kind] = Rows(np.concatenate(([old.w] if old is not None else []) + parts))
+            old, added = self.living.get(kind), np.concatenate(parts)[:max(room, 0)]
+            room -= len(added)
+            self.living[kind] = Rows(added if old is None else np.concatenate([old.w, added]))
         for kind, rows in list(self.living.items()):
             with np.errstate(invalid='ignore', over='ignore', divide='ignore'):
                 over = UPDATES[kind](rows, self)
