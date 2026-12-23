@@ -2,6 +2,7 @@
 
 The real-disc tests read RAC1_ISO and skip without it.
 """
+import math
 import os
 import types
 import unittest
@@ -67,6 +68,23 @@ class EngineTests(unittest.TestCase):
         stopped, free = engine.living[40].position[:, 0]
         self.assertTrue(0.85 < stopped < 0.95)                         # 0.055 before it, and crawling back
         self.assertLess(free, -1.7)
+
+    def test_a_cloud_of_fire_sets_off_more_and_ends(self):
+        engine = particles.Particles([], lambda _kind: [7])
+        engine.eye = np.array([90.0, 0, 0])
+        particles.blazes(engine, np.zeros((1, 3)), np.zeros(3), particles.HOT[0], particles.BURNT[0], 20, 1200000, 9 / 60)
+        counts = []
+        for _ in range(200):
+            engine.step(1, engine.eye, AHEAD)
+            counts.append(len(engine))
+        self.assertEqual((counts[0], max(counts), counts[-1]), (1, 31, 0))       # one, its five and their five each
+
+    def test_an_explosion_has_less_near_the_camera(self):
+        for away, clouds in ((30.0, 6), (5.0, 4), (1.0, 0)):
+            engine = particles.Particles([], lambda _kind: [7])
+            engine.eye = np.array([away, 0, 0])
+            particles.explosion(engine, np.zeros(3), 3, 3, 5)
+            self.assertEqual([sum(map(len, engine.new.get(kind, []))) for kind in (15, 11, 8)], [3, clouds, 5])
 
     def test_too_many_shorten_the_reach(self):
         engine = self.engine(Steady([[k / 4, 0, 0] for k in range(200)], count=5, life=30))
@@ -197,6 +215,24 @@ class DiscTests(unittest.TestCase):
         rests = np.mean([drawn.strikes.at(0, tick) is None for tick in range(9000)])
         self.assertTrue(0.1 < rests < 0.3)                              # strikes start for 60 ticks of 90, and last 10 to 40
 
+    def test_gaspars_impacts_and_quartus_bursts(self):
+        engine, = particles.made(self.level(9))
+        impacts, = [emitter for emitter in engine.emitters if isinstance(emitter, particles.Impacts)]
+        when, fall = next((began * 60 + fall.end, fall) for _row, began, fall, _size in impacts.asteroids.flights(20.0) if fall.struck)
+        engine.eye, given = fall.at(fall.end) + (50, 0, 0), []
+        for engine.now in range(math.ceil(when) - 1, math.ceil(when) + 1):
+            impacts.tick(engine, [0])
+            given.append(sum(map(len, engine.new.get(11, []))))
+        self.assertGreaterEqual(given[1] - given[0], 8)
+        engine, = particles.made(self.level(15))
+        bursts, = [emitter for emitter in engine.emitters if isinstance(emitter, particles.Bursts)]
+        engine.eye, times = bursts.places[0] + (30, 0, 0), []
+        for engine.now in range(700):
+            bursts.tick(engine, [0, 1])
+            times += [engine.now] if engine.new else []
+            engine.new = {}
+        self.assertEqual(times, [269, 388, 479, 598, 689])                       # the game's: 270, 388, 479, 599, 689
+
     def test_ships_trail_once_they_move(self):
         still = lambda count: lambda tick: (np.tile([100.0 + tick * 0.3, 100, 100], (count, 1)), np.tile(np.eye(3), (count, 1, 1)))
         for number, counts in ((1, {660: 10}), (2, {1212: 6, 1213: 6}), (3, {116: 35}), (8, {438: 25}), (10, {1973: 5})):
@@ -226,7 +262,7 @@ class DiscTests(unittest.TestCase):
         self.assertEqual(lights.drawn(self.level(6)), lights.MADE[6])
 
     def test_the_lights_of_the_levels(self):
-        for number, kinds in ((0, []), (1, ['Flicker']), (6, ['Flicker'] * 4), (10, ['Runner'] * 2), (15, ['Shocks']), (17, ['Shocks'])):
+        for number, kinds in ((0, []), (1, ['Flicker']), (6, ['Flicker'] * 4), (10, ['Runner'] * 2), (15, ['Shocks', 'Flashes', 'Flashes']), (17, ['Shocks'])):
             with self.subTest(level=number):
                 made = lights.made(self.level(number))
                 self.assertEqual([type(source).__name__ for effect in made for source in effect.sources], kinds)

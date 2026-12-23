@@ -188,6 +188,20 @@ class DiscTests(unittest.TestCase):
         self.assertTrue(np.allclose(vessels.at(5.0, EYE)[0][0, 3], (224.213, 308.67, 48.96), atol=0.03))
         self.assertEqual(max(vessels.at(tick / 60, EYE)[1].sum() for tick in range(0, 900, 5)), 3)      # the belts run out of step
 
+    def test_a_vessel_of_quartu_bursts(self):
+        found = self.groups(15)
+        flashes, shards = found[112], found[122]
+        place, when = flashes.vessels.ends[1], 269 / 60
+        near = place + (10, 0, 0)
+        self.assertEqual((flashes.at(when - 0.05, near)[1] > 0).sum(), 0)
+        self.assertEqual((flashes.at(when + 0.05, near)[1] > 0).sum(), 4)
+        self.assertEqual((flashes.at(when + 0.05, place + (3, 0, 0))[1] > 0).sum(), 2)
+        self.assertEqual((flashes.at(when + 0.5, near)[1] > 0).sum(), 0)
+        self.assertEqual(shards.at(when + 0.02, near)[1].sum(), 1)
+        self.assertLess(np.linalg.norm(shards.at(when + 0.5, near)[0][1, 3] - near), 10)
+        shards.flights = {}
+        self.assertEqual(shards.at(when + 0.02, place + (20, 0, 0))[1].sum(), 0)
+
     def test_the_rails_of_aridia_are_drawn_in(self):
         found = self.groups(2)
         for number in (1057, 1058):

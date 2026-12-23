@@ -17,7 +17,7 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import liquids, particles, spawned, world
+from nwo.games.ps2 import glows, liquids, particles, spawned, world
 from nwo.games.ps2.effects import TICK, _ORDER
 
 
@@ -60,6 +60,29 @@ class Runner:
     def tick(self, _eye):
         since = self.wire.run(self.now)[1]
         return (self.wire.along(since * self.wire.SPEED), self.RADIUS, self.COLOUR, 0.0) if 1 <= since <= self.wire.ticks else None
+
+
+class Flashes:
+    """rendering/effects/explosion_light.c, class 639, as an explosion of ``spawned.Vessels`` sets it off: each colour rises to its most,
+    then falls. ``numbers``: per colour where it starts, its most and its least, and what it gains and loses a tick, in hundredths."""
+
+    RADIUS, LASTS = 7.0, 60
+
+    def __init__(self, vessels, lane, numbers, above):
+        self.vessels, self.lane, self.above, self.now = vessels, lane, above, 0
+        value, rising, self.colours = numbers[:, 0] / np.float32(100), np.ones(3, bool), []
+        most, least, gain, loss = numbers[:, 1:].T / np.float32(100)
+        for _ in range(self.LASTS):
+            self.colours.append(value.astype(float))
+            value = np.where(rising, value + gain, value - loss)
+            top = rising & (value >= most)
+            value, rising = np.maximum(np.where(top, most, value), least), rising & ~top
+
+    def tick(self, _eye):
+        for lane, _number, since, place in self.vessels.bursts(self.now):
+            if lane == self.lane and since < self.LASTS and self.colours[int(since)].any():
+                return place + self.above, self.RADIUS, self.colours[int(since)], 0.0
+        return None
 
 
 class Shocks:
@@ -129,8 +152,15 @@ def made(level):
             if any(len(line) > 1 for line in lines):
                 found.append(Shocks([line for line in lines if len(line) > 1], box(within) if within >= 0 else None, random))
     found += [Runner(wire) for wire in spawned.wires(particles.Reader(level))]
+    if level.number == 15:
+        r = glows.Reader(level, None)
+        for vessels in spawned.vessels(r):
+            numbers = r.array(FLASH + 0x11, 'u1', 15).reshape(3, 5).astype(np.float32)
+            found += [Flashes(vessels, lane, numbers, r.array(FLASH, '<f4', 3).astype(float)) for lane in range(len(vessels.ends))]
     return [Lights(found)] if found else []
 
+
+FLASH = 0x1B0850          # default_explosion_flash_descriptor in Quartu's program
 
 # {level: the functions of these classes}: a recording leaves them out, class 655's aside, which draws its sparks as well.
 MADE = {1: (0x30B618,), 6: (0x308868,)}

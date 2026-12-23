@@ -305,6 +305,7 @@ class Fall:
         self.source, self.way = source, unit(aim - source)
         self.step, self.lava, end = self.way * pace, aim[2] == self.LAVA, np.linalg.norm(aim - source) / pace
         self.sinks, struck, rings = [], self._struck(random, collision, end) if collision else None, []
+        self.struck, self.aim = struck is not None, aim
         if struck is not None:
             tick = struck
         elif not self.lava:
@@ -566,6 +567,7 @@ class Vessels(Group):
             landed = int((drop < drop[-1]).sum()) + 1
             self.lanes.append((start, np.concatenate([[0.0], drop]), landed, way, room))
             self.firsts.append(max(struct.unpack_from('<f', maker['settings'], 4)[0] * 60 - 2, -1.0))
+        self.ends = np.array([start + way * room - (0, 0, drop[-1]) for start, drop, _landed, way, room in self.lanes])
         super().__init__(1257, np.zeros((len(makers) * self.EACH, 4, 3)))
 
     def at(self, clock, _eye):
@@ -579,6 +581,73 @@ class Vessels(Group):
                     row = k * self.EACH + born % self.EACH
                     found[row] = matrix(start + way * min(max(age - landed, 0.0) * self.PACE / 60, room) - (0, 0, down), (0, 0, 0))
                     alphas[row] = 1.0
+        return found, alphas
+
+
+    def bursts(self, tick):
+        """[(the belt, the number of its last burst, how many ticks ago that was, where)], none for a belt without one yet."""
+        found = []
+        for k, (first, end) in enumerate(zip(self.firsts, self.ends)):
+            number, since = divmod(tick - first - self.every - self.TOUCH, self.every)
+            if number >= 0:
+                found.append((k, int(number), since, end))
+        return found
+
+
+class Flashes(Group):
+    """rendering/effects/glow_particle.c, class 112: the glowing balls of an explosion of ``Vessels``, which open, turn and fade. Two of
+    them are left out where the camera is near."""
+
+    moves, NEAR = True, 4.0
+    BALLS = ((2.0, 16, (150, 150, 150), 0x20), (2.0, 22, (127, 127, 80), 0x20), (2.0, 30, (127, 127, 0), 0x30), (1.0, 27, (255, 255, 255), 0x20))
+
+    def __init__(self, vessels):
+        self.vessels, self.turns = vessels, np.random.default_rng(1).uniform(-math.pi, math.pi, (len(vessels.ends), 16, len(self.BALLS), 3))
+        super().__init__(112, np.zeros((len(vessels.ends) * len(self.BALLS), 4, 3)))
+        self.colours = [ball[2] for ball in self.BALLS] * len(vessels.ends)
+
+    def at(self, clock, eye):
+        found, alphas = np.zeros((len(self.matrices), 4, 3)), np.zeros(len(self.matrices))
+        for lane, number, since, place in self.vessels.bursts(clock * 60):
+            for k, (size, life, _colour, most) in enumerate(self.BALLS):
+                left = life - 4 - since                        # its first four ticks are skipped
+                if left > 0 and (k > 1 or np.linalg.norm(place - eye) > self.NEAR):
+                    row = lane * len(self.BALLS) + k
+                    found[row] = matrix(place, self.turns[lane, number % 16, k] + since * math.pi / 60, size * (since + 3) / life)
+                    alphas[row] = most * min(left / (life // 2), 1.0) / 128
+        return found, alphas
+
+
+class Shards(Group):
+    """rendering/effects/debris.c, class 122: the piece of an explosion of ``Vessels`` that flies past a camera within 14 units."""
+
+    moves, NEAR, FALLS, MOST = True, 14.0, 14.6 / 3600, 10 / 60
+
+    def __init__(self, vessels, seed=1):
+        self.vessels, self.random, self.flights = vessels, np.random.default_rng(seed), {}
+        super().__init__(122, np.zeros((len(vessels.ends), 4, 3)))
+        self.colours = [(0x7F,) * 3] * len(vessels.ends)
+
+    def _flight(self, place, eye):
+        """(speed, ticks, size, turns a tick), or None."""
+        r, away = self.random, np.linalg.norm(eye - place)
+        if away >= self.NEAR:
+            return None
+        speed = unit(r.uniform(-1, 1, 3)) * away / 5 / 60 + unit(eye - place + (0, 0, away / 2)) * away * 2 / 60
+        speed *= min(self.MOST / max(np.linalg.norm(speed), 1e-9), 1.0)
+        return speed, r.integers(60, 91), r.uniform(0.5, 0.75), r.uniform(math.tau, 2 * math.tau, 2) / 60
+
+    def at(self, clock, eye):
+        found, alphas = np.zeros((len(self.matrices), 4, 3)), np.zeros(len(self.matrices))
+        for lane, number, since, place in self.vessels.bursts(clock * 60):
+            if self.flights.get(lane, (None,))[0] != number:
+                self.flights[lane] = number, self._flight(place, np.asarray(eye, np.float64)) if since < 6 else None
+            flight = self.flights[lane][1]
+            if flight and since < flight[1]:
+                speed, life, size, turns = flight
+                spot = place + speed * since - (0, 0, self.FALLS * since * (since - 1) / 2)
+                found[lane] = matrix(spot, (*(turns * since), 0.0), size * min((life - since) / (life // 4), 1.0))
+                alphas[lane] = 1.0
         return found, alphas
 
 
@@ -1160,6 +1229,10 @@ def vessels(r):
     return [Vessels(r, things, r.objects(1250))] if things else []
 
 
+def explosions(r):
+    return [kind(found) for found in vessels(r) for kind in (Flashes, Shards)]
+
+
 def gunships(r):
     ships = [Gunship(r, thing) for thing in r.objects(*Gunship.LINKS)] if r.number == 8 else []
     return [Parts(number, ships) for number in sorted({ship.number for ship in ships} | {link[0] for ship in ships for link in ship.links.values()})]
@@ -1179,13 +1252,14 @@ def swarms(r):
     return [Swarms(r, things)] if things else []
 
 
-def asteroids(r):
-    """The first asteroid makes the others."""
+def rocks(r):
+    """[the ``Asteroids``]: the first asteroid makes the others."""
     things = [thing for thing in r.objects(265) if struct.unpack_from('<i', thing['settings'], 0x10)[0] >= 0] if r.number == 9 else []
-    if not things:
-        return []
-    rocks = Asteroids(r, things[0])
-    return [*(Rocks(rocks, kind) for kind in range(len(rocks.CLASSES))), Rings(rocks)]
+    return [Asteroids(r, things[0])] if things else []
+
+
+def asteroids(r):
+    return [group for found in rocks(r) for group in (*(Rocks(found, kind) for kind in range(len(found.CLASSES))), Rings(found))]
 
 
 def tankers(r):
@@ -1203,7 +1277,7 @@ def replaced(level):
 
 
 MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
-          gunships, cannon, rails, vessels, swarms, asteroids, tankers, balls)
+          gunships, cannon, rails, vessels, explosions, swarms, asteroids, tankers, balls)
 
 
 def made(level, reader, moving=None):
