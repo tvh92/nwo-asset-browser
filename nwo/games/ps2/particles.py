@@ -698,6 +698,30 @@ def widening(p, _e):
     return p.colour >> np.uint32(24) == 0
 
 
+def foaming(p, _e):
+    """Kind 56, update_expanding_damped_rgb_fading_particle: foam that widens where it is and darkens away."""
+    p.f[:, 8:11] *= np.float32(0.975)
+    p.position[:] += p.f[:, 8:11]
+    p.size[:] += 6300
+    left = p.b[:, 4].astype(np.int64) - 4
+    over = left <= 0
+    p.b[:, 4:7], p.b[:, 7] = np.where(over, p.b[:, 4], left)[:, None], np.where(over, p.b[:, 7], 0x60)
+    return over
+
+
+def pulsing(p, _e):
+    """Kind 57, update_expanding_alpha_pulse_particle: foam that widens, turns ever slower, comes up and goes out."""
+    p.position[:] += p.f[:, 8:11]
+    p.size[:] += 5880
+    p.f[:, 13] *= np.float32(0.98)
+    p.f[:, 12] += p.f[:, 13]
+    p.spin[:] = p.f[:, 12].astype(np.int64) & 255
+    p.life[:] -= 1
+    left = p.life.astype(np.int64)
+    p.colour[:] = (np.where(left > 0x40, 0x80 - left, left) << 24 | 0x808080).astype(np.uint32)
+    return left <= 0
+
+
 def bubbling(p, e):
     """Kind 34, update_swaying_and_fading_effect_particle: a bubble that sways, across the view, up to the surface."""
     over, r, near = timer(p.life), e.random, 1.3 * 40 * TICK
@@ -718,7 +742,8 @@ def bubbling(p, e):
 
 
 UPDATES = {1: splash, 2: spark, 4: trailing, 5: swelling, 6: driven, 8: puffing_up, 11: blazing, 15: shrinking, 16: debris, 21: flaring, 22: exhaust, 23: smoking, 26: following,
-           34: bubbling, 35: spraying, 40: flame, 43: glowing, 41: ageing, 45: rippling, 46: widening, 53: crackling, 59: ageing, 60: drifting, 64: bursting, 71: seeking, 73: snowflake, 77: blowing}
+           34: bubbling, 35: spraying, 40: flame, 43: glowing, 41: ageing, 45: rippling, 46: widening, 53: crackling, 56: foaming, 57: pulsing,
+           59: ageing, 60: drifting, 64: bursting, 71: seeking, 73: snowflake, 77: blowing}
 
 
 # -- the engine -----------------------------------------------------------------------------------------------------
@@ -1629,6 +1654,40 @@ def bubbles(e, places, speeds, colours, size, sea):
     p.f[:, 14], p.f[:, 15] = np.radians(r.uniform(100, 400, count)) * TICK, r.uniform(0.5, 1.4, count) * TICK
 
 
+class Pooling(Emitter):
+    """l01/mobys/pool_tiles_and_effects.c, class 751: the splash of a drop in the pools, and the foam at the foot of a fall, from
+    within the box of its pool. ``spawned.Pools`` tells of both."""
+
+    FOOT, reach = (178.0, 176.0, 39.0), 64.0
+
+    def __init__(self, pools, r):
+        super().__init__([self.FOOT])
+        self.pools, self.waves = pools, r.program.array(0x1FA6A0, 'u1', 20) / 20
+
+    def near(self, _eye, _share):
+        return np.zeros(1, np.int64)
+
+    def tick(self, e, _on):
+        r = e.random
+        while self.pools.news:
+            place = self.pools.news.popleft()
+            turn, fast = r.uniform(-math.pi, math.pi, 16), r.uniform(0, 3, 16)
+            sprays(e, np.tile(place, (16, 1)), np.stack([np.cos(turn) * fast, np.sin(turn) * fast, r.uniform(3, 6.5, 16)], -1) * TICK, place[2])
+        if self.pools.within != 5 or np.linalg.norm(e.eye - self.places[0]) >= self.reach * e.share + MARGIN:
+            return
+        along_ = float(self.waves[e.now % 20])
+        p = e.make(57, 1, colour=int(r.integers(0, 16)) << 25 | 0x808080, life=0x80, size=UNIT, far=64, near=3, blend=ADDED, draw=FLAT,
+                   position=(177 + r.uniform(-0.6, 0.6), 176 - 11 * along_ + r.uniform(-0.1, 0.1), 39))
+        p.f[:, 8], p.f[:, 12], p.f[:, 13] = 0.02, r.uniform(0, 256), r.uniform(0.4, 0.5)
+        shares = np.flatnonzero(r.integers(0, 32, 20) == 0) * 0.05
+        count = len(shares)
+        if count:
+            grey = r.integers(0, 16, count) * 2 + 0x60
+            spots = np.stack([178 + r.uniform(-0.6, 0.6, count), 176 - 11 * shares + r.uniform(-0.1, 0.1, count), 39 - r.uniform(0, 0.2, count)], -1)
+            e.make(56, count, colour=(grey << 16 | grey << 8 | grey | 0x40000000).astype(np.uint32), life=0, size=r.uniform(4, 10, count),
+                   position=spots, far=64, blend=ADDED, spin=r.integers(0, 256, count))
+
+
 class Bursts(Emitter):
     """l15/mobys/poison_vessel.c, class 1257: a vessel that the next one touches bursts. ``spawned.Vessels`` tells when and where."""
 
@@ -2003,6 +2062,10 @@ def crackles(r, _things):
     return [Crackles(arc, r.program.words(0x161CA0, '5f')) for arc in glows.arcs(glows.Reader(r.level, None))]
 
 
+def pooling(r, _things):
+    return [Pooling(pools, r) for pools in spawned.pools(glows.Reader(r.level, None))]
+
+
 def drippings(r, _things):
     return [Drippings(drips, r) for drips in spawned.drips(glows.Reader(r.level, None))]
 
@@ -2018,7 +2081,7 @@ SHARED = {1134: rays(sparks=bolt_sparks), 750: waiting, 803: targets, 78: standi
           1120: rays(above=0.25), **dict.fromkeys((18, 1005, 1016, 1388, 1428), rays(above=0.5))}
 
 directed = lambda _r, things: [Directed(things)]
-GIVERS = {0: {760: smoke}, 2: {1479: vents}, 6: {1512: cables, 911: lambda r, t: [Gas(t, r.program.words(0x161CEC, '4f2I5i3f'))]},
+GIVERS = {0: {760: smoke}, 1: {751: pooling}, 2: {1479: vents}, 6: {1512: cables, 911: lambda r, t: [Gas(t, r.program.words(0x161CEC, '4f2I5i3f'))]},
           5: {439: boards},
           8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)], 435: rockets},
           9: {265: impacts},
@@ -2068,7 +2131,7 @@ class Reader:
 
 # {level: the functions that give off what is made here}: a recording leaves them out. Where a class does more, that is only the
 # function that makes the particles.
-MADE = {0: (0x272F68, 0x26D000), 1: (0x288410, 0x3089F0, 0x2F68A0), 2: (0x2E0450, 0x2EF020, 0x274530, 0x2EBA88), 3: (0x2D0BD8, 0x261458, 0x2DDED8),
+MADE = {0: (0x272F68, 0x26D000), 1: (0x288410, 0x3089F0, 0x2F68A0, 0x2FFCD0, 0x287B00, 0x287C80), 2: (0x2E0450, 0x2EF020, 0x274530, 0x2EBA88), 3: (0x2D0BD8, 0x261458, 0x2DDED8),
         4: (0x2D9A58, 0x265A30, 0x2E2C88), 5: (0x3098D8, 0x29D258, 0x31A9B0, 0x2F87A8), 6: (0x2E6270, 0x2F3AD8, 0x308C68, 0x281DF8,
         0x3060F8, 0x2F7628), 7: (0x302238, 0x29B3F8, 0x31C340), 8: (0x2F5830, 0x2DD3C0, 0x2DE3E0, 0x308C90, 0x27D448, 0x3040C0), 9: (0x2F8C70,
         0x291A80, 0x303040, 0x2EB970), 10: (0x2C7A20, 0x2C74B8, 0x2C9590, 0x2E5BE0, 0x2BE858, 0x2EA1F0, 0x265FB0, 0x2DE630, 0x2D98F0, 0x2DD270), 11: (0x300010,

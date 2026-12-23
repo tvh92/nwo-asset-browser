@@ -289,6 +289,32 @@ class DiscTests(unittest.TestCase):
             fire.tick(engine, [0])
         self.assertEqual({kind: sum(map(len, rows)) for kind, rows in engine.new.items()}, {4: 8 * 65, 59: 2 * 64, 11: 10, 8: 5, 15: 40})
 
+    def test_what_drips_into_the_pools_of_novalis(self):
+        level = self.level(1)
+        reader = glows.Reader(level, lambda _number: 'a')
+        pools, = spawned.pools(reader)
+        drop, ring = spawned.dripping(reader)
+        falls = spawned.shared(level, 'falls', None)
+        eye, sizes = pools.boxes[0][3], []
+        self.assertEqual(drop.at(0.0, eye)[1].sum(), 0)
+        for tick in range(1, 100):
+            drop.at(tick / 60, eye)
+            sizes.append(ring.at(tick / 60, eye)[1][0])
+        self.assertEqual(len(falls), 1)                              # one drop met the water and left a ring for 37 ticks
+        self.assertAlmostEqual(max(sizes), 0x70 / 128)
+        self.assertEqual(np.count_nonzero(sizes), 37)
+        pooling, = [emitter for emitter in particles.made(level)[0].emitters if isinstance(emitter, particles.Pooling)]
+        engine = self.engine_of(pooling)
+        engine.now = 100
+        pooling.tick(engine, [0])
+        self.assertEqual(sum(map(len, engine.new[35])), 16)
+        drop.at(100 / 60, pools.boxes[5][3])                         # the foam of the other pool shows from its own box
+        engine.eye = pooling.places[0] + (0, 0, 10)
+        for engine.now in range(101, 161):
+            pooling.tick(engine, [0])
+        self.assertEqual(len(engine.new[57]), 60)
+        self.assertIn(56, engine.new)
+
     def test_the_rockets_of_batalia(self):
         level = self.level(8)
         reader = glows.Reader(level, lambda _number: 'a')

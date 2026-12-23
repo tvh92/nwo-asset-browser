@@ -13,6 +13,7 @@ viewer's.
 """
 from __future__ import annotations
 
+import collections
 import math
 import struct
 
@@ -123,6 +124,7 @@ class Water:
                 for x, y in self.random.uniform(2, 14, (2, 2)):
                     stir(self.now, i, x, y, *STIRRED)
         self.bob = np.array([t.get('bob') or (t['position'][2], 0, 0, 0) for t in tiles], np.float64).T
+        self.falls = None              # (x, y, radius, amount) of what else falls in, for whoever knows
         self.time = 1.0 - self.clock   # the first tick makes a step
         self.shown = self.now
         self.flat = np.zeros((len(tiles), SIDE, SIDE), bool)
@@ -150,6 +152,11 @@ class Water:
         for tile in np.flatnonzero(self.random.random(len(self.odds)) * self.odds < 1):
             x, y = self.random.uniform(4, 12, 2)
             splash(self.now, self.shown, tile, x, y, self.radius[tile], self.amount[tile])
+        while self.falls:
+            place, *drop = self.falls.popleft()
+            cells = np.subtract(place, self.corners[:, :2])
+            for tile in np.flatnonzero(((cells >= 0) & (cells < 16)).all(axis=1))[:1]:
+                splash(self.now, self.shown, tile, *cells[tile], *drop)
         if self.time >= 1.0 - self.clock - 1e-6:
             self.time = self.clock
             self.now, self.before = wave_step(self.now, self.before, self.borders), self.now
@@ -747,6 +754,9 @@ def made(settings, level=None):
         effect.first = level is not None and isinstance(effect, dict(SURFACES).get(FIRST.get(level.number), ()))
     if settings.get('water') and any(t['mask'] for t in settings['water']['tiles']):
         found.append(Water(settings['water']))
+        if level is not None:
+            from nwo.games.ps2 import spawned
+            found[-1].falls = spawned.shared(level, 'falls', lambda: collections.deque(maxlen=64))
     if settings.get('puffs'):
         found.append(Puffs(settings['puffs']))
     if settings.get('rain'):

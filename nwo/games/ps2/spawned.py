@@ -796,6 +796,88 @@ class Drips(Group):
         return self._matrices(), np.ones(self.MOST)
 
 
+class Pools:
+    """l01/mobys/pool_tiles_and_effects.c, class 751, but for its water: what drips from the cave's ceiling into the pools, one drop
+    every 5 to 20 seconds while the camera is in the first or last of the pools' boxes, and in which box the camera is.
+    falling_splash_moby.c, class 787, tells how a drop falls, sinks and dwindles; grow_and_fade_out.c, class 775, is its ring."""
+
+    SIZE, RING, FALLS, SINKS, LASTS, BEHIND = 0.2, 2.0, 15 / 3600, 0.8 / 3600, 120, 30
+
+    def __init__(self, r, thing, falls, seed=1):
+        self.random, self.falls, self.tick = np.random.default_rng(seed), falls, None
+        self.boxes = [r.boxes([box])[0] for box in struct.unpack_from('<7i', thing['settings'])]
+        self.sources = r.array(0x1FA650, '<f4', 20).reshape(5, 4)[:, :3].astype(float)
+        self.water = [r.collision.highest(*place, 0.0) for place in self.sources] if r.collision else []
+        self.wait, self.within, self.drop, self.ring = 0, -1, None, None
+        self.news = collections.deque(maxlen=16)                # where a drop met the water, for ``particles.Pooling``
+
+    def _tick(self):
+        r = self.random
+        if self.ring:
+            self.ring = (self.ring[0], self.ring[1] * 1.025, self.ring[2] - 3) if self.ring[2] >= 7 else None
+        if self.drop:
+            drop = self.drop
+            drop['speed'] -= drop['pull']
+            drop['turn'][0] += drop['spin']
+            low = drop['place'][2] + drop['speed']
+            if not drop['wet'] and low <= drop['water'] < drop['place'][2]:
+                where = np.array([*drop['place'][:2], drop['water']])
+                self.falls.append((where[:2], 0.5, -0.35))
+                self.news.append(where)
+                self.ring = matrix(where, (0, 0, r.uniform(-math.pi, math.pi))), self.RING, 0x70
+                drop.update(wet=True, spin=0.0, speed=-1.5 / 60, pull=self.SINKS, left=self.LASTS)
+            drop['place'][2] = low
+            drop['size'] *= 0.99 if drop['wet'] else 1.0
+            drop['left'] -= 1
+            if drop['left'] <= 0:
+                self.drop = None
+        if self.within in (0, 6) and self.water:
+            self.wait -= 1
+            if self.wait <= 0:
+                k, self.wait = int(r.integers(0, len(self.sources))), int(r.integers(300, 1201))
+                self.drop = dict(place=self.sources[k] + (*r.uniform(-0.15, 0.15, 2), 0), turn=np.array([0, 0, r.uniform(-math.pi, math.pi)]),
+                                 water=self.water[k] or -math.inf, speed=-1 / 60, pull=self.FALLS, spin=r.uniform(0.0031416, 0.0628319),
+                                 size=self.SIZE, left=self.LASTS, wet=False)
+
+    def step(self, clock, eye):
+        now, eye = int(clock * 60 + 1e-6), np.asarray(eye, np.float64)
+        self.within = max((k for k, box in enumerate(self.boxes) if np.abs(np.linalg.solve(box[:3].T, eye - box[3])).max() <= 1), default=-1)
+        if self.tick is None or not 0 <= now - self.tick <= self.BEHIND:
+            self.tick = now
+        while self.tick < now:
+            self.tick += 1
+            self._tick()
+
+
+class PoolDrop(Group):
+    moves = True
+
+    def __init__(self, pools):
+        self.pools = pools
+        super().__init__(787, np.zeros((1, 4, 3)))
+
+    def at(self, clock, eye):
+        self.pools.step(clock, eye)
+        drop = self.pools.drop
+        return (matrix(drop['place'], drop['turn'], drop['size'])[None], np.ones(1)) if drop else (self.matrices, np.zeros(1))
+
+
+class PoolRing(Group):
+    moves = True
+
+    def __init__(self, pools):
+        self.pools = pools
+        super().__init__(775, np.zeros((1, 4, 3)))
+        self.colours = [(0x28, 0x28, 0x46)]
+
+    def at(self, clock, eye):
+        self.pools.step(clock, eye)
+        if not self.pools.ring:
+            return self.matrices, np.zeros(1)
+        place, size, alpha = self.pools.ring
+        return np.concatenate([place[:3] * size, place[3:]])[None], np.array([alpha / 128])
+
+
 class Wire:
     """l10/mobys/path_spark_emitter.c, class 947: the runs of a spark along a wire and the rests between them, and the balls it leaves
     (path_spark_effect.c, class 1090). All of it follows from the time, so that the light (``lights.Runner``), the balls and the glows
@@ -1303,13 +1385,24 @@ def drips(r):
     return [shared(r.level, 'drips', lambda: Drips(r, Tankers(r, things), sea['level']))] if sea else []
 
 
+def pools(r):
+    """[the ``Pools`` of a level]"""
+    def make(thing):
+        return Pools(r, thing, shared(r.level, 'falls', lambda: collections.deque(maxlen=64)))
+    return [shared(r.level, 'pools', lambda: make(thing)) for thing in (r.objects(751)[:1] if r.number == 1 else [])]
+
+
+def dripping(r):
+    return [group for own in pools(r) for group in (PoolDrop(own), PoolRing(own))]
+
+
 def replaced(level):
     """The classes of placed objects that a group here draws instead, where it takes them."""
     return frozenset({8: (*Gunship.LINKS, 435), 11: (1264,)}.get(level.number, ()) if liquids.supported(level) else ())
 
 
 MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
-          gunships, cannon, rails, vessels, explosions, swarms, asteroids, tankers, balls)
+          gunships, cannon, rails, vessels, explosions, swarms, asteroids, tankers, balls, dripping)
 
 
 def made(level, reader, moving=None):
