@@ -194,13 +194,16 @@ Pools and rain were checked against the game's code in the emulator. The setting
 **What a level creates** (`spawned.py`). `Group.at` gives the places of the objects of one class at any time; `live_effects.Effects.refresh` asks for them each frame, all at one time. The recording's objects of those classes are not shown.
 
 - **Still**: the other parts of round doors, split doors, gates and drawbridges as they stand at the start, teleporter leaves, locks, the gadgebots' pads, turret stands.
-- **Turning**: energy spheres, and the parts of Batalia's gunship, whose place is the placed ship's.
+- **Under Aridia's pod**: its two rails (1057, 1058), drawn in below ground as they are while it waits.
+- **Turning**: energy spheres.
+- **Batalia's warships** (placed 444, 463 and two of 462): they fly closed paths from the start, with their turrets, engines and other parts. The hulls are drawn here instead of with the other placed objects (`spawned.replaced`). The rockets they fire at random are left out. The cannon (440) stands with its two guns and their mount.
+- **Poison vessels** of Quartu (1257, dropped by the placed 1394): one falls on each of two belts every 3.5 seconds, rides to the gap before the next belt, stands there and goes when the next one reaches it. The burst is left out.
 - **Path movers** of Kerwan (class 898, launched by the placed 899): rows along paths.
 - **Butterflies** of Eudora (class 85, launched by 86): each swarm follows an invisible middle along a path; they keep apart and stay above the ground. The game also turns them away from walls, which is left out.
-- **Asteroids** of Gaspar (classes 263 to 266, launched by the placed one with a path): 50 drift along a path that moves with the camera, and one falls about every 0.7 seconds. Each goes through its turns again instead of being replaced by a new one, so there are always 73. The fragments of an impact are left out.
+- **Asteroids** of Gaspar (classes 263 to 266, launched by the placed one with a path): 50 drift along a path that moves with the camera, and one falls about every 0.7 seconds. A falling one ends on what stands in its way, on the ground or in the lava, by the level's collision. An impact gives ten fragments that fade in a second; the lava slows a rock and throws up spray (class 417, which plays its sequence once). Each of 23 rows of falling rocks has 32 flights and then starts over. The particles of an impact are left out.
 - **Oil tankers** of Pokitaru (parts 1265 behind the placed fronts 1264): four fly along their paths from the start. The placed fronts are drawn here instead of with the other placed objects (`spawned.replaced`). What drips from them falls and dissolves in the sea; the game lets only parts in view drip, here the 64 drips go to the parts nearest the camera.
 
-Still parts are where the running level has them, to 0.001 unit, except the forcefield proxies of Oltanis Orbit (0.11) and the locks of Drek's ship (0.28), whose ground is found a little differently. The tankers' parts are within a tick's movement of the game's. Random starts, sizes and drifts follow the game's ranges, not its numbers.
+Still parts are where the running level has them, to 0.001 unit, except the forcefield proxies of Oltanis Orbit (0.11) and the locks of Drek's ship (0.28), whose ground is found a little differently. The parts of the tankers and of Batalia's ships are within a tick's movement of the game's, and the vessels within 0.03 unit. Random starts, sizes and drifts follow the game's ranges, not its numbers.
 
 What belongs to a character or a crate carries that class in `owners`: `Glows.hidden` leaves such effects out, and a loader can do the same with a `Group`. What enemies, other characters, crates and pickups create or hold, and everything a fight makes, stays with the recording.
 
@@ -235,7 +238,7 @@ How it differs from play:
 
 - Ratchet stands at the level's start and nobody touches the controller. Every object is awake at once, however far away, up to what the game's update list holds; so enemies fight, and emitters run, that would wait for Ratchet.
 - Recorded effects that depend on the camera or appear only near Ratchet are drawn for the start. What the code draws in screen space is left out, and so are Ratchet's wrench, Clank and his packs.
-- Created objects are shown in the first frame of their first clip, with the light of the moment they appear. Only the butterflies play theirs.
+- Created objects are shown in the first frame of their first clip, with the light of the moment they appear. Only the butterflies and the lava's spray play theirs.
 - Point lights are added per vertex to everything, as the game does for terrain. Its ties, shrubs and mobys take one merged light an object. The point lights stored in the level files are not drawn: the game only tints Ratchet with them.
 - Recorded steady surfaces run on over the loop's seam; particles and objects jump there.
 
