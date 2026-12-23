@@ -107,6 +107,14 @@ Approximate or left out:
 - Speeds other than 1 that a few classes' code sets, and blends between sequences.
 - Ratchet at the level's start plays the first of his own sequences, which is assumed to be his idle.
 
+### Metal layers and bangles
+
+A class's metal layer is drawn over its body under **Game vertex light**, as OpenRAC's notes and rac-rs2 describe the console's pass. The other lightings leave it out. A vertex's normal looks up the level's chrome (128 x 128) or glass (64 x 64) map, turned to the line from the camera to the object. Each light adds a quarter of what it adds to the body to a grey of 0x70, and the layer fades out between 8 and 24 units from the object's sphere, which is the first 16 bytes of its sequence. The maps are the first two pictures of the stash of moby textures in the later three games. Deadlocked's are not swizzled, unlike its other textures, and equal Up Your Arsenal's. The formula is read from Ratchet & Clank and Up Your Arsenal and taken to hold for the other two games. The console pulls the layer a hair towards the camera; the amount used here (0.2% of the distance) is this browser's.
+
+Bangles stay off on a class with a body. Going Commando and Up Your Arsenal keep the shown ones in a word of the moby that starts at zero, which means the body alone; pieces of a broken crate are objects of their own that show one bangle. Deadlocked's word is not identified, so its default is assumed to be the same. Ratchet & Clank places no class with bangles.
+
+Not drawn: the glow colour that makes some packets of a class unlit (lamps, eyes).
+
 ### What a running level makes
 
 Water, most effects, particles, point lights and many objects are in no file: the level's own program makes them each tick. For Ratchet & Clank (USA) the browser runs that program, read from the disc, in a small emulator:
@@ -138,7 +146,7 @@ How it differs from play:
 - Texels under half alpha are cut out where at least a tenth of a texture is solid. A mostly see-through texture is drawn solid.
 - Some classes have no texture on the disc because the game binds one while it runs (Going Commando's ship). They are drawn untextured, with a note.
 - Up Your Arsenal's Clank takes the first of his two skins. For the class scenes load this is inferred.
-- Deadlocked's chrome map is not found, so its metal layers are untextured.
+- The Model tab shows a metal layer without its reflection; the [level viewer](#metal-layers-and-bangles) draws it.
 - A tie's second texture pass is not drawn; the model's notes say so.
 - A flat card seen edge-on gives an empty thumbnail.
 
@@ -153,8 +161,9 @@ This decodes every model and texture and poses every clip. `tests/test_ps2_game.
 ## Credits
 
 - [Wrench](https://github.com/chaoticgd/wrench) by chaoticgd and contributors, GPL-3.0-or-later: the disc, level, class, texture and compression formats this reader is written from, and most of the names.
-- [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT, Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets, bangles, gadget banks, ships, scene classes and animation frames, and the terrain, light, fog and sky of levels. They credit ReRAC (ISC).
+- [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT, Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets and how they are lit, bangles, gadget banks, ships, scene classes and animation frames, and the terrain, light, fog and sky of levels. They credit ReRAC (ISC).
 - [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames, as its `port/uyafmt` describes them.
+- [rac-rs2](https://github.com/AsobiCodes/rac-rs2), GPL-3.0: how the metal layer's map is turned to the camera, which the shader in `nwo/levels/vertex_lit.py` follows.
 - [Replanetizer](https://github.com/RatchetModding/Replanetizer) by the RatchetModding contributors, GPL-3.0: further class names.
 - [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's pools and rain, which `effects.py` follows, and how its mobys start and which of its classes keep or set their animation (`moby_motion.py`).
 - [rac4-decomp](https://github.com/OpenRAC/rac4-decomp), GPL-3.0: how Deadlocked's constructor starts a moby. No code of it is used.

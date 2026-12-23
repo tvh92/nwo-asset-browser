@@ -26,6 +26,7 @@ from nwo.games.ps2.mesh import AXES, angle_normals, to_y_up
 from nwo.games.ps2.static import clamps
 
 UNITS = 1024.0
+METAL_GREY = 0x70   # what every light is added to on a metal layer
 FRAGMENT = 0x40
 STROW, STCYCL, STMOD, V3_16, V4_32, V4_16, V4_8 = 0x30, 0x01, 0x05, 0x69, 0x6C, 0x6D, 0x6E
 _SIZES = {V3_16: 6, V4_32: 16, V4_16: 8, V4_8: 4}
@@ -345,11 +346,20 @@ def lit_static(light, columns, select, colours, sets, white=None):
     return np.clip(light['weights'] @ out, 0, 255).astype(np.uint8)
 
 
-def lit_moby(normals, columns, select, colour, sets):
-    """(V, 4) vertex colour bytes of a moby whose posed ``normals`` (V, 3) are unit vectors in the games' axes."""
+def lit_moby(normals, columns, select, colour, sets, metal=None):
+    """(V, 4) vertex colour bytes of a moby whose posed ``normals`` (V, 3) are unit vectors in the games' axes. ``metal``:
+    a mask of its metal layer's vertices, which start from a fixed grey, take a quarter of each light and none from behind,
+    and keep a sum's low byte."""
     axes = columns[:3, :3] / np.maximum(np.linalg.norm(columns[:3, :3], axis=1, keepdims=True), 1e-12)
     out = np.full((len(normals), 4), 0x80, np.uint8)
     out[:, :3] = lit(sets, select, normals @ axes, np.broadcast_to(np.asarray(colour, np.float64), (len(normals), 3)))
+    if metal is not None and metal.any():
+        colour_a, along_a, colour_b, along_b = _selected(sets, select)
+        shine = np.full((int(metal.sum()), 3), METAL_GREY, np.int64)
+        for light, along in ((colour_a, along_a), (colour_b, along_b)):
+            facing = np.maximum(-(normals[metal] @ axes @ along[:3]), 0)
+            shine += np.floor(32.0 * facing[:, None] * light[:3]).astype(np.int64)
+        out[metal, :3] = shine & 0xFF
     return out
 
 

@@ -34,6 +34,11 @@ class LightTests(unittest.TestCase):
         out = world.lit(one_light(-0.5), 0, np.array([[0, 0, -1.0]]), np.full((1, 3), 100))
         self.assertEqual(out[0].tolist(), [164, 164, 164])
 
+    def test_a_metal_layer_takes_a_quarter_of_the_light_over_a_fixed_grey(self):
+        normals = np.array([[0, 0, 1.0], [0, 0, -1], [0, 0, 1]])
+        out = world.lit_moby(normals, np.eye(4), 0, (10, 10, 10), one_light(-0.5), np.array([False, True, True]))
+        self.assertEqual(out.tolist(), [[138, 138, 138, 128], [112, 112, 112, 128], [144, 144, 144, 128]])
+
     def test_a_selector_blends_two_sets(self):
         out = world.lit(one_light(), 0x80 << 8 | 1 << 4, np.array([[0, 0, 1.0]]), np.zeros((1, 3)))
         self.assertEqual(out[0].tolist(), [64, 64, 64])

@@ -76,13 +76,15 @@ class PoseTests(unittest.TestCase):
         keys.steps[:] = 2
         with mock.patch.object(moby_motion.moby, 'skeleton', return_value=self.skeleton), \
                 mock.patch.object(moby_motion.anim, 'sequence_offsets', return_value=[(3, 0)]), \
-                mock.patch.object(moby_motion.anim, 'read', return_value=keys):
-            return moby_motion.pose([self.part], b'', 'rac2', 9, **choice)
+                mock.patch.object(moby_motion.anim, 'read', return_value=keys), \
+                mock.patch.object(moby_motion.moby, 'header', return_value=dict(scale=1.0)):
+            return moby_motion.pose([self.part], struct.pack('<16f', 1024, 0, 0, 2048, *[0] * 12), 'rac2', 9, **choice)
 
     def test_a_clip_keeps_only_the_joints_that_hold_vertices(self):
         look = self.pose([0, 120, 240])
         self.assertEqual((look.clip.shape, look.rate, look.slot, look.whose), ((3, 1, 3, 4), 30.0, 3, ASSUMED))
         self.assertEqual(look.bind[0]['joints'].max(), 0)
+        self.assertEqual(look.sphere, (0.0, 0.0, 1.0, 2.0))
         extra = scene.moving(look, 2)
         self.assertEqual((extra['motion']['instances'], extra['motion']['joints']), (2, 1))
         self.assertLess(extra['bounds'][0][0], -0.9)   # turned right around
@@ -95,6 +97,16 @@ class PoseTests(unittest.TestCase):
         look = self.pose([40, 40])
         self.assertEqual((look.clip, look.note()), (None, ''))
         self.assertAlmostEqual(abs(look.parts[0]['positions'][1, 0]), 2 * np.cos(np.radians(40)))
+
+    def test_a_body_is_shown_with_its_metal_layer_and_without_its_bangles(self):
+        found = [dict(self.part, role=role) for role in ('body', 'low', 'metal', 'bangle')]
+        asset = mock.Mock(blob=b'', packets=None)
+        for parts, roles in ((found, ['body', 'metal']), (found[2:], ['bangle', 'metal'])):
+            with mock.patch.object(scene.moby, 'parts', return_value=(parts, [])), \
+                    mock.patch.object(moby_motion, 'pose', side_effect=lambda chosen, *_a, **_k: moby_motion.Pose(chosen)):
+                look, _notes = scene.moby_look(asset, 'rac2')
+            self.assertEqual([p['role'] for p in look.parts], roles)
+        self.assertEqual(scene.metal_mask(look.parts).tolist(), [False, False, True, True])
 
 
 if __name__ == '__main__':

@@ -90,6 +90,12 @@ def thinned(matrices, most=MOST_FRAMES):
     return matrices[first] * (1 - share) + matrices[(first + 1) % count] * share
 
 
+def sphere(data, at, scale):
+    """(centre and radius) of a sphere record, in Y-up model units; the first 16 bytes of a sequence are its own."""
+    x, y, z, radius = np.array(struct.unpack_from('<4f', data, at)) * scale / moby.UNITS
+    return tuple(float(v) for v in (y, z, x, radius))
+
+
 def posed(part, skin):
     """The part under (J, 4, 4) or (J, 3, 4) joint matrices; its normals keep the length the matrices give them."""
     blend = np.einsum('vk,vkij->vij', part['weights'] / 256.0, skin[part['joints']])
@@ -99,10 +105,12 @@ def posed(part, skin):
 
 class Pose:
     """How a class's parts are shown: ``parts`` in the pose they start in; ``bind`` the same in the bind pose with
-    the joints of ``clip``; ``clip`` (F, J, 3, 4) and ``rate``, None for one that stands still; ``slot`` and ``whose``."""
+    the joints of ``clip``; ``clip`` (F, J, 3, 4) and ``rate``, None for one that stands still; ``slot`` and ``whose``;
+    ``sphere`` the centre and radius the game measures it by, in model units: its sequence's, else its class's."""
 
     def __init__(self, parts):
         self.parts, self.bind, self.clip, self.rate, self.slot, self.whose = parts, parts, None, 0.0, None, ''
+        self.sphere = None
 
     def note(self):
         return '' if not self.whose else f' · seq_{self.slot:02d} ({self.whose})'
@@ -113,6 +121,7 @@ def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True):
     False: only its first key."""
     from nwo.games.ps2 import hooks
     out, skeleton = Pose(parts), moby.skeleton(blob, game)
+    out.sphere = sphere(blob, moby.SPHERE, moby.header(blob)['scale'])
     offsets = dict(anim.sequence_offsets(blob)) if skeleton else {}
     if skeleton is None or not (offsets or sequence):
         return out
@@ -121,6 +130,7 @@ def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True):
         data, at = blob, offsets[out.slot]
     else:
         (data, at, out.slot), out.whose = sequence, ASSUMED
+    out.sphere = sphere(data, at, moby.header(blob)['scale'])
     keys = anim.read(data, at, len(skeleton['joints']), game, skeleton['inherits'])
     rig = anim.rig(skeleton, anim.own_joints(keys, skeleton['joints']))
     if rig['helpers']:

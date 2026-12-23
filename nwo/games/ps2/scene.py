@@ -24,6 +24,7 @@ from nwo.levels.level_motion import Motion
 
 PREFIX = 'levels/'
 EFFECT_ZONES = ('effects', 'particles', 'point_lights', 'mobys_spawned')   # nwo.levels.live_effects.ZONES
+METAL = ('chrome', 'glass')   # the names of the metal layers' maps
 SPAWNED = '#spawned'   # nwo.levels.live_effects.SPAWNED
 LIVES = 512            # created objects of a class whose light is told apart
 SOLID = 0.75   # the games' alpha test: texels from 0x60 on write depth, the others only blend
@@ -95,15 +96,14 @@ def groups(rows):
 
 
 def moby_look(asset, game, **choice):
-    """(``moby_motion.Pose``, notes) of the parts a moby is drawn with: its body, else its bangles, else its metal layer, as
-    the Model tab's first look. ``choice``: what ``moby_motion.pose`` picks the sequence by. A bind pose has its arms spread,
-    which no placed character shows, so only a class without a sequence is left in it."""
+    """(``moby_motion.Pose``, notes) of the parts a moby is drawn with: its body, else its bangles, and its metal layer. A
+    body's bangles are off: the games start a moby with none of their bits set. ``choice``: what ``moby_motion.pose`` picks
+    the sequence by. A bind pose has its arms spread, which no placed character shows, so only a class without a sequence is
+    left in it."""
     parts, _notes = moby.parts(asset.blob, game, asset.packets)
-    for role in ('body', 'bangle', 'metal'):
-        chosen = [p for p in parts if p['role'] == role]
-        if chosen:
-            break
-    else:
+    chosen = [p for p in parts if p['role'] == 'body'] or [p for p in parts if p['role'] == 'bangle']
+    chosen += [p for p in parts if p['role'] == 'metal']
+    if not chosen:
         raise ValueError('the class has no mesh')
     try:
         return moby_motion.pose(chosen, asset.blob, game, **choice), []
@@ -115,6 +115,11 @@ def unit_normals(parts):
     """(V, 3) unit normals of parts in the games' axes, as ``world.lit_moby`` takes them."""
     normals = np.concatenate([p['normals'] for p in parts])[:, np.argsort(AXES)]
     return normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+
+
+def metal_mask(parts):
+    """(V,): which vertices of parts belong to a metal layer."""
+    return np.concatenate([np.full(len(p['positions']), p['role'] == 'metal') for p in parts])
 
 
 def moving(look, instances):
@@ -182,6 +187,10 @@ class _Loader:
                 modes = [CLAMP if c else WRAP for c in (clamped or {}).get(material['path'], (False, False))]
                 entry['_c'] = dict(texture, sampler=dict(address=modes))
             entry['vertex_lit'] = dict(opaque=bool(info['opaque']), soft=soft)
+            if material['path'].rsplit('/', 1)[-1] in METAL:   # over the body, by the camera: no other lighting has it
+                entry['vertex_lit'] = dict(opaque=False, soft=True, metal=True)
+                entry['_c'] = dict(texture, sampler=dict(address=[CLAMP, CLAMP])) if texture else None
+                entry.update(shadow_only=True, no_shadow_cast=True)
             found[material['path']] = entry
         self.out.put(('materials', found))
         self.cache.clear()   # each material is posted once
@@ -266,9 +275,9 @@ class _Loader:
                 asset = self.source.asset(row['key'], reference)
                 look, notes = moby_look(asset, self.game, **self.choice(number, codes))
                 shape, own = geometry(look.parts, hooks._namer(self.source, asset.textures)), np.flatnonzero(shown & (placed.numbers == number))
-                normals = unit_normals(look.parts)
+                shape['metal_sphere'], normals, metal = look.sphere, unit_normals(look.parts), metal_mask(look.parts)
                 shape['instance_colours'] = np.stack([world.lit_moby(normals, placed.columns[i], int(placed.select[i]),
-                                                                     placed.colours[i], self.sets) for i in own])
+                                                                     placed.colours[i], self.sets, metal) for i in own])
                 matrices, flips, _all = groups(world.rows(placed.columns[own]))
                 if look.clip is not None:
                     shape.update(moving(look, len(own)))
@@ -350,13 +359,14 @@ class _Loader:
                 asset = self.source.asset(row['key'], reference)
                 look, _notes = moby_look(asset, self.game, moving=False)
                 shape, normals = geometry(look.parts, hooks._namer(self.source, asset.textures)), unit_normals(look.parts)
+                shape['metal_sphere'], metal = look.sphere, metal_mask(look.parts)
                 colours, placed = [], [[] for _ in frames]
                 for life, items in enumerate(list(slots.values())):
                     columns = world.euler_columns(*(np.array([item[k] for _at, item in items], np.float64)
                                                     for k in ('position', 'rotation', 'scale')))
                     if life < LIVES:
                         first = items[0][1]
-                        colours.append(world.lit_moby(normals, columns[0], first['select'] & 0xF, first['colour'], self.sets))
+                        colours.append(world.lit_moby(normals, columns[0], first['select'] & 0xF, first['colour'], self.sets, metal))
                     matrices = world.rows(columns)
                     matrices[:, 3] = life % LIVES
                     matrices[:, 7] = [min(item['alpha'], 0x80) / 0x80 for _at, item in items]

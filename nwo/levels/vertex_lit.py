@@ -23,6 +23,25 @@ from nwo.levels import level_motion
 
 ROW_WIDTH = 4096
 SOLID = 0.75
+# A PS2 moby's metal layer: chrome or glass over its body (nwo.games.ps2; OpenRAC's docs/engine/systems/MOBY_RENDERING.md 6, and
+# ``metal_env`` of rac-rs2, https://github.com/AsobiCodes/rac-rs2, GPL-3.0). The normal looks up a sphere map turned to the
+# line from the camera to the object, and the layer fades out between 8 and 24 units. The console pulls it a hair nearer;
+# the share here, 0.2%, is this viewer's.
+METAL = """
+uniform int uMetal; uniform vec4 uSphere;   // the object's centre and radius, in the model's space
+void metal(vec3 n, vec4 view) {
+    float size = length(aInst0.xyz);
+    vec3 at = (gl_ModelViewMatrix * vec4(uSphere.x * aInst0.xyz + uSphere.y * aInst1.xyz + uSphere.z * aInst2.xyz + aInst3.xyz, 1.0)).xyz;
+    vec3 c = mat3(gl_ModelViewMatrix) * (n.x * aInst0.xyz + n.y * aInst1.xyz + n.z * aInst2.xyz) / size;
+    vec3 d = normalize(at) * vec3(1.0, -1.0, -1.0);   // the console's view: right, down, forward
+    c *= vec3(1.0, -1.0, -1.0);
+    c = vec3(c.x, d.z * c.y - d.y * c.z, d.y * c.y + d.z * c.z);
+    vUV = vec2(d.z * c.x - d.x * c.z, c.y) * 0.5 + 0.5;
+    vColour.a *= clamp((24.0 + at.z + uSphere.w * size) / 16.0, 0.0, 1.0);
+    vec4 nearer = gl_ProjectionMatrix * vec4(view.xyz * 0.998, 1.0);
+    gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+}
+"""
 VERTEX = """
 #version 130
 in vec4 aInst0; in vec4 aInst1; in vec4 aInst2; in vec4 aInst3;
@@ -32,7 +51,7 @@ uniform vec4 uLightColour[8];                    // w: the share faces turned aw
 out vec2 vUV; out vec4 vColour; out float vDepth;
 flat out vec2 vFade;     // an object a running level creates: its own alpha, and whether it adds to the picture
 uniform vec2 uSlide;     // how far the texture has slid
-""" + level_motion.VERTEX + """
+""" + METAL + level_motion.VERTEX + """
 void main() {
     vec3 model = gl_Vertex.xyz, normal = gl_Normal;
     if (uMoves > 0) move(int(aInst0.w + 0.5), model, normal);
@@ -54,6 +73,7 @@ void main() {
     vec4 view = gl_ModelViewMatrix * vec4(p, 1.0);
     vDepth = -view.z;
     gl_Position = gl_ProjectionMatrix * view;
+    if (uMetal != 0) metal(normal, view);
 }
 """
 FOG = """
@@ -74,13 +94,14 @@ FRAGMENT = """
 #version 130
 in vec2 vUV; in vec4 vColour; in float vDepth; flat in vec2 vFade;
 uniform sampler2D uTex; uniform int uHasTex; uniform int uOpaque; uniform int uSoft;
+uniform int uMetal;
 uniform int uBlend;        // nwo.viewer.hig_effects: 0 alpha, 1 added, 2 subtracted
 """ + FOG + """
 void main() {
     vec4 texel = uHasTex != 0 ? texture(uTex, vUV) : vec4(1.0);
     float alpha = uOpaque != 0 ? 1.0 : clamp(texel.a * vColour.a, 0.0, 1.0);
     bool add = uBlend != 0 || vFade.y > 0.5;
-    bool soft = alpha < 0.75 || vFade.x < 1.0 || add;
+    bool soft = alpha < 0.75 || vFade.x < 1.0 || add || uMetal != 0;
     alpha *= vFade.x;
     if (soft != (uSoft != 0) || alpha < 0.004) discard;
     vec3 colour = fogged(min(texel.rgb * vColour.rgb, vec3(1.0)), vDepth, uBlend != 0);
@@ -100,7 +121,7 @@ uniform sampler2D uTex; uniform int uHasTex;
 void main() { gl_FragColor = uHasTex != 0 ? texture2D(uTex, vUV) * vColour : vColour; }
 """
 UNIFORMS = ("uTex", "uRows", "uVertices", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange",
-            "uFogReciprocal", "uFogPlanes", "uBlend", "uLights", "uSlide", *level_motion.UNIFORMS,
+            "uFogReciprocal", "uFogPlanes", "uBlend", "uLights", "uSlide", "uMetal", "uSphere", *level_motion.UNIFORMS,
             *(f"{name}[{i}]" for name in ("uLightAt", "uLightColour") for i in range(8)))
 GL_COLOR_ARRAY, GL_RGBA, GL_RGBA8, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_REPEAT = 0x8076, 0x1908, 0x8058, 0x2600, 0x812F, 0x2901
 
@@ -214,6 +235,8 @@ def draw_level(view):
                 if light is None:
                     continue
                 flags = (entry or {}).get("vertex_lit") or {}
+                if not soft and flags.get("metal"):   # it only blends
+                    continue
                 if soft and not (model.get("fades") or light["soft"] and not flags.get("opaque") or flags.get("soft")):
                     continue
                 if blend != flags.get("blend", 0):
@@ -229,6 +252,7 @@ def draw_level(view):
                     sh.glUniform1i(u["uHasTex"], 1 if texture else 0)
                     sh.glUniform1i(u["uOpaque"], 1 if flags.get("opaque") else 0)
                     sh.glUniform1i(u["uBlend"], blend)
+                    sh.glUniform1i(u["uMetal"], 1 if flags.get("metal") else 0)
                     slide = (entry or {}).get("slide")   # the clock -> the texture's offset
                     sh.glUniform2f(u["uSlide"], *(slide(view.game_time()) if slide else (0.0, 0.0)))
                 if rows is not light:
@@ -237,6 +261,8 @@ def draw_level(view):
                     gl.glBindTexture(view.GL_TEXTURE_2D, light["texture"])
                     sh.glUniform1i(u["uVertices"], light["vertices"])
                     level_motion.bind(view, u, model)
+                if flags.get("metal"):
+                    sh.glUniform4f(u["uSphere"], *model.get("metal_sphere") or (0.0, 0.0, 0.0, 0.0))
                 view._draw_span(model, span, instances)
     finally:
         end_blend(view)

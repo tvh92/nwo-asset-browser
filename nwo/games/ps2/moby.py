@@ -25,6 +25,7 @@ _SIZES = {ST: 4, INDICES: 4, SETUPS: 16}
 NO_STORE = 0xF4
 NO_PARENT = 0x7F
 SCRATCHPAD = 0x70000000
+SPHERE = 0x30   # in the class header: the bounding sphere in packed units
 
 
 def header(data):
