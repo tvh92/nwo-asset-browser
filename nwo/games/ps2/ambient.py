@@ -405,9 +405,10 @@ class Room:
     """What the rules read of a level."""
 
     def __init__(self, level):
-        self.number, self.gameplay = level.number, level.gameplay()
+        self.level, self.number, self.gameplay = level, level.number, level.gameplay()
         self.objects = [dict(o, index=i) for i, o in enumerate(liquids.objects(self.gameplay))]
         self.kept, self.found, self.notes, self.done = {}, {}, [], set()
+        self.start = next((o['position'] for o in self.objects if o['number'] == 0), None)   # Ratchet's
 
     def movement(self, index):
         """What the object at a row of the table does, or None; its rule may say it of others too."""
