@@ -176,6 +176,25 @@ class DiscTests(unittest.TestCase):
 
 
 class ViewerTests(unittest.TestCase):
+    def test_what_comes_before_the_objects_is_computed_with_the_rest(self):
+        effect = lambda first: types.SimpleNamespace(first=first, step=mock.Mock(), frame=lambda _eye, _forward: dict(
+            positions=np.zeros((3, 3)), uvs=np.zeros((3, 2)), colours=np.zeros((3, 4)), runs=[first], particles=None))
+        shown, drawn = live_effects.Effects(), []
+        view = mock.MagicMock(_eye=(0.0, 0.0, 0.0), _yaw=0.0, _pitch=0.0, game_time=lambda: 1.0)
+        self.assertFalse(shown.split())
+        shown.made = [effect(False), effect(True)]
+        self.assertTrue(shown.split())
+        with mock.patch.object(live_effects, 'hidden', lambda _view, _zone: False), \
+                mock.patch('nwo.levels.vertex_lit._program', lambda *_args: (1, mock.MagicMock())), \
+                mock.patch.object(shown, '_surfaces', lambda _view, frame, _program, _u: drawn.append(frame['runs'][0])):
+            shown.draw(view, first=True)
+            self.assertEqual(drawn, [True])
+            shown.draw(view)
+            self.assertEqual(drawn, [True, False])
+            self.assertEqual([made.step.call_count for made in shown.made], [1, 1])
+            shown.draw(view)
+        self.assertEqual(drawn, [True, False, False, True])     # by itself it draws all
+
     def test_a_moving_group_is_asked_where_it_is_in_the_frame(self):
         asked, sent = [], []
         group = types.SimpleNamespace(rows=lambda clock, eye: asked.append((clock, eye.tolist())) or np.full((1, 16), 2.0, np.float32))

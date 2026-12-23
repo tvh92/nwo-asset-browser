@@ -2,7 +2,9 @@
 
 The colour drawn is texture x vertex colour x 2, in display space and without a tonemap, as the console's texture unit
 computes it (a byte of 0x80 is 1), then mixed with the fog by camera depth. Texels of at least ``SOLID`` alpha write depth;
-softer ones only blend, in a second pass, which stands in for the console's alpha test that keeps colour and drops depth.
+softer ones only blend, in a last pass, which stands in for the console's alpha test that keeps colour and drops depth. The test
+counts an object's own alpha too: one that fades writes depth down to ``SOLID``, in a pass between those two, so that what lies
+behind it is there already. (The PS2 games lower the test's bound for a fade by distance only, which nothing here has.)
 
 A material's ``vertex_lit`` entry and a sky shell name their ``blend`` mode, 0 alpha, 1 added, 2 subtracted, set by
 ``nwo.viewer.hig_effects.set_blend`` (Secret Agent Clank on PS2 has the last two). Levels whose world names ``effects`` "hig" are drawn there.
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import sys
 
 from nwo.levels import level_motion, sway
 
@@ -100,7 +103,7 @@ vec3 fogged(vec3 colour, float depth, bool dimmed) {   // dimmed: planes of fog 
 FRAGMENT = """
 #version 130
 in vec2 vUV; in vec4 vColour; in float vDepth; flat in vec2 vFade;
-uniform sampler2D uTex; uniform int uHasTex; uniform int uOpaque; uniform int uSoft;
+uniform sampler2D uTex; uniform int uHasTex; uniform int uOpaque; uniform int uSoft;   // uSoft: the pass, 0 solid, 2 solid but fading, 1 the rest
 uniform int uMetal;
 uniform int uBlend;        // nwo.viewer.hig_effects: 0 alpha, 1 added, 2 subtracted
 """ + FOG + """
@@ -108,9 +111,9 @@ void main() {
     vec4 texel = uHasTex != 0 ? texture(uTex, vUV) : vec4(1.0);
     float alpha = uOpaque != 0 ? 1.0 : clamp(texel.a * vColour.a, 0.0, 1.0);
     bool add = uBlend != 0 || vFade.y > 0.5;
-    bool soft = alpha < 0.75 || vFade.x < 1.0 || add || uMetal != 0;
     alpha *= vFade.x;
-    if (soft != (uSoft != 0) || alpha < 0.004) discard;
+    int pass = alpha < 0.75 || add || uMetal != 0 ? 1 : vFade.x < 1.0 ? 2 : 0;
+    if (pass != uSoft || alpha < 0.004) discard;
     vec3 colour = fogged(min(texel.rgb * vColour.rgb, vec3(1.0)), vDepth, uBlend != 0);
     gl_FragColor = vec4(colour * alpha, add ? 0.0 : alpha);
 }
@@ -272,6 +275,21 @@ def draw_level(view):
     if view.world.get("effects") == "hig":   # materials with their own blend modes, sorted triangles and glow
         from nwo.viewer.hig_effects import draw_level as draw
         return draw(view)
+    if view.effects and view.effects.split():   # the level's sea comes before its shrubs and objects
+        scenery = {id(model) for path, model in view._models.items() if path.startswith(("terrain/", "ties/"))}
+        draw_models(view, [row for row in view._draw_list if id(row[1]) in scenery], last=False)
+        try:
+            view.effects.draw(view, first=True)
+        except Exception as exc:   # as in the viewport: the level stays, its effects are dropped
+            print(f"level viewer: effects failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            view.effects.frames, view.effects.made, view.effects.computed = [], [], None
+        draw_models(view, [row for row in view._draw_list if id(row[1]) not in scenery])
+    else:
+        draw_models(view, view._draw_list)
+
+
+def draw_models(view, drawn, last=True):
+    """Draw these rows of the draw list, what writes depth and then the rest, and after the ``last`` the outline."""
     from nwo.viewer.hig_effects import end_blend, set_blend
     from nwo.viewer.shading import INSTANCE_ATTRIBUTES
     gl, sh = view._gl, view._shading
@@ -299,16 +317,16 @@ def draw_level(view):
     blend = 0
     set_blend(view, blend)
     try:
-        for soft in (0, 1):
+        for soft in (0, 2, 1):
             sh.glUniform1i(u["uSoft"], soft)
-            gl.glDepthMask(0 if soft else 1)
+            gl.glDepthMask(0 if soft == 1 else 1)
             bound = rows = None
-            for key, model, span, instances in view._draw_list:
+            for key, model, span, instances in drawn:
                 light, entry = model.get("rows"), view._materials.get(key[0])
                 if light is None:
                     continue
                 flags = (entry or {}).get("vertex_lit") or {}
-                if not soft and flags.get("metal"):   # it only blends
+                if soft != 1 and flags.get("metal") or soft == 2 and not model.get("fades"):   # metal only blends
                     continue
                 if soft and not (model.get("fades") or light["soft"] and not flags.get("opaque") or flags.get("soft")):
                     continue
@@ -343,7 +361,8 @@ def draw_level(view):
         for unit in (SECOND_UNIT, level_motion.UNIT, 1, 0):
             sh.glActiveTexture(view.GL_TEXTURE0 + unit)
             gl.glBindTexture(view.GL_TEXTURE_2D, 0)
-    outline_selected(view)
+    if last:
+        outline_selected(view)
     if culled:
         gl.glEnable(view.GL_CULL_FACE)
     view._end_attributes()

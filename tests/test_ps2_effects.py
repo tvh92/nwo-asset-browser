@@ -334,6 +334,12 @@ class DiscTests(unittest.TestCase):
                 self.assertLessEqual({run[0] for run in frame['runs']} - {None}, pictures.keys())
                 self.assertTrue(np.isfinite(frame['positions']).all() and len(frame['positions']) == len(frame['uvs']) == len(frame['colours']))
 
+    def test_which_liquids_come_before_the_objects(self):
+        for number, kinds in ((2, ['Seas']), (3, []), (5, ['Seas']), (7, ['Seas']), (8, []), (9, ['Seas']), (11, []), (12, ['Sheets']),
+                              (14, []), (16, [])):
+            level, settings, _pictures = self.settings(number)
+            self.assertEqual([type(m).__name__ for m in effects.made(settings, level) if getattr(m, 'first', False)], kinds)
+
     def test_the_rain_of_batalia(self):
         level, settings, _pictures = self.settings(8)
         self.assertIsNone(settings['water'])
