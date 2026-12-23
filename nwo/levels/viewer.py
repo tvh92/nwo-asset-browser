@@ -5,7 +5,7 @@ background thread; the view fills in as models, then materials and textures, arr
 
     python -m nwo.levels.viewer
         [--source-root <extracted source root>] [--level <.level or .zone asset path>] [--zones a,b]
-        [--mode Shaded|Textured|Solid|...] [--capture out.png [--camera x,y,z,yaw,pitch]]
+        [--output-root <folder for screenshots>] [--mode Shaded|Textured|Solid|...] [--capture out.png [--camera x,y,z,yaw,pitch]]
 
 --capture loads the level, saves one frame and exits (for proofs). The source root defaults to the
 asset browser's saved one; the last level and source root are remembered in
@@ -42,6 +42,7 @@ def default_settings():
     browser = _read_json(SETTINGS_DIR / "settings.json")
     return dict(source=own.get("source") or browser.get("source") or "",
                 level=own.get("level") or DEFAULT_LEVEL,
+                output=browser.get("output") or "",
                 appearance=own.get("appearance") or browser.get("appearance") or "")
 
 
@@ -60,6 +61,8 @@ def main(argv=None):
     settings = default_settings()
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--source-root", default=settings["source"])
+    parser.add_argument("--output-root", default=settings["output"],
+                        help="folder the screenshots (F12) go to; default the asset browser's output folder")
     parser.add_argument("--level", default=None, help="a .level or a single .zone asset path")
     parser.add_argument("--zones", type=lambda s: [z.strip() for z in s.split(",") if z.strip()],
                         help="only these zones (short names or paths)")
@@ -150,7 +153,7 @@ def main(argv=None):
                        zone_filter=args.zones, on_done=finished if (args.capture or args.camera) else None,
                        material_overrides=not args.no_material_overrides, sky=not args.no_sky,
                        native_translation=not args.no_native_translation, actors=not args.no_actors, spawn_preview=args.experimental_spawns,
-                       experimental_materials=args.experimental_materials)
+                       experimental_materials=args.experimental_materials, output_root=lambda: args.output_root)
     if args.no_lighting:
         panel.lighting_enabled_var.set(False)
         panel._lighting_enabled_changed()

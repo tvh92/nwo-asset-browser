@@ -18,12 +18,13 @@ from nwo.app.layout import Splitter, regrid
 from nwo.app.theme import track
 from nwo.common import remember_var
 from nwo.levels import scene as level_scene
+from nwo.levels.screenshots import next_screenshot
 from nwo.levels.viewport import BOOST_RANGE, LevelViewport
 from nwo.viewer.viewport import GL_TEXTURE_ROLES, MIPMAP_ROLES
 
 DEFAULT_LEVEL = "levels/novalis/novalis.level"
 HELP = ("Left drag look · right drag pan · WASD move · Q/E down/up · Shift faster (wheel sets how much) · "
-        "Ctrl slower (10%) · [ ] speed · Shift+Tab hide sidebar · F11 full screen · F overview · click a model to identify it, right click to clear it, double click to open it")
+        "Ctrl slower (10%) · [ ] speed · Shift+Tab hide sidebar · F11 full screen · F12 screenshot · F overview · click a model to identify it, right click to clear it, double click to open it")
 
 
 def zone_names(zones):
@@ -537,14 +538,15 @@ class LevelPanel:
 
     def __init__(self, parent, tk, ttk, source_root, level=None, mode="Shaded", zone_filter=None, on_done=None,
                  list_parent=None, on_open_model=None, material_overrides=True, sky=True, native_translation=True, actors=True, spawn_preview=False,
-                 experimental_materials=False, layout=None, remember=False, probe_position=None, on_fullscreen=None):
+                 experimental_materials=False, layout=None, remember=False, probe_position=None, on_fullscreen=None, output_root=None):
         """``list_parent``: a separate frame for the level list (the asset browser's left pane);
         by default the list sits at the top of the panel's own side column (standalone window).
         ``on_open_model(model path)``: open a picked model elsewhere (the browser's Model tab).
         ``probe_position``: native Y-up point whose reflection volume the Level atmosphere probe should be
-        (``sky.level_sky``); None takes the level's default volume."""
+        (``sky.level_sky``); None takes the level's default volume.
+        ``output_root``: a callable returning the folder the screenshots go to."""
         self.tk, self.ttk, self.source_root = tk, ttk, source_root
-        self.probe_position = probe_position
+        self.probe_position, self.output_root = probe_position, output_root
         self.zone_filter, self.on_done, self.on_open_model = zone_filter, on_done, on_open_model
         self.archive, self.archive_root, self.archive_lock = None, None, threading.Lock()
         self.events, self.cancel, self.generation = queue.Queue(), threading.Event(), 0
@@ -793,6 +795,7 @@ class LevelPanel:
         self.on_fullscreen = on_fullscreen
         self.view.on_toggle_sidebar = self._toggle_sidebar
         self.view.on_toggle_fullscreen = self._toggle_fullscreen
+        self.view.on_screenshot = self.screenshot
         self.view.on_pick = self._picked
         self.view.on_open = self._open_model
         # Right-button press and release without a drag clears the pick; a right drag still pans (the view's own binding).
@@ -810,6 +813,10 @@ class LevelPanel:
                                       command=lambda: self._open_model(self.view.selected))
         if on_open_model:
             self.open_button.grid(row=0, column=1, padx=4, pady=(0, 3))
+        self.screenshot_button = ttk.Button(picked, text="Screenshot", command=self.screenshot)
+        self.screenshot_button.grid(row=0, column=2, padx=4, pady=(0, 3))
+        _Tooltip(tk, self.screenshot_button, "Save the view as \"<Level Name> screen <n>.png\" in the output folder, numbered on from "
+                                             "the screenshots already there. Without the outline of a picked model. F12 in the view.")
         self.frame.after(50, self._poll)
         if layout is not None and list_parent is not None:
             layout.register(self.frame)
@@ -1111,6 +1118,28 @@ class LevelPanel:
         if self.on_fullscreen:
             self.on_fullscreen(entering)
         self.view.focus_set()
+
+    def screenshot(self):
+        """Save the view as the level's next numbered picture in the output folder; its path, or None when none was saved."""
+        folder = str(self.output_root() or "").strip() if self.output_root else ""
+        if not self.loaded_level or not self.progress.get("models"):
+            self.picked_var.set("No screenshot: load a level first.")
+            return None
+        if not folder:
+            self.picked_var.set("No screenshot: set the output folder first.")
+            return None
+        selected, self.view.selected = self.view.selected, None   # the outline is the viewer's, not the level's
+        try:
+            path = next_screenshot(folder, self.loaded_level)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            saved = self.view.capture_png(path)
+        except OSError as exc:
+            self.picked_var.set(f"Screenshot failed: {exc}")
+            return None
+        finally:
+            self.view.select(selected)
+        self.picked_var.set(f"Saved {path}" if saved else "Screenshot failed: the 3D view is not available.")
+        return path if saved else None
 
     def _set_all_zones(self, visible):
         for zone, var in self.zone_vars.items():

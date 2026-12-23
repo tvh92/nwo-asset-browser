@@ -426,11 +426,16 @@ Models whose path contains `collision`, `camera_coll`, ends in `_coll.model` or 
 | `[` `]`, `-` `+` | Fly speed |
 | Shift+Tab | Hide or show the side column |
 | F11 | Borderless full screen (also hides the side column and the level list); F11 or Esc leaves it |
+| F12 | Save a [screenshot](#screenshots) |
 | F, Home | Reset to overview |
 | Left click (no drag) | Identify a model or actor; actors report name, actor path, primary model and ID |
 | Double click | Open the identified model in the Model tab (asset browser) and load it; it does not reset the camera |
 
 Zone list: one checkbox per zone with its placed-instance count, grouped by name prefix, collapsed until clicked (Art, Gameplay, Lighting & atmosphere, Effects, Audio, Navigation, Other) with each `_imposter` twin after its zone; unticking a zone hides it at once, and **All** / **None** set every zone that has models. The side column also has the **Lighting** (`Viewer rig` or `Shared HDRI`) and **Tonemap** (`ACES fit`, `Khronos PBR Neutral` or `Game (captured)`) selectors, which work as in the model viewer ([Lighting and tonemap](viewer.md#lighting-and-tonemap)), and the **Collision/helpers**, **Material overrides**, **Native translation**, **Sky**, **Actors**, **Decals** and **Animate** checkboxes (Animate: the [level clock](#level-clock)). Native translation is on by default, affects Shaded mode only and switches surface frontends without moving the camera. The status line shows load state, zone and model counts, failures, material and texture counts, the number of instances drawn with material overrides and of override entries not applied, the sky (cloud domes drawn, sky meshes not ported, captured clear sky or flat background), visible instances and triangles, draw calls, frame time (ms) and speed. Instances and triangles are those drawn after culling ("showing N of M instances"); frame time is split into the scene passes and the main draw, where M is the placed total of the visible zones and layers.
+
+### Screenshots
+
+**F12** in the view, or the **Screenshot** button under it, saves the view at its current size as `<Level Name> screen <n>.png` in the output folder (`nwo/levels/screenshots.py`). The number is one past the highest the folder already holds for that level, read at every screenshot, so it starts at 1 and nothing is overwritten. The name comes from the level's path: `levels/novalis/novalis.level` gives `Novalis`, `levels/06_Nebula_G34` gives `Nebula G34`. The outline of a picked model is left out, and materials still waiting for upload are uploaded first. The line under the status shows the saved path. Games that share an output folder and a level name share the numbering.
 
 ### Click to identify
 
@@ -441,6 +446,7 @@ A left click without dragging identifies the model under the pointer. Each visib
 ```
 python -m nwo.levels.viewer [--source-root <extracted game folder>]
                                [--level <.level or .zone asset path>]
+                               [--output-root <folder for screenshots>]
                                [--zones a,b,...]
                                [--mode Shaded|Textured|Solid|Wireframe|"Solid + wireframe"]
                                [--capture out.png] [--camera x,y,z,yaw,pitch] [--time seconds]
@@ -453,6 +459,7 @@ python -m nwo.levels.viewer [--source-root <extracted game folder>]
 | --- | --- |
 | `--source-root` | Folder holding the extracted archive, or a PS2 disc image (its levels are named `levels/<level>`). Default: the viewer's own saved root, else the asset browser's saved source root |
 | `--level` | A `.level` or single `.zone` asset path, for example `levels/novalis/novalis.level`. Default: the last level used, else `levels/novalis/novalis.level` |
+| `--output-root` | Folder the [screenshots](#screenshots) go to. Default: the asset browser's saved output folder |
 | `--zones` | Comma-separated zone short names or paths; only these zones load |
 | `--mode` | Initial view mode (default `Shaded`) |
 | `--capture` | Load the level, write one frame as an RGB PNG and exit |

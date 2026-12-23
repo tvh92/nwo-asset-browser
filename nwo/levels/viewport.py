@@ -347,6 +347,7 @@ class LevelViewport(ModelViewport):
         self.on_boost_change = None   # called with the new boost after the wheel changes it
         self.on_toggle_sidebar = None      # Shift+Tab
         self.on_toggle_fullscreen = None   # F11; Escape leaves it
+        self.on_screenshot = None          # F12
         self._last_tick = None
         self._press = None
         self.bind("<ButtonPress-1>", self._begin_look)
@@ -2284,6 +2285,11 @@ class LevelViewport(ModelViewport):
         if key == "f11" or (key == "escape" and self.is_fullscreen):
             if self.on_toggle_fullscreen:
                 self.on_toggle_fullscreen()
+            return "break"
+        if key == "f12":
+            if key not in self._keys and self.on_screenshot:   # once per press: a held key repeats
+                self._keys.add(key)
+                self.on_screenshot()
             return "break"
         if key in ("bracketright", "plus", "equal"):
             self._speed *= 1.25

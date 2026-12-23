@@ -178,7 +178,7 @@ class AssetBrowser(ViewControls, AnimationControls, SavedReview):
         self.level_view.add(level_list,weight=1);self.level_view.add(level_right,weight=4)
         level_right.columnconfigure(0,weight=1);level_right.rowconfigure(0,weight=1)
         self.level_panel=LevelPanel(level_right,tk,ttk,lambda:app.source_var.get().strip(),list_parent=level_list,
-                                    on_open_model=self.open_model,layout=self.layout,remember=True,
+                                    on_open_model=self.open_model,layout=self.layout,remember=True,output_root=self._output_root,
                                     on_fullscreen=lambda full:self._level_fullscreen(level_list,full))
         self.level_panel.frame.grid(row=0,column=0,sticky='nsew')
         # Flash UI (flash_tab.py): the .gfx/.swf list on the left; reads the list on first show.
