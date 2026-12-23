@@ -11,7 +11,7 @@ from unittest import mock
 
 import numpy as np
 
-from nwo.games.ps2 import effects, glows, liquids, spawned
+from nwo.games.ps2 import effects, glows, liquids, particles, spawned
 from nwo.levels import live_effects
 
 ISO = os.environ.get('RAC1_ISO', '')
@@ -111,6 +111,20 @@ class DiscTests(unittest.TestCase):
                 self.assertTrue(glows.drawn(own))
                 found = [owner for part in made.parts for owner in part.owners]
                 self.assertTrue(set(found) <= {501, spawned.GADGEBOT} if owners is None else set(found) == owners, found)
+
+    def test_rilgars_ships_glow_and_trail_once_they_move(self):
+        own = level(5)
+        ships, = [part for part in glows.parts(own, lambda number: number)[0][0x2D6F48]]
+        ships.clock, eye = 2.0, np.array([100.0, 0, 0])
+        self.assertEqual(list(ships.batches(eye, AHEAD)), [])
+        ahead = lambda tick: (np.array([[100.0 + tick * 0.5, 50, 50]] * 29 + [[np.nan] * 3]), np.tile(np.eye(3) * 0.5, (30, 1, 1)))
+        particles.made(own, {79: ahead})
+        found = list(ships.batches(eye, AHEAD))
+        self.assertEqual([len(batch[0]) for batch in found], [29 * 3 * 6] * 6)
+        self.assertLess(abs(found[1][0][:, 0].max() - (160 - 1.2)), 0.01)            # from the ship's tail
+        self.assertLess(abs(found[5][0][:, 0].min() - (100 + (120 - 17) * 0.5 - 1.5)), 0.01)
+        self.assertEqual(list(ships.batches(np.array([50.0, 0, 0]), AHEAD)), [])
+        self.assertTrue({0x2D6F48, 0x2D7920} <= set(glows.drawn(own)))
 
     def test_the_light_of_a_lock_opens_near_the_camera(self):
         locks, = glows.locks(glows.Reader(level(10), lambda number: number))[0x2E7520]

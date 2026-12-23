@@ -546,6 +546,48 @@ class Locks(Vendors):
         yield from self.beams(forward, self.time * 0.01 % 1.0)
 
 
+class Ships(Part):
+    """l05/mobys/scenery_ship.c, class 79: the three glows of each ship behind Rilgar and the three bands it trails, of five pieces of
+    four ticks each. ``ways``: where ``particles.made`` puts the function that tells where the ships are (``particles.Flying``);
+    without it nothing shows. The game stops the ships and draws none while the camera is at x below 55."""
+
+    WEST, FAR, PIECES, HIGH, SIZE, NEARER, PULSE = 55.0, 532.0, 5, 0.15, 0.45, 0.4, 1.9198622
+    BANDS = np.array([(-1.2, 0.4, 0.45), (-1.5, 0.0, -0.3), (-1.2, -0.4, 0.45)])      # from the middle, not scaled with the ship
+    GLOWS, UVS = (rgba(0x301E1EB4), rgba(0x301EB41E)), np.array([(0.0, 0.5), (1.0, 0.5), (0.0, 0.5), (1.0, 0.5)])
+
+    def __init__(self, count, ways, points, colours, textures):
+        self.ways, self.points, self.colours, self.textures = ways, points, colours, textures
+        self.phases = np.random.default_rng(1).uniform(0, math.tau, count)
+
+    def batches(self, eye, _forward):
+        where = self.ways.get(79)
+        if where is None or eye[0] < self.WEST:
+            return
+        now = int(self.clock / TICK + 1e-6)
+        places, axes = where(now)
+        with np.errstate(invalid='ignore'):
+            on = np.flatnonzero(np.linalg.norm(places - eye, axis=1) < self.FAR)            # one that is not there has no number
+        if not len(on):
+            return
+        glows = (places[on, None] + np.einsum('kj,njl->nkl', self.points, axes[on])).reshape(-1, 3)
+        pulse = np.sin(self.phases[on] + self.clock * self.PULSE) * 0.5 + 0.5
+        yield sprites(glows, eye, self.SIZE, np.repeat(effects.tween(*self.GLOWS, pulse), 3, 0), self.textures[1], self.NEARER)
+        # A point is laid down every four ticks and goes along with the ship until the next.
+        since, bands = now % 4, []
+        for back in range(self.PIECES + 1):
+            when = now if back == 0 else now - since - 1 - (back - 1) * 4
+            spots, turns = (places, axes) if back == 0 else where(when)
+            bands.append(spots[on, None] + self.BANDS @ unit(turns[on]))
+        bands = np.array(bands)                              # (points back, ships, bands, 3)
+        apart = np.linalg.norm(np.diff(bands, axis=0), axis=-1) < 32                      # not across a jump
+        lift, share = np.array([0, 0, self.HIGH]), self.PIECES + (now + 3) % 4 / (self.PIECES * 4)
+        for piece in range(self.PIECES):
+            new, old = bands[piece][apart[piece]], bands[piece + 1][apart[piece]]
+            corners = np.stack([old + lift, old - lift, new + lift, new - lift], 1)
+            colours = effects.tween(*self.colours, np.minimum(np.array([piece + 1, piece + 1, piece, piece]) / share, 1))
+            yield quads(corners, self.UVS, np.broadcast_to(colours, (len(corners), 4, 4)), self.textures[0], ADDED)
+
+
 class Balls(Part):
     """shared/pickups/nanotech_ball.c: the balls in the nanotech crates."""
 
@@ -1122,6 +1164,16 @@ def vendors(r):
                                r.array(at + 0x100, '<i4', 16).reshape(4, 4), [r.picture(n) for n in (0x18, 0x1B, 0xB)])]}
 
 
+def ships(r):
+    things = r.objects(79) if r.number == 5 else []
+    if not things:
+        return {}
+    from nwo.games.ps2 import particles
+    ways = spawned.shared(r.level, 'ways', dict)
+    own = Ships(len(things), ways, particles.Reader(r.level).joints(79, 3), [rgba(c) for c in r.words(0x161408, '2I')], (r.picture(0x13), r.picture(0xB)))
+    return {0x2D6F48: [own], 0x2D7920: []}
+
+
 LOCKS = {6: (0x307578, 0x1FE8D0), 10: (0x2E7520, 0x1DA110)}              # {level: (the lock's function, its tables)}
 
 
@@ -1261,7 +1313,7 @@ def ship(r):
                              rgba(0x50807060))]}
 
 
-MAKERS = (mirrors, ripples, panes, lifts, fields, containers, beams, bolts, sparks, belts, ribbons, lasers, backdrop, vendors, locks, balls, lamps,
+MAKERS = (mirrors, ripples, panes, lifts, fields, containers, beams, bolts, sparks, belts, ribbons, lasers, backdrop, vendors, locks, ships, balls, lamps,
           searchlights, fires, screens, lightning, ship)
 
 

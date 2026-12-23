@@ -2054,6 +2054,14 @@ def trails(number, at, spots, reach, size=1.0, other=None):
     return make
 
 
+def told(number):
+    """For a class whose glows and trails ``glows`` draws: it is told where they are."""
+    def make(r, where):
+        spawned.shared(r.level, 'ways', dict)[number] = where
+        return []
+    return make
+
+
 def traffic(number):
     def make(r, where):
         turns = [index % 2 for index, thing in enumerate(r.placed) if thing['number'] == number]
@@ -2082,7 +2090,7 @@ def rockets(r, _things):
 
 # What the ships of a level trail, once something tells where they are: {level: {class: its maker}}.
 FLYING = {1: {660: jets, 688: bombing}, 2: {1212: trails(1212, 0x161F84, 3, 192), 1213: trails(1213, 0x161FD8, 2, 192)},
-          3: {number: puffing(number) for number in Puffing.FORMS}, 8: {438: trails(438, 0x161A48, (-2.3, 0, 0.3), 288)},
+          3: {number: puffing(number) for number in Puffing.FORMS}, 5: {79: told(79)}, 8: {438: trails(438, 0x161A48, (-2.3, 0, 0.3), 288)},
           9: {1212: trails(1212, 0x161CF0, 3, 192), 1213: trails(1213, 0x161D44, 2, 192)},
           10: {1973: trails(1973, 0x162074, 2, 192, 1.5, 0x1620B0)}, 16: {number: traffic(number) for number in (1667, 1669, 1671)}}
 

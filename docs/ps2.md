@@ -193,6 +193,7 @@ Pools and rain were checked against the game's code in the emulator. The setting
 - **Barriers and beams**: the beam gates of Nebula G34, the fence of Drek's ship, the fleet's lasers, which stop at the first wall, the beams of Oltanis that strike in bursts, and the backdrop behind the fleet.
 - **Moving light**: vents, conveyor belts, light bands between posts, energy ripples.
 - **Lamps and fires**: breakable and swinging lamps, flames and their beds, Batalia's screens of fire, lightning.
+- **Rilgar's ships** (79): the three glows of each, which go from red to green and back, and the three bands behind it, where a function tells where the ships are. The places follow the running level.
 - **Vendors and nanotech**: a vendor's four lights with the ring that opens above it, the balls in the nanotech crates, and the light over the locks that Gadgetbots open (1302, in Nebula G34 and Orxon). The last shows wherever the camera is within 32 units and closes beyond 36. The number of bots that a lock wants hangs in its light while Clank is played, so in Orxon, which starts with him, and not in Nebula G34 (`particles.Numbers`).
 
 **What a level creates** (`spawned.py`). `Group.at` gives the places of the objects of one class at any time; `live_effects.Effects.refresh` asks for them each frame, all at one time. The recording's objects of those classes are not shown.
@@ -244,10 +245,6 @@ What is not the game's, or is missing:
 - The drops of Pokitaru's splashes meet the sea at one height, and all of those that look for it end there. In the game about a quarter went through, and the height moves by 0.2 unit.
 - What only a fight, Ratchet or a switch starts is left out.
 - Novalis' jet drops its bombs at the times of its full speed. The game slows it, down to half, with its distance from the camera, so later bombs come later there; it also holds a bomb back while the camera does not see the target.
-
-Background effects that still come from the recording alone:
-
-- **Rilgar:** the glows and trails of the ships in the background (79).
 
 The update rules were compared with the game's own functions in the emulator, from equal records: every kind but the one of the targets and one that no emitter uses ends at the same tick, with places and sizes equal up to rounding and colours within one step. The targets' places stay within 0.0005 unit. Random numbers differ, so for the emitters the rates and ranges were compared, and they agree where the game's pool is not full. Nebula G34's light has the game's colours, place and radius.
 
