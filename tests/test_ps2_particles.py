@@ -2,6 +2,7 @@
 
 The real-disc tests read RAC1_ISO and skip without it.
 """
+import collections
 import math
 import os
 import types
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from nwo.games.ps2 import effects, glows, lights, liquids, particles, spawned
+from nwo.games.ps2 import attacks, effects, glows, lights, liquids, particles, spawned
 from nwo.levels import live_effects
 
 ISO = os.environ.get('RAC1_ISO', '')
@@ -266,6 +267,37 @@ class DiscTests(unittest.TestCase):
         self.assertLessEqual({2, 34, 35, 46}, set(engine.new))
         rings = particles.Rows(np.concatenate(engine.new[46]))
         self.assertLess(np.abs(rings.position[:, 2] - drips.sea - 0.05).max(), 0.001)
+
+    def test_the_bombs_of_novalis(self):
+        level = self.level(1)
+        reader = glows.Reader(level, lambda _number: 'a')
+        bombs, = attacks.bombs(reader)
+        (_n, first, aim), = bombs.shots(150)
+        self.assertLessEqual(abs(first.began - 141), 1)              # as in the running level, and there in 64 ticks
+        self.assertEqual(first.end - first.began, 64)
+        self.assertLess(np.abs(aim - (144.58, 337.82, 39.88)).max(), 0.01)
+        self.assertLess(np.abs(first.step - (-0.287, 2.615, -0.438)).max(), 0.02)
+        self.assertLess(np.linalg.norm(first.place + first.step * (first.end - first.began + 1) - aim), bombs.SPEED * 1.5)
+        self.assertEqual(bombs.shots(150 + bombs.course.lap)[0][0], 4)              # a lap later the same point again
+        flying, = [group for group in spawned.made(level, reader)[0] if group.number == 686]
+        self.assertEqual(flying.at(150 / 60, np.zeros(3))[1].sum(), 1)
+        self.assertEqual(flying.at((first.end + 5) / 60, np.zeros(3))[1].sum(), 0)
+        fire, = [emitter for emitter in particles.made(level)[0].emitters if isinstance(emitter, particles.Bombing)]
+        engine = self.engine_of(fire)
+        engine.eye = aim + (0, -60, 20)
+        for engine.now in range(first.began, first.end + 1):
+            fire.tick(engine, [0])
+        self.assertEqual({kind: sum(map(len, rows)) for kind, rows in engine.new.items()}, {4: 8 * 65, 59: 2 * 64, 11: 10, 8: 5, 15: 40})
+
+    def test_the_ceilings_of_novalis_crumble_where_one_stands(self):
+        rubble, = attacks.rubble(glows.Reader(self.level(1), lambda _number: 'a'))
+        boxes, place = rubble.vents[3]
+        end = rubble.bombs.shots(150)[0][1].end
+        for eye, expected in ((place + (0, 0, 500), False), (boxes[0][3], True)):
+            rubble.tick, rubble.news = end - 1, collections.deque()
+            for tick in range(end, end + 60):
+                rubble.step(tick / 60, eye)
+            self.assertEqual(any(row[0] == 'dust' for row in rubble.news), expected)
 
     def engine_of(self, *emitters):
         engine = particles.Particles(list(emitters), lambda _kind: [7])

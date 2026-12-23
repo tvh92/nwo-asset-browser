@@ -208,6 +208,7 @@ Pools and rain were checked against the game's code in the emulator. The setting
 - **Butterflies** of Eudora (class 85, launched by 86): each swarm follows an invisible middle along a path; they keep apart and stay above the ground. The game also turns them away from walls, which is left out.
 - **Asteroids** of Gaspar (classes 263 to 266, launched by the placed one with a path): 50 drift along a path that moves with the camera, and one falls about every 0.7 seconds. A falling one ends on what stands in its way, on the ground or in the lava, by the level's collision. An impact gives ten fragments that fade in a second; they take the size the rock was drawn in, which is smaller past 100 units (here by where the camera is now, not at the impact). The lava slows a rock and throws up spray (class 417, which plays its sequence once; its streaks are purple-grey in the level's own texture). Each of 23 rows of falling rocks has 32 flights and then starts over. `particles.py` makes the fire of an impact.
 - **Oil tankers** of Pokitaru (parts 1265 behind the placed fronts 1264): four fly along their paths from the start. The placed fronts are drawn here instead of with the other placed objects (`spawned.replaced`). What drips from them falls and dissolves in the sea; the game lets only parts in view drip, here the 64 drips go to the parts nearest the camera. `particles.py` makes the splashes.
+- **Bombs** of Novalis' jet (686, from the 688 that flies when the level starts; `attacks.py`): at four points of its path the jet drops one, by turns from its two guns, on the box its settings name for that point. The first left at the same tick, place and speed as in the running level. A burst shakes dust and stones (700; 696 to 698) from the cave's ceilings for one to three seconds, where the camera is in the ceiling's box; in the game Ratchet must be there too. The second jet waits for Ratchet and drops nothing here.
 
 Still parts are where the running level has them, to 0.001 unit, except the forcefield proxies of Oltanis Orbit (0.11) and the locks of Drek's ship (0.28), whose ground is found a little differently. The parts of the tankers and of Batalia's ships are within a tick's movement of the game's, and the vessels within 0.03 unit. Random starts, sizes and drifts follow the game's ranges, not its numbers.
 
@@ -239,10 +240,11 @@ What is not the game's, or is missing:
 - The rays stay at the place in the gameplay file. The game lifts and rocks some of these objects.
 - The drops of Pokitaru's splashes meet the sea at one height, and all of those that look for it end there. In the game about a quarter went through, and the height moves by 0.2 unit.
 - What only a fight, Ratchet or a switch starts is left out.
+- Novalis' jet drops its bombs at the times of its full speed. The game slows it, down to half, with its distance from the camera, so later bombs come later there; it also holds a bomb back while the camera does not see the target.
 
 Background effects that still come from the recording alone:
 
-- **Novalis:** the jets that bomb (688) and their bombs (686), the debris these throw up (700, with the rocks 696), and what drips into the pools (787 and the rings 775, made by 751).
+- **Novalis:** what drips into the pools (787 and the rings 775, made by 751).
 - **Rilgar:** the glows and trails of the ships in the background (79).
 - **Batalia:** the rockets of the warships (435, with the pieces 782 and 783).
 - **Nebula G34 and Orxon:** the glow of some door locks (1302), which shows now and then; what starts it is not known.

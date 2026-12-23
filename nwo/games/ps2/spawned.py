@@ -605,24 +605,30 @@ class Vessels(Group):
 
 
 class Flashes(Group):
-    """rendering/effects/glow_particle.c, class 112: the glowing balls of an explosion of ``Vessels``, which open, turn and fade. Two of
-    them are left out where the camera is near."""
+    """rendering/effects/glow_particle.c, class 112: the glowing balls of an explosion, which open, turn and fade. ``vessels``: what
+    tells of the explosions, as ``Vessels`` does; ``balls``: (size, how long, colour, alpha, how far away the camera must be)."""
 
-    moves, NEAR = True, 4.0
-    BALLS = ((2.0, 16, (150, 150, 150), 0x20), (2.0, 22, (127, 127, 80), 0x20), (2.0, 30, (127, 127, 0), 0x30), (1.0, 27, (255, 255, 255), 0x20))
+    moves = True
 
-    def __init__(self, vessels):
-        self.vessels, self.turns = vessels, np.random.default_rng(1).uniform(-math.pi, math.pi, (len(vessels.ends), 16, len(self.BALLS), 3))
-        super().__init__(112, np.zeros((len(vessels.ends) * len(self.BALLS), 4, 3)))
-        self.colours = [ball[2] for ball in self.BALLS] * len(vessels.ends)
+    def __init__(self, vessels, balls=None):
+        self.vessels, self.balls = vessels, balls or self.sized(2.0, 1.0, 4.0)
+        self.turns = np.random.default_rng(1).uniform(-math.pi, math.pi, (len(vessels.ends), 16, len(self.balls), 3))
+        super().__init__(112, np.zeros((len(vessels.ends) * len(self.balls), 4, 3)))
+        self.colours = [ball[2] for ball in self.balls] * len(vessels.ends)
+
+    @staticmethod
+    def sized(size, small, near):
+        """The balls of rendering/effects/spawn_explosion.c."""
+        return ((size, 16, (150, 150, 150), 0x20, near), (size, 22, (127, 127, 80), 0x20, near), (size, 30, (127, 127, 0), 0x30, 0.0),
+                (small, 27, (255, 255, 255), 0x20, 0.0))
 
     def at(self, clock, eye):
         found, alphas = np.zeros((len(self.matrices), 4, 3)), np.zeros(len(self.matrices))
         for lane, number, since, place in self.vessels.bursts(clock * 60):
-            for k, (size, life, _colour, most) in enumerate(self.BALLS):
+            for k, (size, life, _colour, most, near) in enumerate(self.balls):
                 left = life - 4 - since                        # its first four ticks are skipped
-                if left > 0 and (k > 1 or np.linalg.norm(place - eye) > self.NEAR):
-                    row = lane * len(self.BALLS) + k
+                if left > 0 and np.linalg.norm(place - eye) >= near:
+                    row = lane * len(self.balls) + k
                     found[row] = matrix(place, self.turns[lane, number % 16, k] + since * math.pi / 60, size * (since + 3) / life)
                     alphas[row] = most * min(left / (life // 2), 1.0) / 128
         return found, alphas
@@ -1308,11 +1314,12 @@ MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, ha
 
 def made(level, reader, moving=None):
     """([``Group``], notes) of a level; ``reader``: its ``glows.Reader``; ``moving``: as ``particles.made`` has it."""
+    from nwo.games.ps2 import attacks
     found, notes = [], []
     if liquids.supported(level):
-        for make in (*MAKERS, hoops):
+        for make in (*MAKERS, hoops, *attacks.MAKERS):
             try:
-                found += make(reader, moving or {}) if make is hoops else make(reader)
+                found += make(reader) if make in MAKERS else make(reader, moving or {})
             except (ValueError, IndexError, KeyError, StopIteration, struct.error) as error:
                 notes.append(f'{make.__name__} left out: {error}')
     return found, notes
