@@ -202,6 +202,219 @@ class Movers(Group):
         return np.concatenate(found), np.concatenate(shown).astype(float)
 
 
+class Swarms(Group):
+    """l04/mobys/butterfly_swarm.c: butterflies that follow the invisible middle of their swarm, which moves along a path while one of
+    them is near it. They keep apart and stay above the ground; the game also turns them away from walls, which is left out."""
+
+    moves = True
+    TICKS, MOST = 60.0, 6
+    NEAR, APART, PUSH, LEAN, FLAT = 10.0, 1.0, 1.694, 0.003, 1.056
+    CATCH, FLOOR = 3.0, 0.25                                # how near its middle starts to move; how high over the ground
+
+    def __init__(self, r, makers, seed=1):
+        random = self.random = np.random.default_rng(seed)
+        self.collision, self.counts, self.paths, self.legs, speeds, middles = r.collision, [], [], [], [], []
+        for maker in makers:
+            count, _set, _angle, radius, way = struct.unpack_from('<2i2fi', maker['settings'], 0x90)
+            if way < 0:
+                raise ValueError('a swarm without a path')
+            self.counts.append(count)
+            self.paths.append(path(r.gameplay, way))
+            middles.append(maker['position'])
+            speeds += [radius * 7.753 / 1800] * count
+        self.of, self.middles, total = np.repeat(np.arange(len(makers)), self.counts), np.array(middles, np.float64), sum(self.counts)
+        self.legs, self.clock = [0] * len(makers), None
+        pace = (random.uniform(0.6, 1.2, total) + 1.0) * 0.5
+        self.speed, self.turn = np.array(speeds) * pace, np.array(speeds) * pace * 0.05 * pace
+        self.pull = np.array(self.counts)[self.of] * 2.073
+        spread = unit(random.normal(size=(total, 3))) * random.uniform(0.6, 0.9, (total, 1))
+        self.places, self.going, self.lean = self.middles[self.of] + spread, np.zeros((total, 3)), np.zeros((total, 3))
+        self.left, self.sizes = np.zeros(total, int), random.uniform(0.7, 1.3, total)
+        self.yaws, self.ticks = random.uniform(-math.pi, math.pi, total), 0
+        super().__init__(85, self._matrices())
+        self.colours, self.selects = [makers[k]['colour'] for k in self.of], [makers[k]['select'] for k in self.of]
+
+    def _matrices(self):
+        turns = np.stack([self.yaws * 0, self.yaws * 0, self.yaws], -1)
+        return world.euler_columns(self.places, turns, self.sizes)[:, :, :3]
+
+    def _lead(self):
+        """Move the middles along their paths."""
+        for k, way in enumerate(self.paths):
+            nearest = np.linalg.norm((self.places[self.of == k] - self.middles[k])[:, :2], axis=1).min(initial=self.CATCH)
+            leg = self.legs[k]
+            start, end = way[leg], way[(leg + 1) % len(way)]
+            step = unit(end - start)
+            along = float((self.middles[k] - start) @ step) + self.CATCH - nearest
+            if along > np.linalg.norm(end - start):
+                along -= np.linalg.norm(end - start)
+                leg = self.legs[k] = (leg + 1) % len(way)
+                start, step = way[leg], unit(way[(leg + 1) % len(way)] - way[leg])
+            self.middles[k] = start + step * along
+
+    def _tick(self):
+        self._lead()
+        away = self.places[:, None] - self.places[None]
+        far = np.linalg.norm(away, axis=-1)
+        near = (self.of[:, None] == self.of) & (far <= self.NEAR) & ~np.eye(len(far), dtype=bool)
+        close = near & (far < self.APART)
+        toward = self.middles[self.of] - self.places
+        force = toward * (np.linalg.norm(toward, axis=1) ** 2 * self.pull)[:, None]
+        force += (away * np.where(near, self.PUSH / np.maximum(far, 1e-3) ** 3, 0.0)[..., None]).sum(1)
+        steer = unit(force) * self.turn[:, None]
+        steer[:, 2] /= self.FLAT
+        self.left -= 1
+        new = np.flatnonzero(self.left <= 0)
+        self.left[new] = self.random.integers(45, 90, len(new))
+        self.lean[new] = self.random.uniform(-self.LEAN / 2, self.LEAN / 2, (len(new), 3))
+        steer += self.lean
+        for k in np.flatnonzero(close.any(1)):
+            steer[k] = unit(away[k, close[k].argmax()]) * self.turn[k]
+        self.going = unit(self.going + steer) * self.speed[:, None]
+        self.going[:, 2] /= self.FLAT
+        self.places = self.places + self.going
+        self.yaws = np.arctan2(self.going[:, 1], self.going[:, 0]) + math.pi
+        self.ticks += 1
+        if self.collision and self.ticks % 4 == 0:
+            for place in self.places:
+                ground = self.collision.highest(place[0], place[1], place[2] + 1.0, place[2] - self.FLOOR)
+                if ground is not None and place[2] < ground + self.FLOOR:
+                    place[2] = ground + self.FLOOR
+
+    def at(self, clock, _eye):
+        if self.clock is None or not 0 <= clock - self.clock <= self.MOST / self.TICKS:
+            self.clock = clock
+        while clock - self.clock >= 1 / self.TICKS:
+            self._tick()
+            self.clock += 1 / self.TICKS
+        return self._matrices(), np.ones(len(self.places))
+
+
+class Asteroids:
+    """l09/mobys/asteroid.c: rocks that drift along a path in the sky, which moves with the camera, and rocks that fall. The game makes
+    a new one somewhat at random as one goes; here each goes through the same turns again, with other places for the falling ones."""
+
+    CLASSES, DRIFTING, FALLING, CYCLES = (263, 264, 265, 266), 50, 23, 32
+    REACH, EVERY, LOW = 100.0, 40 / 60, 25.0        # how far one is drawn at most, how often one falls, where the lava is
+    MIDDLE, HEIGHT = 256.0, 100.0
+
+    def __init__(self, r, maker, seed=1):
+        random, n, self.maker = np.random.default_rng(seed), self.DRIFTING, maker
+        way = self.way = path(r.gameplay, struct.unpack_from('<i', maker['settings'], 0x10)[0])
+        self.lengths = np.linalg.norm(np.diff(way, axis=0), axis=1)
+        self.ends = np.concatenate([[0.0], np.cumsum(self.lengths)])
+        self.centre = np.array([*way.mean(0)[:2], way[0][2] - 10.0])
+        aside = random.uniform(-30.0, 30.0, n)
+        first, last, whole_way = way[1] - way[0], way[-1] - way[-2], way[-1] - way[0]
+        flat = np.cross(first, last) * (1, 1, 0)
+        self.off = unit(flat)[None] * aside[:, None] + unit(np.cross(flat, whole_way))[None] * random.uniform(0.0, 5.0, (n, 1))
+        self.speed, self.start = aside / 20 + 10, random.uniform(0.0, self.ends[-2], n)
+        self.sizes = random.uniform(0.4, 0.85, n) * (aside / 100 + 1)
+        # The falling ones: a table of flights, each rock going through its own row of it.
+        shape = (self.FALLING, self.CYCLES)
+        around, out = random.uniform(-math.pi, math.pi, shape), random.uniform(0.0, 250.0, shape)
+        aim = np.stack([np.cos(around) * out + self.MIDDLE, np.sin(around) * out + self.MIDDLE, np.full(shape, self.HEIGHT)], -1)
+        self.source = aim + np.stack([1000 + random.uniform(-100, 100, shape), 500 + random.uniform(-100, 100, shape), random.uniform(200, 250, shape)], -1)
+        for spot in aim.reshape(-1, 3):
+            ground = r.collision.highest(spot[0], spot[1], self.HEIGHT + 0.5, 0.0) if r.collision else None
+            spot[2] = max(self.LOW, ground if ground is not None else self.LOW)
+        self.flight, pace = aim - self.source, random.uniform(110.0, 130.0, shape)
+        self.lasts = np.linalg.norm(self.flight, axis=-1) / pace
+        self.bulk, self.offset = random.uniform(0.5, 1.0, shape), random.uniform(0.0, 1.0, self.FALLING)
+        total = n + self.FALLING
+        self.kinds = random.integers(0, len(self.CLASSES), total)
+        self.spins = np.concatenate([random.uniform(-0.3, 0.3, (n, 2)), random.uniform(-0.9, 0.9, (self.FALLING, 2))]) * math.pi / 3
+        self.clock = self.found = None
+
+    def all(self, clock, eye):
+        """(matrices, alphas) of every rock."""
+        eye = self.centre if eye is None else np.asarray(eye, np.float64)
+        key = clock, *eye
+        if self.clock == key:
+            return self.found
+        gone = (self.start + self.speed * clock) % self.ends[-1]
+        leg = np.clip(np.searchsorted(self.ends, gone, 'right') - 1, 0, len(self.lengths) - 1)
+        share = (gone - self.ends[leg]) / self.lengths[leg]
+        drifting = self.way[leg] + (self.way[leg + 1] - self.way[leg]) * share[:, None] + self.off + eye - self.centre
+        alphas = np.where(leg == 0, share, np.where(leg == len(self.lengths) - 1, 1 - share, 1.0))
+        turn = self.FALLING * self.EVERY
+        at = clock / turn + self.offset
+        row, flown = np.arange(self.FALLING), at % 1.0 * turn
+        cycle = at.astype(int) % self.CYCLES
+        lasts = self.lasts[row, cycle]
+        falling = self.source[row, cycle] + self.flight[row, cycle] * np.minimum(flown / lasts, 1.0)[:, None]
+        size, way = self.bulk[row, cycle], falling - eye
+        far = np.linalg.norm(way, axis=1)
+        drawn = (far > self.REACH) & (falling[:, 2] > self.LOW + 2)
+        near = np.where(drawn, self.REACH / np.maximum(far, 1e-6), 1.0)     # a far one is drawn nearer and smaller
+        turned = self.spins * clock * 60 / 60
+        turns = np.stack([turned[:, 0], turned.sum(1), turned[:, 0] * 0], -1)
+        found = world.euler_columns(np.concatenate([drifting, eye + way * near[:, None]]), turns, np.concatenate([self.sizes, size * near]))[:, :, :3]
+        self.clock, self.found = key, (found, np.concatenate([alphas, (flown < lasts).astype(float)]))
+        return self.found
+
+
+class Rocks(Group):
+    """The asteroids of one class."""
+
+    moves = True
+
+    def __init__(self, asteroids, kind):
+        self.asteroids, self.which = asteroids, np.flatnonzero(asteroids.kinds == kind)
+        super().__init__(asteroids.CLASSES[kind], self.at(0.0, None)[0])
+
+    def at(self, clock, eye):
+        matrices, alphas = self.asteroids.all(clock, eye)
+        return matrices[self.which], alphas[self.which]
+
+
+class Tankers(Group):
+    """l11/mobys/oil_tanker_front.c: the eight parts that each flying tanker draws along its path. ``front`` is where the tanker itself
+    is, an object that the gameplay file places."""
+
+    moves = True
+    PARTS, SIZE = 8, 2.0
+
+    def __init__(self, r, makers):
+        self.ways = [path(r.gameplay, struct.unpack_from('<i', maker['settings'], 0xEC)[0]) for maker in makers]
+        self.step, self.behind, self.apart = (float(v) for v in r.array(0x162320, '<f4', 3))
+        super().__init__(1265, self.at(0.0, None)[0], makers)
+
+    @staticmethod
+    def _pose(way, leg, share):
+        """The place and turn at a share of a leg of a path, turning into the next leg's direction."""
+        a, b, c = (way[(leg + k) % len(way)] for k in range(3))
+        heading = lambda p, q: (math.atan2(p[1] - q[1], p[0] - q[0]), math.atan2(q[2] - p[2], math.hypot(q[0] - p[0], q[1] - p[1])))
+        (yaw, pitch), (yaw_next, pitch_next) = heading(a, b), heading(b, c)
+        ease = lambda one, two: one + (two - one + math.pi) % math.tau * share - math.pi * share
+        return a + (b - a) * share, (0.0, ease(pitch, pitch_next), ease(yaw, yaw_next))
+
+    def front(self, tanker, clock):
+        """(place, turn) of a tanker, in the order of the objects of class 1264."""
+        gone = clock * 60 * self.step
+        return self._pose(self.ways[tanker], int(gone) % len(self.ways[tanker]), gone % 1.0)
+
+    def at(self, clock, _eye):
+        found = []
+        for k, way in enumerate(self.ways):
+            place, turn = self.front(k, clock)
+            holder, leg = matrix(place, turn), int(clock * 60 * self.step) % len(way)
+            for _part in range(self.PARTS):
+                hook = holder[3] + holder[0] * self.behind
+                far = np.linalg.norm(way - hook, axis=1)
+                for _leg in range(len(way)):            # back along the path to the leg that is this far behind
+                    start, end = far[leg], far[(leg + 1) % len(way)]
+                    if end <= self.apart < start:
+                        break
+                    leg = (leg - 1) % len(way)
+                share = min(max((start - self.apart) / max(start - end, 1e-6), 0.0), 1.0)
+                holder = matrix(*self._pose(way, leg, share))
+                sized = holder.copy()
+                sized[:3] *= self.SIZE
+                found.append(sized)
+        return np.stack(found), np.ones(len(found))
+
+
 class Gunship:
     """l08/mobys/gunship.c: the parts of the gunship. Three of them turn, and carry the rest. The one with the gun looks at the
     camera, which stands for Ratchet."""
@@ -433,8 +646,27 @@ def gunship(r):
     return [Parts(number, ship) for number in sorted({link[0] for link in ship.LINKS.values()})]
 
 
+def swarms(r):
+    things = r.objects(86) if r.number == 4 else []
+    return [Swarms(r, things)] if things else []
+
+
+def asteroids(r):
+    """The first asteroid makes the others."""
+    things = [thing for thing in r.objects(265) if struct.unpack_from('<i', thing['settings'], 0x10)[0] >= 0] if r.number == 9 else []
+    if not things:
+        return []
+    rocks = Asteroids(r, things[0])
+    return [Rocks(rocks, kind) for kind in range(len(rocks.CLASSES))]
+
+
+def tankers(r):
+    things = r.objects(1264) if r.number == 11 else []
+    return [Tankers(r, things)] if things else []
+
+
 MAKERS = (halos, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
-          gunship)
+          gunship, swarms, asteroids, tankers)
 
 
 def made(level, reader):
