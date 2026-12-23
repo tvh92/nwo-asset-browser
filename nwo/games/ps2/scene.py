@@ -125,16 +125,17 @@ def metal_mask(parts):
     return np.concatenate([np.full(len(p['positions']), p['role'] == 'metal') for p in parts])
 
 
-def moving(look, instances, paces=None):
+def moving(look, instances, group=None):
     """The geometry entries that make every instance of a model play its ``Pose``'s clip, from its start as the games do.
-    ``paces``: how fast each plays it."""
+    ``group``: a ``spawned.Group`` that says how fast and from when each plays it."""
     part = {k: np.concatenate([p[k] for p in look.bind]) for k in ('positions', 'normals', 'joints', 'weights')}
     motion = Motion(part, instances, look.clip.shape[1])
     motion.clip('clip', look.clip, look.rate)
     for i in range(instances):
         motion.play(i, 'clip')
-        if paces is not None:
-            motion.speed(i, paces[i])
+        if group is not None:
+            motion.play(i, 'clip', 0.0 if group.starts is None else -group.starts[i] % 1.0)
+            motion.speed(i, group.paces[i] * (1.0 if group.lasts is None else len(look.clip) / look.rate / group.lasts))
     low, high = motion.bounds()
     return dict(motion=motion.packed(), bounds=(low.tolist(), high.tolist()),
                 radius=float(np.linalg.norm(np.maximum(np.abs(low), np.abs(high)))))
@@ -436,7 +437,8 @@ class _Loader:
     def show_groups(self, groups):
         """Post the models of the objects a level makes that ``spawned`` places and moves."""
         for k, group in enumerate(groups):
-            matrices, _alphas = group.at(0.0, np.zeros(3))
+            matrices = np.array(group.at(0.0, np.zeros(3))[0])
+            matrices[~matrices[:, :3].any(axis=(1, 2)), :3] = np.eye(3)      # one not there yet is lit as if unturned
             self.own_objects += len(matrices)
             self.own_classes.add(group.number)
             items = [dict(slot=n, number=group.number, columns=spawned.whole(matrix), alpha=0x80, adds=False, colour=colour, select=select)
@@ -479,7 +481,7 @@ class _Loader:
                         placed[at].append(matrix)
                 shape['instance_colours'] = np.stack(colours)
                 if paces is not None and look.clip is not None:
-                    shape.update(moving(look, len(paces), paces))
+                    shape.update(moving(look, len(paces), group))
             except _ERRORS as error:
                 self.error(row['path'], error)
                 continue
