@@ -11,6 +11,10 @@ A model's colours lie in one RGBA8 texture, row after row of instances: the inst
 number of its first matrix row (nwo.games.ps2.scene) and the vertex's is gl_VertexID. The functions take the
 ``LevelViewport``; the world is its loader's dict(fog, background, sky).
 
+A material's ``vertex_lit`` entry may name a ``second`` texture pass (the PS2 ties', nwo.games.ps2.static.Layer): the same triangles
+again with another texture, its own colour instead of the light, and coordinates that are stored or follow the view. The
+first pass is opaque, so both are drawn in one: picture = first * keep + second * amount, each fogged by itself.
+
 The point lights a level's code makes (nwo.levels.live_effects) are added per vertex as the games light their terrain; their ties,
 shrubs and mobys take one merged light an object instead, so those differ a little. Moving models: nwo.levels.level_motion.
 """
@@ -87,6 +91,55 @@ void main() {
     gl_FragColor = vec4(colour * alpha, add ? 0.0 : alpha);
 }
 """
+SECOND_KINDS = NORMAL, EYE, SPHERE, STORED = 1, 2, 3, 4   # where the coordinates come from (nwo.games.ps2.static)
+SECOND_VERTEX = """
+in vec3 aStaticPackedVector;      // the vertex's unit normal, or its coordinates
+uniform int uSecond;              // SECOND_KINDS, 0 for none
+uniform vec2 uSecondSlide;
+out vec2 vUV2;
+vec2 secondUV() {
+    if (uSecond == 4) return aStaticPackedVector.xy + uSecondSlide;
+    mat3 turn = mat3(gl_ModelViewMatrix);
+    if (uSecond == 3) {           // a sphere map in the class's own axes, which are the games'
+        vec3 to = -(gl_ModelViewMatrix[3].xyz * turn) - aInst3.xyz;
+        vec3 eye = vec3(dot(to, aInst0.xyz) / dot(aInst0.xyz, aInst0.xyz), dot(to, aInst1.xyz) / dot(aInst1.xyz, aInst1.xyz),
+                        dot(to, aInst2.xyz) / dot(aInst2.xyz, aInst2.xyz));
+        vec3 r = reflect(normalize(gl_Vertex.xyz - eye), aStaticPackedVector).zxy;
+        return vec2(0.5) + vec2(r.x, -r.y) * 0.48 / sqrt(max(2.0 * r.z + 2.0, 1e-4));
+    }
+    vec3 n = turn * (aStaticPackedVector.x * normalize(aInst0.xyz) + aStaticPackedVector.y * normalize(aInst1.xyz)
+                     + aStaticPackedVector.z * normalize(aInst2.xyz));
+    if (uSecond == 1) return vec2(0.5) + 0.48 * vec2(n.x, -n.y);
+    vec3 to = normalize((gl_ModelViewMatrix * vec4(aInst3.xyz, 1.0)).xyz);   // one direction an instance
+    n = reflect(to, n);
+    return vec2(0.5) + 0.3 * vec2(n.x, -n.y);
+}
+"""
+SECOND_FRAGMENT = """
+in vec2 vUV2;
+uniform int uSecond; uniform sampler2D uSecondTex; uniform vec3 uSecondColour;
+uniform vec3 uSecondShare;        // keep, amount, 1 where the first pass's alpha scales the amount
+"""
+
+
+def _put(text, pairs):
+    for old, new in pairs:
+        if text.count(old) != 1:
+            raise ValueError(f"the shader text holds {old!r} {text.count(old)} times")
+        text = text.replace(old, new)
+    return text
+
+
+SCENERY_VERTEX = _put(VERTEX, [("void main() {", SECOND_VERTEX + "void main() {"),
+                               ("+ uSlide;\n", "+ uSlide;\n    vUV2 = uSecond != 0 ? secondUV() : vec2(0.0);\n")])
+SCENERY_FRAGMENT = _put(FRAGMENT, [("void main() {", SECOND_FRAGMENT + "void main() {"), ("""add ? 0.0 : alpha);
+""", """add ? 0.0 : alpha);
+    if (uSecond != 0) {
+        float share = uSecondShare.y * (uSecondShare.z > 0.5 ? texel.a * vColour.a : 1.0);
+        vec3 more = fogged(min(texture(uSecondTex, vUV2).rgb * uSecondColour, vec3(1.0)), vDepth, false);
+        gl_FragColor.rgb = gl_FragColor.rgb * uSecondShare.x + more * share;
+    }
+""")])
 SKY_VERTEX = """
 #version 120
 varying vec2 vUV; varying vec4 vColour;
@@ -102,6 +155,8 @@ void main() { gl_FragColor = uHasTex != 0 ? texture2D(uTex, vUV) * vColour : vCo
 UNIFORMS = ("uTex", "uRows", "uVertices", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange",
             "uFogReciprocal", "uFogPlanes", "uBlend", "uLights", "uSlide", *level_motion.UNIFORMS,
             *(f"{name}[{i}]" for name in ("uLightAt", "uLightColour") for i in range(8)))
+SECOND_UNIFORMS = ("uSecond", "uSecondSlide", "uSecondTex", "uSecondColour", "uSecondShare")
+SECOND_UNIT = 3
 GL_COLOR_ARRAY, GL_RGBA, GL_RGBA8, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_REPEAT = 0x8076, 0x1908, 0x8058, 0x2600, 0x812F, 0x2901
 
 
@@ -174,6 +229,19 @@ def outline_selected(view):
         gl.glPolygonMode(view.GL_FRONT_AND_BACK, view.GL_FILL)
 
 
+def _bind_second(view, u, entry, second):
+    """Hand the program a material's second pass, or none."""
+    gl, sh, texture = view._gl, view._shading, (entry or {}).get("_second")
+    sh.glUniform1i(u["uSecond"], second["kind"] if second and texture else 0)
+    if second and texture:
+        sh.glActiveTexture(view.GL_TEXTURE0 + SECOND_UNIT)
+        gl.glBindTexture(view.GL_TEXTURE_2D, texture[0])
+        sh.glUniform3f(u["uSecondColour"], *second["colour"])
+        sh.glUniform3f(u["uSecondShare"], second["keep"], second["amount"], 1.0 if second["masked"] else 0.0)
+        sh.glUniform2f(u["uSecondSlide"], *(second["slide"](view.game_time()) if second["slide"] else (0.0, 0.0)))
+        sh.glActiveTexture(view.GL_TEXTURE0)
+
+
 def draw_level(view):
     """Draw the viewport's draw list with the stored light, then outline the selected model."""
     if view.world.get("effects") == "hig":   # materials with their own blend modes, sorted triangles and glow
@@ -182,12 +250,13 @@ def draw_level(view):
     from nwo.viewer.hig_effects import end_blend, set_blend
     from nwo.viewer.shading import INSTANCE_ATTRIBUTES
     gl, sh = view._gl, view._shading
-    names = {name: at for name, at in INSTANCE_ATTRIBUTES.items() if name.startswith("aInst")}
-    program, u = _program(view, "vertex_lit", VERTEX, FRAGMENT, names, UNIFORMS)
+    names = {name: at for name, at in INSTANCE_ATTRIBUTES.items() if name.startswith("aInst") or name == "aStaticPackedVector"}
+    program, u = _program(view, "vertex_lit", SCENERY_VERTEX, SCENERY_FRAGMENT, names, UNIFORMS + SECOND_UNIFORMS)
     sh.glUseProgram(program)
     sh.glUniform1i(u["uTex"], 0)
     sh.glUniform1i(u["uRows"], 1)
     sh.glUniform1i(u["uMotion"], level_motion.UNIT)
+    sh.glUniform1i(u["uSecondTex"], SECOND_UNIT)
     set_fog(view, u)
     lights = view.effects.lights(view) if view.effects else []
     sh.glUniform1i(u["uLights"], len(lights))
@@ -229,8 +298,9 @@ def draw_level(view):
                     sh.glUniform1i(u["uHasTex"], 1 if texture else 0)
                     sh.glUniform1i(u["uOpaque"], 1 if flags.get("opaque") else 0)
                     sh.glUniform1i(u["uBlend"], blend)
-                    slide = (entry or {}).get("slide")   # the clock -> the texture's offset
+                    slide = flags.get("slide") or (entry or {}).get("slide")   # the clock -> the texture's offset
                     sh.glUniform2f(u["uSlide"], *(slide(view.game_time()) if slide else (0.0, 0.0)))
+                    _bind_second(view, u, entry, flags.get("second"))
                 if rows is not light:
                     rows = light
                     sh.glActiveTexture(view.GL_TEXTURE0 + 1)
@@ -240,7 +310,7 @@ def draw_level(view):
                 view._draw_span(model, span, instances)
     finally:
         end_blend(view)
-        for unit in (level_motion.UNIT, 1, 0):
+        for unit in (SECOND_UNIT, level_motion.UNIT, 1, 0):
             sh.glActiveTexture(view.GL_TEXTURE0 + unit)
             gl.glBindTexture(view.GL_TEXTURE_2D, 0)
     outline_selected(view)

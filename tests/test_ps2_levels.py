@@ -13,7 +13,7 @@ from unittest import mock
 import numpy as np
 
 from nwo import games
-from nwo.games.ps2 import static, world
+from nwo.games.ps2 import disc, level, scene, scenery, static, world
 
 ISOS = {game: os.environ.get(f'{game.upper()}_ISO', '') for game in ('rac1', 'rac2', 'rac3', 'rac4')}
 
@@ -95,6 +95,71 @@ class TerrainTests(unittest.TestCase):
         self.assertIn('names no vertex', notes[0])
 
 
+def setup(alpha, fix=0x80):
+    return bytes(64) + struct.pack('<IIIi', alpha, fix, static.ALPHA_1, 0)
+
+
+class LayerTests(unittest.TestCase):
+    def second(self, flags, body, game, size=1, alpha=0x58):
+        entry = bytearray(16)
+        entry[4], entry[11], entry[14], entry[15] = 1, 1, flags, size
+        data = bytes(16) + struct.pack('<4i4I4I', 80, 0, 0, 0, 255, 128, 0, 128, 1, 1, 0, 0) + body
+        (layer,), vectors = static._second(data, 0, entry, 2, bytes(80) + setup(alpha), game)
+        return layer, vectors[:2]
+
+    def test_blending(self):
+        self.assertEqual(static._blended(setup(0x58)), (1, 1.0, True))
+        self.assertEqual(static._blended(setup(0x68, 0x40)), (1, 0.5, False))
+        self.assertEqual(static._blended(setup(0xA8)), (0, 1.0, False))
+        self.assertEqual(static._blended(setup(0x20)), (0, 1.0, False))
+        self.assertRaises(ValueError, static._blended, setup(0x44))
+
+    def test_a_reflection_keeps_a_packed_normal_a_vertex(self):
+        up, side = 511 << 22, (-1024 & 0x7FF) << 11   # the games' +Z and -Y
+        for game, flags, kind in (('rac2', 1, static.NORMAL), ('rac3', 10, static.EYE), ('rac4', 10, static.EYE)):
+            layer, vectors = self.second(flags, struct.pack('<4I', up, side, 0, 0), game)
+            self.assertEqual(layer, static.Layer(1, kind, (255, 128, 0), 1, 1.0, True, 0, 0))
+            self.assertEqual(vectors.tolist(), [[0, 1, 0], [-1, 0, 0]])
+
+    def test_a_sphere_map_keeps_its_normals_axis_by_axis(self):
+        layer, vectors = self.second(4, bytes(16) + bytes((0, 127, 0, 0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 0, 0)), 'rac3')
+        self.assertEqual((layer.kind, vectors.tolist()), (static.SPHERE, [[0, 1, 0], [0, 0, 1]]))
+
+    def test_stored_coordinates_name_the_matrix_that_moves_them(self):
+        for game, flags in (('rac2', 4), ('rac3', 16)):
+            layer, vectors = self.second(flags, struct.pack('<8h', 4096, -2048, 0, 8192, 0, 0, 0, 0), game)
+            self.assertEqual((layer.kind, layer.slide), (static.STORED, 1))
+            self.assertEqual(vectors.tolist(), [[1, -0.5, 0], [0, 2, 0]])
+
+    def test_a_packet_without_a_second_pass_may_move_its_own_texture(self):
+        entry = bytearray(16)
+        entry[4] = 1
+        for game, flags, matrix in (('rac2', 6, 1), ('rac4', 33, 2), ('rac2', 8, 0), ('rac4', 8, 0)):
+            entry[14] = flags
+            found = static._second(bytes(16), 0, entry, 0, b'', game)
+            self.assertEqual(found and found[0][0].own_slide, matrix or None)
+
+    def test_a_layer_gets_a_material_of_its_own_and_a_still_matrix_none(self):
+        shine, still = static.Layer(1, static.EYE, (255, 0, 0), 1, 1.0, True, 0, 0), static.Layer(None, 0, (128,) * 3, 1, 0.0, False, 0, 2)
+        corners, up = np.array([[0.0, 0, 0], [0, 0, 1], [1, 0, 0]]), np.tile([0.0, 1, 0], (3, 1))
+        part = dict(positions=corners, normals=up, uvs=np.zeros((3, 2)), layered=dict(vectors=up, faces={
+            (0, None): [(0, 1, 2)], (0, shine): [(0, 1, 2)], (0, still): [(0, 1, 2)]}))
+        shape, layers = scene.layered(part, lambda slot: dict(path=f'materials/{slot}', name=str(slot)), {1: (1, 0)})
+        self.assertEqual([m['path'] for m in shape['materials']], ['materials/0', *layers])
+        self.assertEqual(shape['batches'][0][2], 2)
+        self.assertEqual(list(layers.values()), [(0, shine)])
+        self.assertEqual(len(shape['raw_vectors']), 9)
+        moving = scene.layered(part, lambda slot: dict(path=f'materials/{slot}', name=str(slot)), {2: (1, 0)})[1]
+        self.assertEqual([layer.own_slide for _slot, layer in moving.values()], [0, 2])
+
+    def test_a_slide_ends_where_it_started_when_the_clock_starts_again(self):
+        slide = scenery.slide((0.2, -0.04))
+        self.assertEqual(slide(0), (0, 0))
+        self.assertAlmostEqual(slide(1)[0], 0.2, 3)
+        self.assertAlmostEqual(slide(1)[1], 0.96, 3)
+        self.assertLess(max(min(v, 1 - v) for v in slide(scenery.PERIOD - 1e-6)), 1e-6)
+
+
 class PlacementTests(unittest.TestCase):
     def test_rows_turn_the_games_axes_to_y_up(self):
         columns = world.euler_columns(np.array([[1.0, 2, 3]]), np.zeros((1, 3)), np.array([2.0]))
@@ -154,6 +219,23 @@ class DiscTests(unittest.TestCase):
 
     def test_deadlocked(self):
         self.check('rac4')
+
+    def test_what_ties_add_to_their_first_pass(self):
+        for game, number, kinds, slides in (('rac2', 10, {static.NORMAL}, {}), ('rac2', 9, {0, static.NORMAL}, {1: 0.2}),
+                                            ('rac3', 1, {static.EYE, static.SPHERE}, {}), ('rac3', 8, {static.STORED}, {1: -0.3}),
+                                            ('rac4', 14, {0}, {1: 0.05, 2: -0.05})):
+            if not os.path.isfile(ISOS[game]):
+                continue
+            with self.subTest(game=game, level=number):
+                source, found = level.Level(disc.Disc(ISOS[game]), number), set()
+                for _number, start, _word, _slots in source.classes('tie'):
+                    if start > 0:
+                        parts, notes, _opaque = static.tie(source.block(start), game)
+                        self.assertFalse([note for note in notes if 'does not decode' in note])
+                        found |= {layer.kind for _slot, layer in (parts[0]['layered'] or dict(faces=()))['faces'] if layer}
+                self.assertEqual(found, kinds)
+                speeds = scenery.slides(world.World(source).gameplay, game, number)
+                self.assertEqual({matrix: round(s, 3) for matrix, (s, _t) in speeds.items()}, slides)
 
 
 if __name__ == '__main__':

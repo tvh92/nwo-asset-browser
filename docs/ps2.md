@@ -62,6 +62,7 @@ Classes 1 and 2 (Up Your Arsenal also 5952 and 5953) hold sequences but no skele
 - **Sequences** (`anim.py`): a header, then frames in one of three forms. The first three games store a quaternion per joint and records for scales and translations (plain), or deltas to a base block (packed; not in Ratchet & Clank). Deadlocked stores streams: per joint component a table byte says whether the value is a constant, a base plus a signed byte times 4, or a 16-bit value per frame. The stored quaternion is the conjugate of the joint's rotation.
 - **Scale inheritance**: a flag on each scale record in the first three games; bit 7 of the joint's parent word in Deadlocked. The second is read from the classes Deadlocked shares with the earlier games, where the two agree in every case.
 - **Ties and shrubs** (`static.py`): packets replayed in the order the GS receives them. The later games' tie normals go through the class's lighting remap; Deadlocked's normal records follow a 16-byte header.
+- **Second texture pass** (`static.py`, `Layer`): from Going Commando on, a tie packet can be drawn twice, over the same triangles. The second pass has its own texture, one colour instead of the light, a blend setting and a value per vertex ([below](#the-ties-second-texture-pass)).
 
 The games are Z-up with a moby's front along +X. The reader turns (x, y, z) into (y, z, x).
 
@@ -80,12 +81,29 @@ A picked model opens in the Model tab, except terrain, which has no entry there.
 
 **Game vertex light** is the default lighting. The games light no pixel: they add two directional lights to a stored colour per terrain vertex, per light slot of a tie and per normal of a shrub, and draw texture x colour. The viewer computes those colours the same way and applies the level's own fog (**Haze**) and sky (**Sky**). On sampled terrain, ties and shrubs of Ratchet & Clank and ties of Going Commando and Up Your Arsenal the bytes equal those of OpenRAC's ports of the console code; Deadlocked's light has no such reference. **Viewer rig** and **Shared HDRI** are previews.
 
+### The ties' second texture pass
+
+A lamp's glow, a shine on metal or a moving light band is a second pass over a tie's triangles. Ratchet & Clank has none. The viewer draws both passes in one. Each gets the fog by itself, as in ratchet3-pc-remaster. The texture coordinates come from one of four rules:
+
+| Rule | Coordinates | Where |
+| --- | --- | --- |
+| Normal | 0.5 + 0.48 x the normal, seen from the camera (right, down) | Going Commando |
+| Eye | 0.5 + 0.3 x the direction from the camera to the piece, reflected at the normal | Up Your Arsenal, Deadlocked |
+| Sphere | A sphere map in the class's own axes | One class of Up Your Arsenal (Veldin's 7210) |
+| Stored | Per vertex, moved by a texture matrix | Going Commando's level 26, Up Your Arsenal's levels 7, 8 and 27 |
+
+The result is added to the first pass, by a constant or by the first texture's alpha, or it replaces the first pass. The rules and their constants were read from the level programs and the VU0 program on the discs. Two things are inferred. The sign of the camera's right and down axes follows from the shape of the matrices. The sphere rule takes the real vertex positions where the console takes rounded ones, and an exact square root.
+
+Deadlocked's reflections are faint: its first textures let little through and most of its reflection pictures are black.
+
+**Sliding textures** (`scenery.py`): the texture matrices stand still, except where an object of class 3334 moves one. Its speed is in the level's gameplay file. Going Commando's level 26 has a constant in its code instead. Levels with moving ties are Going Commando's 9 and 26, Up Your Arsenal's 7, 8 and 27, and Deadlocked's 11, 14, 31 and 34. **Animate** runs them on the viewer's clock. Speeds are rounded by at most 0.0005 turn a second, so nothing jumps when the clock starts again after 1024 seconds.
+
 Not shown:
 
 - What level code changes on the objects a level places: colours, positions, visibility and animation. Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
 - Water, particles, point lights and created objects of Going Commando, Up Your Arsenal and Deadlocked, and the turning of the sky shells.
-- A blend of two light sets on a moby (its first set is used), and the second texture pass of ties.
+- A blend of two light sets on a moby (its first set is used).
 
 ### What a running level makes
 
@@ -119,7 +137,7 @@ How it differs from play:
 - Some classes have no texture on the disc because the game binds one while it runs (Going Commando's ship). They are drawn untextured, with a note.
 - Up Your Arsenal's Clank takes the first of his two skins. For the class scenes load this is inferred.
 - Deadlocked's chrome map is not found, so its metal layers are untextured.
-- A tie's second texture pass is not drawn; the model's notes say so.
+- The Model tab and the exports leave out a tie's second texture pass; the model's notes say so. The [level viewer](#the-ties-second-texture-pass) draws it under **Game vertex light**.
 - A flat card seen edge-on gives an empty thumbnail.
 
 ## Checking a disc
@@ -134,7 +152,7 @@ This decodes every model and texture and poses every clip. `tests/test_ps2_game.
 
 - [Wrench](https://github.com/chaoticgd/wrench) by chaoticgd and contributors, GPL-3.0-or-later: the disc, level, class, texture and compression formats this reader is written from, and most of the names.
 - [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT, Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets, bangles, gadget banks, ships, scene classes and animation frames, and the terrain, light, fog and sky of levels. They credit ReRAC (ISC).
-- [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames, as its `port/uyafmt` describes them.
+- [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames and where a tie keeps its second texture pass, as its `port/uyafmt` describes them, and what the ties' VU0 program computes.
 - [Replanetizer](https://github.com/RatchetModding/Replanetizer) by the RatchetModding contributors, GPL-3.0: further class names.
 - [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's pools and rain, which `effects.py` follows.
 - [Map-O-Matic](https://github.com/badger41/ratchet-map-o-matic): its documented findings on Deadlocked's light scales and 5-bit colours. No code of it is used.
