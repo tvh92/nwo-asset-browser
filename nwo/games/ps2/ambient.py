@@ -297,6 +297,52 @@ def rounds(points, speed, near, scale, steering=None):
     return along_ticks(rows[:, :3], rows[:, 3:], starts[-2], starts[-1], scale)
 
 
+RESET = 500 / TICK    # seconds until a craft that crashed at the end of its path starts anew
+
+
+def chaser(points, speed, scale, loop=True, closing=True, wobble=None):
+    """A craft pulled along by springs behind a point that runs along ``points`` at ``speed`` units a second: the flight of
+    l14/mobys/flying_car.c and enemy_fighter.c. ``closing``: whether the way from the last point to the first takes time. Without ``loop``
+    it is gone for ``RESET`` after the last. ``wobble`` (amplitude, two rates a tick): rocks as ``update_moby_rotation_oscillation``."""
+    points = points[:, :3]
+    lengths = np.linalg.norm(np.roll(points, -1, 0) - points, axis=1)
+    if not closing or not loop:
+        lengths[-1] = 0.0
+    ends = np.concatenate([[0.0], np.cumsum(lengths)])
+    lap = ends[-1] / speed * TICK
+    ticks = np.arange(1, int(lap * (2 if loop else 1)) + 2)
+    way = np.mod(ticks * speed / TICK, ends[-1]) if loop else np.minimum(ticks * speed / TICK, ends[-1])
+    ring = np.concatenate([points, points[:1] if closing and loop else points[-1:]])
+    targets = np.stack([np.interp(way, ends, ring[:, k]) for k in range(3)], -1).tolist()
+    (x, y, z), (vx, vy, vz) = points[0].tolist(), (0.0, 0.0, 0.0)
+    roll, nod, turn, vr, vn, vt = 0.0, 0.0, math.atan2(*(points[1] - points[0])[[1, 0]]), 0.0, 0.0, 0.0
+    rows, pull, damp = [(x, y, z, roll, nod, turn)], 0.01, 0.2
+    if wobble:    # a whole number of rounds a lap
+        rates = [max(1, round(rate * lap / TURN)) * TURN / lap for rate in wobble[1:]]
+    for i, (tx, ty, tz) in enumerate(targets):
+        vx, vy, vz = vx + pull * (tx - x) - damp * vx, vy + pull * (ty - y) - damp * vy, vz + pull * (tz - z) - damp * vz
+        x, y, z = x + vx, y + vy, z + vz
+        if wobble:
+            swing = wobble[0] * math.sin(rates[0] * i)
+            roll, nod = swing * math.sin(rates[1] * i), swing * math.cos(rates[1] * i)
+        dx, dy, dz = tx - x, ty - y, tz - z
+        if abs(dx) > 0.01 and abs(dy) > 0.01:
+            facing = math.atan2(dy, dx)
+            off = wrapped(turn - facing)
+            vt, turn = spring_turn(vt, turn, facing, pull, damp, 0)
+            vn += pull * (-math.atan2(dz, math.hypot(dx, dy)) - nod) - damp * vn
+            nod += vn
+            vr += 0.003 * (max(-1.0, min(1.0, off / 0.02531)) * 0.87266 - roll) - damp * vr
+            roll += vr
+        rows.append((x, y, z, roll, nod, turn))
+    rows = np.array(rows)
+    if loop:
+        return along_ticks(rows[:, :3], rows[:, 3:], lap, 2 * lap, scale)
+    movement = along_ticks(rows[:, :3], rows[:, 3:], 0, lap, scale)
+    movement.gone, movement.seconds = [(movement.seconds, movement.seconds + RESET)], movement.seconds + RESET
+    return movement
+
+
 class Spline:
     """A closed path flown as a smooth curve through its points: ``compute_path_node_tangent``, ``evaluate_cubic_hermite_segment`` and
     ``compute_sampled_spline_path_lengths`` of shared/rendering/effects/spawn_type_10_particle.c."""
@@ -937,6 +983,87 @@ def _through(times, seconds, positions, rotations, scale, start):
     return Moves(seconds, place, start)
 
 
+LIFTCAR, LIFTCAR_TURN = np.eye(4), 0.7855
+LIFTCAR[3, :3] = 2.9356, 3.9935, 9.7591
+
+
+def liftcar(room, o):
+    """l02/mobys/liftcar_platform.c: rides on the first joint of the lift it names; its place there is measured in the running game."""
+    named = room.objects[_numbers(o, 'i', 0xA0)[0]]
+    out = LIFTCAR @ _columns(dict(named, scale=1.0))
+    return Still(tuple(out[3, :3]), (*named['rotation'][:2], named['rotation'][2] + LIFTCAR_TURN), o['scale'])
+
+
+def transport_pod(room, o):
+    """l02/mobys/transport_pod.c: waits for a mission under one of its boxes."""
+    x, y, z = room.box(_numbers(o, 'i', 0x64)[0])[0][3, :3]
+    return Still((x, y, z - 6), o['rotation'], o['scale'])
+
+
+def cycling_platform(room, o):
+    """l10/mobys/cycling_platform.c: up by 1.5 units and down in three quarters of a second each, with two seconds between."""
+    return steps(o, [(0, (0, 0, 0)), (0.75, (0, 0, 1.5)), (2.75, (0, 0, 1.5)), (3.5, (0, 0, 0)), (5.5, (0, 0, 0))])
+
+
+def bobbing_platform(room, o):
+    """l10/mobys/sinking_platform.c."""
+    rate = 1.5707964 + room.random(o).uniform(-0.13962634, 0.13962634)
+    return sways(room, o, [(2, 0.1, rate)], product=(0.04712389, 0.34906584, 0.5235988))
+
+
+def flying_car(room, o):
+    """l14/mobys/flying_car.c: a car on its path, and what hangs from it. One with a box is hidden until Ratchet comes there."""
+    path, part, trigger = _numbers(o, 'i', 0x78)[0], _numbers(o, 'i', 0xA0)[0], _numbers(o, 'i', 0xC4)[0]
+    if path < 0:
+        return None
+    if trigger >= 0:
+        return {i: hidden(room, room.objects[i]) for i in (o['index'], part) if i >= 0}
+    loop, speed = _numbers(o, 'h', 0x8E)[0] != 0, _numbers(o, 'f', 0xC8)[0]
+    car = chaser(room.path(path), speed, o['scale'], loop=loop, wobble=(0.15, 0.05, 0.025))
+    found = {o['index']: car}
+    if part >= 0:
+        offset = np.eye(4)
+        offset[3, :3] = _numbers(o, '3f', 0xA4)
+        turn = np.eye(4)
+        turn[:3, :3] = _columns(dict(room.objects[part], scale=room.objects[part]['scale'] / o['scale']))[:3, :3]
+        found[part] = Hung(car.seconds, car.sample, car.start, car.gone, offset=offset, own=turn)
+    return found
+
+
+@dataclass
+class Hung(Carried):
+    """An object at a place of one that moves, that keeps its own turn."""
+    own: np.ndarray = None
+
+    def sample(self, times):
+        columns = self.place(np.asarray(times, np.float64))
+        out = np.repeat(self.own[None], len(columns), 0)
+        axes = columns[:, :3, :3] / np.maximum(np.linalg.norm(columns[:, :3, :3], axis=2, keepdims=True), 1e-9)
+        out[:, 3, :3] = columns[:, 3, :3] + np.einsum('i,nij->nj', self.offset[3, :3], axes)
+        return out
+
+
+def enemy_fighter(room, o):
+    """l14/mobys/enemy_fighter.c. Its exhaust is not shown."""
+    path = _numbers(o, 'i', 0x68)[0]
+    return chaser(room.path(path), 12, o['scale'], closing=False) if path >= 0 else None
+
+
+def level_platform(room, o):
+    """l14/mobys/platform.c."""
+    return put(o, dz=0.35, rotation=(0.0, 0.0, 0.0))
+
+
+def path_mover(room, o):
+    """l14/mobys/path_mover.c: waits at one end of its path; one with a second box is hidden until Ratchet is in it."""
+    index, show = _numbers(o, 'i', 0xB4)[0], _numbers(o, 'i', 0xCC)[0]
+    if show >= 0:
+        return hidden(room, o)
+    if index < 0:
+        return None
+    return Still(tuple(room.path(index)[0 if o['settings'][0xA0] else -1, :3]), o['rotation'], o['scale'])
+
+
 RULES = {
     660: fighter_jet, 688: bomber, 666: stationary_ship, 703: piston_platform, 705: fan, 715: piston_platform, 730: hidden, 746: bridge_half, 790: hidden,
     **dict.fromkeys((75, 115, 116, 117, 118, 119, 120, 132, 795), traffic),
@@ -947,6 +1074,8 @@ RULES = {
     707: turning_platform, 734: turning_platform, 1212: background_ship, 1213: background_ship, 1973: background_ship, 733: rocket_launcher,
     1564: pterodactyl, 438: flyer, 444: patrol, 462: patrol, 463: patrol, 424: waiting_shuttle, 468: swing_gate, 469: swing_gate, 435: at_path_start,
     664: floating_platform, 1766: docked_shuttle, 1320: sunken_piece, HULL: airship, LINK: airship_chain,
+    792: liftcar, 713: transport_pod, 1033: cycling_platform, 1117: bobbing_platform,
+    1417: flying_car, 908: enemy_fighter, 309: level_platform, 903: path_mover,
     13: sized(0.65),   # shared/pickups/bolt.c
 }
 ONLY = {}    # class: the levels whose update function a rule follows, where another level gives the class another
