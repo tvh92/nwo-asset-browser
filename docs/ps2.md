@@ -163,7 +163,7 @@ Water, most effects, particles, point lights and many objects are in no file: th
 - `ee.py` translates the Emotion Engine's and VU0's instructions to Python, a block at a time. The console's devices are left out.
 - `runtime.py` loads the level as the game does, runs its ticks and reads what they leave in memory: the draw callbacks' quads and strips, the particle pool, the eight point lights and the mobys past the placed ones. Each level is a separate build, so functions are found by a hash of their instructions (`SIGNATURES`).
 - `live.py` records about 3.5 seconds (30 frames a second) in a separate process and closes them to a loop. This takes one to two and a half minutes the first time a level is opened, while the level itself is already usable. The loop is then kept in `.cache/ps2_rac1/level_effects/`.
-- `effects.py` holds what is written out by hand instead of recorded (below).
+- `effects.py`, `glows.py` and `spawned.py` hold what is written out by hand instead of recorded (below).
 - `nwo/levels/live_effects.py` draws both with the console's blending, under **Game vertex light** only. **Animate** holds them.
 
 **Written out by hand.** Pools, seas, lava, running water, falls, two oceans and rain are computed while the level is shown, so they have no loop and follow the viewer's camera. They need no running level: `liquids.py` reads what differs a level (tiles, textures, strengths, the height map) from the disc, and they are there as soon as the level's geometry is. The tables lie in the level programs' data at places known from Lombyte's decompilation, so each program is first checked against that build. For another build, `runtime.Program.own_effects` takes the settings from the running program. The recording leaves both out.
@@ -183,11 +183,34 @@ Seas, running water, falls, reservoirs and oceans were compared with what the ga
 
 Pools and rain were checked against the game's code in the emulator. The settings read from the disc equal the running program's for every tile it runs. It does not run nine tiles (four in Umbris, five in Oltanis Orbit), which are shown by the same rules. From the same heights and drops, the waves of all six levels stay within 0.0000001 unit over 400 ticks. The drawn corners lie within 0.0005 unit, and brightness within 1 of 255. Rain hits the same ground as the game's.
 
+**What objects draw** (`glows.py`, with `Reader` for the tables). Vertices, texture places, colours and blending were compared with what the game's draw callbacks make from the same tick and camera; they are equal apart from the state of clocks and random numbers. The recording leaves the same functions out (`glows.drawn`).
+
+- **Reflections and glass**: mirrors, panes, the glass of the gadgebots' containers and of Ratchet's ship in Veldin.
+- **Barriers and beams**: the beam gates of Nebula G34, the fence of Drek's ship, the fleet's lasers, which stop at the first wall, and the backdrop behind the fleet.
+- **Moving light**: vents, conveyor belts, light bands between posts, energy ripples.
+- **Lamps and fires**: breakable and swinging lamps, flames and their beds, lightning.
+- **Vendors and nanotech**: a vendor's four lights with the ring that opens above it, and the balls in the nanotech crates.
+
+**What a level creates** (`spawned.py`). `Group.at` gives the places of the objects of one class at any time; `live_effects.Effects.refresh` asks for them each frame, all at one time. The recording's objects of those classes are not shown.
+
+- **Still**: the other parts of round doors, split doors, gates and drawbridges as they stand at the start, teleporter leaves, locks, the gadgebots' pads, turret stands.
+- **Turning**: energy spheres, and the parts of Batalia's gunship, whose place is the placed ship's.
+- **Path movers** of Kerwan (class 898, launched by the placed 899): rows along paths.
+- **Butterflies** of Eudora (class 85, launched by 86): each swarm follows an invisible middle along a path; they keep apart and stay above the ground. The game also turns them away from walls, which is left out.
+- **Asteroids** of Gaspar (classes 263 to 266, launched by the placed one with a path): 50 drift along a path that moves with the camera, and one falls about every 0.7 seconds. Each goes through its turns again instead of being replaced by a new one, so there are always 73. The fragments of an impact are left out.
+- **Oil tankers** of Pokitaru (parts 1265 behind the placed fronts 1264): four fly along their paths from the start. The placed fronts are drawn here instead of with the other placed objects (`spawned.replaced`). What drips from them falls and dissolves in the sea; the game lets only parts in view drip, here the 64 drips go to the parts nearest the camera.
+
+Still parts are where the running level has them, to 0.001 unit, except the forcefield proxies of Oltanis Orbit (0.11) and the locks of Drek's ship (0.28), whose ground is found a little differently. The tankers' parts are within a tick's movement of the game's. Random starts, sizes and drifts follow the game's ranges, not its numbers.
+
+What belongs to a character or a crate carries that class in `owners`: `Glows.hidden` leaves such effects out, and a loader can do the same with a `Group`. What enemies, other characters, crates and pickups create or hold, and everything a fight makes, stays with the recording.
+
+Inferred: an object that takes Ratchet's light and colour in the game takes its maker's here, and the camera stands for Ratchet where something reacts to his distance. Distance fades and mission states are not followed: a teleporter that is hidden until a mission is done is shown with its leaves.
+
 How it differs from play:
 
 - Ratchet stands at the level's start and nobody touches the controller. Every object is awake at once, however far away, up to what the game's update list holds; so enemies fight, and emitters run, that would wait for Ratchet.
 - Recorded effects that depend on the camera or appear only near Ratchet are drawn for the start. What the code draws in screen space is left out, and so are Ratchet's wrench, Clank and his packs.
-- Created objects are shown in the first frame of their first clip, with the light of the moment they appear.
+- Created objects are shown in the first frame of their first clip, with the light of the moment they appear. Only the butterflies play theirs.
 - Point lights are added per vertex to everything, as the game does for terrain. Its ties, shrubs and mobys take one merged light an object. The point lights stored in the level files are not drawn: the game only tints Ratchet with them.
 - Recorded steady surfaces run on over the loop's seam; particles and objects jump there.
 
@@ -207,7 +230,7 @@ How it differs from play:
 python -m nwo.games.ps2.inspect --game <disc image> --output-root <folder> --summary --verify
 ```
 
-This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_sky.py`, `tests/test_ps2_live.py` and `tests/test_ps2_effects.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
+This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_sky.py`, `tests/test_ps2_live.py`, `tests/test_ps2_effects.py` and `tests/test_ps2_glows.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
 
 ## Credits
 
@@ -215,7 +238,7 @@ This decodes every model and texture and poses every clip. `tests/test_ps2_game.
 - [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT (its `port/`, which the seas' grids follow, GPL-3.0-or-later), Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets and how they are lit, bangles, gadget banks, ships, scene classes and animation frames, the terrain, light, fog and sky of levels, and the wind. They credit ReRAC (ISC).
 - [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames and where a tie keeps its second texture pass, as its `port/uyafmt` describes them, what the ties' VU0 program computes, and the turning of the sky shells.
 - [Replanetizer](https://github.com/RatchetModding/Replanetizer) by the RatchetModding contributors, GPL-3.0: further class names.
-- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's water, falls and rain, which `effects.py` and `liquids.py` follow, and of its sky, which `sky.py` follows, and how its mobys start and which of its classes keep or set their animation (`moby_motion.py`).
+- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's water, falls and rain, which `effects.py` and `liquids.py` follow, of what its objects draw and create (`glows.py`, `spawned.py`), and of its sky, which `sky.py` follows, and how its mobys start and which of its classes keep or set their animation (`moby_motion.py`).
 - [rac-rs2](https://github.com/AsobiCodes/rac-rs2), GPL-3.0: the corners and blending of Ratchet & Clank's star sprites, and how the metal layer's map is turned to the camera, which the shader in `nwo/levels/vertex_lit.py` follows.
 - [rac4-decomp](https://github.com/OpenRAC/rac4-decomp), GPL-3.0: how Deadlocked's constructor starts a moby. No code of it is used.
 - [Map-O-Matic](https://github.com/badger41/ratchet-map-o-matic): its documented findings on Deadlocked's light scales and 5-bit colours. No code of it is used.

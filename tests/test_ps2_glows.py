@@ -88,7 +88,7 @@ class DiscTests(unittest.TestCase):
         return {group.number: group for group in found}
 
     def test_every_level_gives_its_glows(self):
-        for number in (6, 14):
+        for number, owners in ((6, {501, spawned.GADGEBOT}), (14, {501}), (17, None)):
             with self.subTest(level=number):
                 own = level(number)
                 (made,), pictures, notes = glows.made(own)
@@ -99,6 +99,8 @@ class DiscTests(unittest.TestCase):
                 self.assertTrue(np.isfinite(frame['positions']).all() and np.isfinite(frame['uvs']).all())
                 self.assertEqual({run[0] for run in frame['runs']} - set(pictures), set())
                 self.assertTrue(glows.drawn(own))
+                found = [owner for part in made.parts for owner in part.owners]
+                self.assertTrue(set(found) <= {501, spawned.GADGEBOT} if owners is None else set(found) == owners, found)
 
     def test_another_build_gives_none(self):
         self.assertEqual(spawned.replaced(types.SimpleNamespace(game='rac2', number=11)), frozenset())

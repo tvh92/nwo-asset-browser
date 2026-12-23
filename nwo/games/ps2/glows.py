@@ -350,14 +350,14 @@ class Lasers(Part):
         walls = []
         for ends in zip(self.places, targets, self.places + self.ways, targets + self.ways):
             walls.append(collision.around(np.min(ends, 0) - 0.1, np.max(ends, 0) + 0.1) if collision else np.zeros((0, 3, 3)))
-        self.walls, self.owners = np.concatenate(walls), np.repeat(np.arange(len(walls)), [len(w) for w in walls])
+        self.walls, self.whose = np.concatenate(walls), np.repeat(np.arange(len(walls)), [len(w) for w in walls])
 
     def batches(self, eye, _forward):
         far = np.linalg.norm(self.go, axis=1)
         gone = self.time * TICK * self.speeds / np.maximum(far, 1e-6) % 2.0
         places = self.places + self.go * np.minimum(gone, 2.0 - gone)[:, None]
         starts = places - self.ways * (self.BEHIND / self.REACH)
-        ends = places + self.ways * effects.shares(places, self.ways, self.walls, self.owners)[:, None]
+        ends = places + self.ways * effects.shares(places, self.ways, self.walls, self.whose)[:, None]
         wide = 0.09 - 0.02 * math.cos((self.time + self.START) / self.BREATH * 2 * math.pi)
         yield quads(between(starts, ends, eye, wide, wide), self.uvs, self.colour, *self.state)
 
@@ -851,7 +851,9 @@ def containers(r):
             r.vectors(at + 0xE30, 42), r.vectors(at + 0x800, 42))
     found = [columns(dict(thing, position=place, rotation=(0.0, 0.0, thing['rotation'][2])))
              for thing, place in spawned.on_ground(r, r.objects(spawned.GADGEBOT))]
-    return {function: [Glass(mesh, found, r.picture(0x29), 0x2064, rgba(0x80808080))]}
+    glass = Glass(mesh, found, r.picture(0x29), 0x2064, rgba(0x80808080))
+    glass.owners = (spawned.GADGEBOT,)
+    return {function: [glass]}
 
 
 def beams(r):
