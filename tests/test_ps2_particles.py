@@ -178,7 +178,7 @@ class DiscTests(unittest.TestCase):
 
     def test_the_emitters_of_some_levels(self):
         for number, names in ((0, {'Smoke'}), (2, {'Vents', 'Rays'}), (6, {'Cables', 'Gas', 'Rays'}), (8, {'Burning', 'Foam', 'Directed'}), (14, {'Beams'}), (10, {'Torches', 'Directed', 'Points', 'Drops', 'Scanners', 'Rays'}),
-                              (12, {'Snow', 'Rays'})):
+                              (12, {'Snow', 'Rays', 'Exhausts'})):
             with self.subTest(level=number):
                 engine, = particles.made(self.level(number))
                 self.assertLessEqual(names, {type(emitter).__name__ for emitter in engine.emitters})

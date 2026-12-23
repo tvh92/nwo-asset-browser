@@ -315,20 +315,47 @@ def following(p, e):
 
 
 def smoking(p, _e):
-    """Kind 23, update_moving_spinning_fade_in_out_effect_particle, as class 760 makes it: half a second to come in (3), then its
-    life to go out (2)."""
+    """Kind 23, update_moving_spinning_fade_in_out_effect_particle. As class 760 makes it: half a second to come in (3), then its
+    life to go out (2). As a platform of Hoven does: ten ticks to come in (0), and twenty to go out (1)."""
     p.spin[:] += p.b[:, 0x28]
     p.position[:] += p.f[:, 12:15]
     p.size[:] *= p.f[:, 11]
-    out, whole, most = p.i[:, 9] == 2, p.b[:, 0x2B].astype(np.int64), p.b[:, 0x2A].astype(np.float64)
-    over = timer(p.life) & out
+    mode, whole, most = p.i[:, 9].copy(), p.b[:, 0x2B].astype(np.int64), p.b[:, 0x2A].astype(np.float64)
+    ran = timer(p.life)
     gone = whole - p.life
-    fade = np.where(out, p.life / np.maximum(whole, 1), np.minimum(gone / 30, 1))
-    p.colour[:] = alpha(p.w[:, 8], (most * fade).astype(np.int64))
-    turn = ~out & (gone >= 30)
+    fade = np.where(mode == 2, p.life / np.maximum(whole, 1), np.minimum(gone / 30, 1))
+    quick = np.where(mode == 1, p.life * (127 / 20), np.where(ran, 127, (10 - p.life) * 9.6 + 32))
+    p.colour[:] = alpha(p.w[:, 8], np.where(mode < 2, quick, most * fade).astype(np.int64))
+    full = (mode == 0) & ran
+    p.i[full, 9], p.life[full] = 1, 20
+    turn = (mode == 3) & (gone >= 30)
     p.i[turn, 9] = 2
     p.b[turn, 0x2B] -= 30
+    return ran & ((mode == 1) | (mode == 2))
+
+
+def flaring(p, e):
+    """Kind 21, update_shrinking_effect_particle_with_secondary_spawns: shrinks and goes from one colour to another, and falls a
+    little. The first ones leave another every second tick, and all slow down when they leave none."""
+    over = timer(p.life)
+    share = p.life / np.maximum(p.h[:, 28], 1).astype(np.float32)
+    p.size[:], p.colour[:] = share * p.f[:, 15], tween(p.w[:, 13], p.w[:, 12], share)
+    p.position[:] += p.f[:, 8:11]
+    p.f[:, 10] -= np.float32(0.001)
+    leaves = (p.h[:, 29] != 0) & (e.tick & 1 == 1)
+    out = np.flatnonzero(leaves & ~over)
+    if len(out):
+        r, speed, count = e.random, p.f[out, 8:11], len(out)
+        ways = along(r.uniform(-1, 1, (count, 3)), np.linalg.norm(speed, axis=1) * r.uniform(0.21, 0.25, count)) + speed
+        flares(e, p.position[out], ways * r.uniform(0.75, 0.95, (count, 1)), p.colour[out], p.w[out, 13], r.integers(15, 21, count), 0, p.size[out])
+    p.f[~leaves, 8:11] *= np.float32(0.96)
     return over
+
+
+def flares(e, places, speeds, first, last, life, leaves, size=10000.0):
+    p = e.make(21, len(places), colour=first, life=life, size=size, position=places, far=320, blend=BLENDED,
+               spin=e.random.integers(0, 256, len(places)))
+    p.f[:, 8:11], p.w[:, 12], p.w[:, 13], p.h[:, 28], p.h[:, 29], p.f[:, 15] = speeds, first, last, life, leaves, size
 
 
 def ageing(p, _e):
@@ -473,7 +500,7 @@ def blowing(p, _e):
     return timer(p.life)
 
 
-UPDATES = {1: splash, 2: spark, 6: driven, 15: shrinking, 16: debris, 22: exhaust, 23: smoking, 26: following, 40: flame, 43: glowing, 41: ageing, 45: rippling, 59: ageing, 60: drifting, 64: bursting, 71: seeking,
+UPDATES = {1: splash, 2: spark, 6: driven, 15: shrinking, 16: debris, 21: flaring, 22: exhaust, 23: smoking, 26: following, 40: flame, 43: glowing, 41: ageing, 45: rippling, 59: ageing, 60: drifting, 64: bursting, 71: seeking,
            73: snowflake, 77: blowing}
 
 
@@ -1128,6 +1155,29 @@ class Smoke(Emitter):
         p.f[:, 12:14], p.f[:, 14] = r.uniform(-0.25, 0.25, (count, 2)) * TICK, rise * TICK
 
 
+class Exhausts(Emitter):
+    """l12/mobys/platform.c, class 240: a flame and a puff of smoke a tick from the two nozzles of a platform that waits for another
+    object. The others give nothing off on their way: only the one that waits does in the state the level starts in."""
+
+    reach = 320.0
+
+    def __init__(self, things, nozzle):
+        super().__init__([t['position'] for t in things], [t['rotation'] for t in things])
+        self.nozzles = np.array([nozzle, nozzle * (1, -1, 1)])
+
+    def tick(self, e, on):
+        r, count = e.random, len(on)
+        both = lambda values: np.repeat(values, 2, 0)
+        ways = lambda fast, wide: both(np.einsum('nk,nkj->nj', np.stack([-r.uniform(0, fast, count), *r.uniform(-wide, wide, (2, count))], -1),
+                                                 self.axes[on]) * TICK)
+        spots = (self.places[on, None] + self.nozzles @ self.axes[on]).reshape(-1, 3)
+        flares(e, spots, ways(5, 2), 0x4F007FFF, 0x1FFFFFFF, r.integers(8, 18, count * 2), 1)
+        p = e.make(23, count * 2, colour=0x20404040, life=10, size=30000.0, position=spots + r.uniform(-0.05, 0.05, spots.shape),
+                   far=224, blend=BLENDED)
+        p.w[:, 8], p.f[:, 11], p.f[:, 12:15] = 0x404040, r.uniform(1.01, 1.03, count * 2), ways(1, 1)
+        p.h[:, 20] = 6 * np.where(r.integers(0, 2, count * 2), 1, -1)
+
+
 class Torches(Emitter):
     """l10/mobys/timed_effect_emitter.c, class 702: flames that blow for a time and rest for a time."""
 
@@ -1437,6 +1487,11 @@ def beams(r, _things):
     return [Beams(glows.strikes(r.program, r.gameplay), words(0x162108, '2I'), words(0x162114, 'f')[0], words(0x16211C, '2i'))]
 
 
+def platforms(r, things):
+    waiting_ = [t for t in things if struct.unpack_from('<i', t['settings'], 0xFC)[0] >= 0]
+    return [Exhausts(waiting_, np.array(r.program.words(0x161920, '3f')))] if waiting_ else []
+
+
 def standing(kind):
     return lambda _r, things: [kind([t['position'] for t in things], [t['rotation'] for t in things])]
 
@@ -1446,11 +1501,12 @@ SHARED = {1134: rays(sparks=bolt_sparks), 750: waiting, 803: targets, 78: standi
           1038: rays(above=0.85, sizes=(1.75, 2.25, 2.25, 1.75), colours=BLUE, sparks=ball_sparks),
           470: rays(above=0.1, sizes=(3.5, 4.2, 4.2, 3.5)), 1290: rays(), 1354: rays(above=0.1, sizes=(2.0, 2.5, 2.5, 2.0)),
           1120: rays(above=0.25), **dict.fromkeys((18, 1005, 1016, 1388, 1428), rays(above=0.5))}
+
 directed = lambda _r, things: [Directed(things)]
 GIVERS = {0: {760: smoke}, 2: {1479: vents}, 6: {1512: cables, 911: lambda r, t: [Gas(t, r.program.words(0x161CEC, '4f2I5i3f'))]},
           8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)]},
           10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda r, t: [Torches(t, r.collision())], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners)},
-          14: {1224: beams}}
+          12: {240: platforms}, 14: {1224: beams}}
 
 
 class Reader:
@@ -1498,7 +1554,7 @@ MADE = {0: (0x272F68, 0x26D000), 1: (0x288410, 0x3089F0), 2: (0x2E0450, 0x2EF020
         4: (0x2D9A58, 0x265A30, 0x2E2C88), 5: (0x3098D8, 0x29D258, 0x31A9B0), 6: (0x2E6270, 0x2F3AD8, 0x308C68, 0x281DF8,
         0x3060F8, 0x2F7628), 7: (0x302238, 0x29B3F8, 0x31C340), 8: (0x2F5830, 0x308C90, 0x27D448, 0x3040C0), 9: (0x2F8C70,
         0x291A80, 0x303040), 10: (0x2C7A20, 0x2C74B8, 0x2C9590, 0x2E5BE0, 0x2BE858, 0x2EA1F0, 0x265FB0, 0x2DE630, 0x2D98F0, 0x2DD270), 11: (0x300010,
-        0x2983A0, 0x30C480), 12: (0x308BE0, 0x28B8A8, 0x300B00), 13: (0x2FA708, 0x27EB58, 0x3046A0), 14: (0x2F2CB8, 0x27ABF8,
+        0x2983A0, 0x30C480), 12: (0x308BE0, 0x28B8A8, 0x300B00, 0x2E3948), 13: (0x2FA708, 0x27EB58, 0x3046A0), 14: (0x2F2CB8, 0x27ABF8,
         0x300968, 0x3017F8), 15: (0x2DB100, 0x262888, 0x2E54C0, 0x2647F0), 16: (0x2D6378, 0x26E3A8, 0x2DFF38), 17: (0x26CA50, 0x2E4D48,
         0x26E978, 0x2E3A30), 18: (0x2E19D8, 0x274FD8, 0x2ED990)}
 
