@@ -163,10 +163,10 @@ Water, most effects, particles, point lights and many objects are in no file: th
 - `ee.py` translates the Emotion Engine's and VU0's instructions to Python, a block at a time. The console's devices are left out.
 - `runtime.py` loads the level as the game does, runs its ticks and reads what they leave in memory: the draw callbacks' quads and strips, the particle pool, the eight point lights and the mobys past the placed ones. Each level is a separate build, so functions are found by a hash of their instructions (`SIGNATURES`).
 - `live.py` records about 3.5 seconds (30 frames a second) in a separate process and closes them to a loop. This takes one to two and a half minutes the first time a level is opened, while the level itself is already usable. The loop is then kept in `.cache/ps2_rac1/level_effects/`.
-- `effects.py`, `glows.py` and `spawned.py` hold what is written out by hand instead of recorded (below).
+- `effects.py`, `particles.py`, `lights.py`, `glows.py` and `spawned.py` hold what is written out by hand instead of recorded (below).
 - `nwo/levels/live_effects.py` draws both with the console's blending, under **Game vertex light** only. **Animate** holds them.
 
-**Written out by hand.** Pools, seas, lava, running water, falls, two oceans and rain are computed while the level is shown, so they have no loop and follow the viewer's camera. They need no running level: `liquids.py` reads what differs a level (tiles, textures, strengths, the height map) from the disc, and they are there as soon as the level's geometry is. The tables lie in the level programs' data at places known from Lombyte's decompilation, so each program is first checked against that build. For another build, `runtime.Program.own_effects` takes the settings from the running program. The recording leaves both out.
+**Written out by hand.** Pools, seas, lava, running water, falls, two oceans and rain are computed while the level is shown, so they have no loop and follow the viewer's camera. Particles and point lights are made the same way ([below](#particles-and-point-lights)). They need no running level: `liquids.py` reads what differs a level (tiles, textures, strengths, the height map) from the disc, and they are there as soon as the level's geometry is. The tables lie in the level programs' data at places known from Lombyte's decompilation, so each program is first checked against that build. For another build, `runtime.Program.own_effects` takes the settings from the running program. The recording leaves them out.
 
 - **Pool water** (Novalis, Rilgar, Umbris, Pokitaru, Hoven and Oltanis Orbit): tiles of 16 x 16 cells whose heights follow a wave equation, stirred by random drops, with a scrolling surface and a reflection picture placed by the view. The game shows a tile only near the camera; here all are shown. The pools of Umbris stand at the height they go to when the level starts, and those of Oltanis Orbit rise and sink. Umbris' water is shown although its objects are switched off when the level starts. Rilgar's flood is not: it is absent until the flood begins.
 - **Running water** (Novalis: the river and streams of classes 676, 678, 761 and 1225): strips with two textures that move and sway, some with a swell.
@@ -175,7 +175,7 @@ Water, most effects, particles, point lights and many objects are in no file: th
 - **Hoven's reservoirs** (class 384): they stand full, as they do until a switch empties them. Each starts at a random point of its glow, as in the game.
 - **The oceans of Pokitaru and Kalebo III** (class 1111): a flat colour that reaches 600 units ahead of the camera and waves within 100 units around it, both of which follow the camera. From far above, its edge is visible.
 - **Puffs** (class 1425 of Quartu): six places give a small bubble about every other tick. The height set for them lies below the places, so they go within a fifth of a second, as in the running level.
-- **Rain** (Batalia and Oltanis): drops and splashes around the camera, over the level's own height map and collision grid. Drops go through objects, which the game lets some splash on. The game's particle list, which is full in Batalia, does not limit them. Hoven's snow is another particle and stays recorded.
+- **Rain** (Batalia and Oltanis): drops and splashes around the camera, over the level's own height map and collision grid. Drops go through objects, which the game lets some splash on. The game's particle list, which is full in Batalia, does not limit them. Hoven's snow is one of the [particles](#particles-and-point-lights).
 
 The fade of the seas is computed like the terrain's fog, linear with camera depth. That it is the same for them is inferred: the emulator leaves out the program that applies it.
 
@@ -206,6 +206,31 @@ What belongs to a character or a crate carries that class in `owners`: `Glows.hi
 
 Inferred: an object that takes Ratchet's light and colour in the game takes its maker's here, and the camera stands for Ratchet where something reacts to his distance. Distance fades and mission states are not followed: a teleporter that is hidden until a mission is done is shown with its leaves.
 
+#### Particles and point lights
+
+`particles.py` gives particles off without a loop, from the objects in the gameplay file and the numbers in the level's program:
+
+- **Smoke and fire:** Veldin's fires (class 760, the smoke only), the embers and smoke of Batalia's screens of fire (671), Orxon's flames that blow by turns (702), Aridia's vents (1479), the smoke columns of Batalia and Orxon (648) and Nebula G34's gas (911).
+- **Sparks:** Nebula G34's broken cables (1512) and Oltanis' beams (1224). The beams are drawn with other random numbers, so their sparks start near them, not on them.
+- **Ships' trails:** the smoke of Novalis' jets (660 with 27), the sparks of the ships over Batalia (438), Aridia, Gaspar (1212 and 1213) and Orxon (1973), and the smoke of Kerwan's traffic (115 to 118, 120 and 132). `made` takes a function for each class that tells where its ships are at a tick. Without it they trail nothing, and the recording leaves them out as well.
+- **Water and weather:** the foam below Batalia's falls (1641), Orxon's bubbles (1544) and drops (1240), and Hoven's snow (1400).
+- **Glows made of particles:** the rays around gold bolts (1134, with sparks), infobots that stand (750), energy balls (1038) and the gadgets and items that lie in the levels (470, 18, 1005, 1016, 1120, 1290, 1354, 1388 and 1428); Orxon's scanners (1301), the targets of class 803 and the veils of class 78.
+
+The glows of things to pick up are hidden with the objects (`Particles.tied`).
+
+The game makes them near the camera and Ratchet only. Here an object starts when the camera is within the distance at which its particles have faded out, plus 16 units, whichever way the camera looks. After a jump of the camera, 150 ticks run at once so that the air is not empty. From 6,000 living particles on, the objects furthest away stop, and 8,000 is the most; the game's pool holds 2,048. The levels stay below 2,000.
+
+`lights.py` makes the point lights: the flickering ones of Novalis and Nebula G34 (class 1504), the two sparks that run along wires in Orxon (947), and the flashes over the electric water (655) of Quartu and Veldin Orbit. The game has eight lights and gives them to who asks first. Here each object holds its light by the camera's place, and the eight whose reach is nearest to the camera are drawn.
+
+What is not the game's, or is missing:
+
+- The flashes over electric water never pause: the length of the pause is nought in the program, and the first wait of 200 ticks is left out. They show from inside the object's volume, as in the game, but for the camera instead of Ratchet.
+- Orxon's flames go through walls; the game stops them there.
+- The rays stay at the place in the gameplay file. The game lifts and rocks some of these objects.
+- What only a fight, Ratchet or a switch starts is left out. So are, for now: the glowing balls on the wires (947) in Orxon, the bubbles of class 1524 in Pokitaru, the sparks of Kerwan's traffic of classes 75 and 119, which are objects of their own, and those of the platforms of class 240 in Hoven. The recording still shows those of them that it caught.
+
+The update rules were compared with the game's own functions in the emulator, from equal records: every kind but the one of the targets and one that no emitter uses ends at the same tick, with places and sizes equal up to rounding and colours within one step. The targets' places stay within 0.0005 unit. Random numbers differ, so for the emitters the rates and ranges were compared, and they agree where the game's pool is not full. Nebula G34's light has the game's colours, place and radius.
+
 How it differs from play:
 
 - Ratchet stands at the level's start and nobody touches the controller. Every object is awake at once, however far away, up to what the game's update list holds; so enemies fight, and emitters run, that would wait for Ratchet.
@@ -230,7 +255,7 @@ How it differs from play:
 python -m nwo.games.ps2.inspect --game <disc image> --output-root <folder> --summary --verify
 ```
 
-This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_sky.py`, `tests/test_ps2_live.py`, `tests/test_ps2_effects.py` and `tests/test_ps2_glows.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
+This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_sky.py`, `tests/test_ps2_live.py`, `tests/test_ps2_effects.py`, `tests/test_ps2_glows.py` and `tests/test_ps2_particles.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
 
 ## Credits
 
@@ -238,7 +263,7 @@ This decodes every model and texture and poses every clip. `tests/test_ps2_game.
 - [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT (its `port/`, which the seas' grids follow, GPL-3.0-or-later), Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets and how they are lit, bangles, gadget banks, ships, scene classes and animation frames, the terrain, light, fog and sky of levels, and the wind. They credit ReRAC (ISC).
 - [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames and where a tie keeps its second texture pass, as its `port/uyafmt` describes them, what the ties' VU0 program computes, and the turning of the sky shells.
 - [Replanetizer](https://github.com/RatchetModding/Replanetizer) by the RatchetModding contributors, GPL-3.0: further class names.
-- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's water, falls and rain, which `effects.py` and `liquids.py` follow, of what its objects draw and create (`glows.py`, `spawned.py`), and of its sky, which `sky.py` follows, and how its mobys start and which of its classes keep or set their animation (`moby_motion.py`).
+- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's water, falls and rain, which `effects.py` and `liquids.py` follow, of its particles and point lights, which `particles.py` and `lights.py` follow, of what its objects draw and create (`glows.py`, `spawned.py`), and of its sky, which `sky.py` follows, and how its mobys start and which of its classes keep or set their animation (`moby_motion.py`).
 - [rac-rs2](https://github.com/AsobiCodes/rac-rs2), GPL-3.0: the corners and blending of Ratchet & Clank's star sprites, and how the metal layer's map is turned to the camera, which the shader in `nwo/levels/vertex_lit.py` follows.
 - [rac4-decomp](https://github.com/OpenRAC/rac4-decomp), GPL-3.0: how Deadlocked's constructor starts a moby. No code of it is used.
 - [Map-O-Matic](https://github.com/badger41/ratchet-map-o-matic): its documented findings on Deadlocked's light scales and 5-bit colours. No code of it is used.
