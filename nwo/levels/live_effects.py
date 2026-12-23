@@ -6,6 +6,8 @@ drawn so far, or 0, with C the source's alpha, the picture's (1 here) or a fixed
 turned to the camera at each draw. ``Effects`` holds one level's frames; until its loop is complete it shows the newest one.
 Beside them it steps and draws the effects that are computed as the level is shown (``made``): objects with
 ``step(ticks, eye, forward)`` and ``frame(eye, forward)``, which gives a frame's arrays, with the camera in the games' axes.
+One with ``first`` set is drawn between the scenery and the shrubs and objects (``draw(view, first=True)``), as the game has it:
+their see-through texels write no depth, so a sea drawn after them would paint them over.
 """
 from __future__ import annotations
 
@@ -157,6 +159,7 @@ class Effects:
         self.frames, self.looped, self.pictures, self.places, self.sheet = [], False, {}, {}, None
         self.names, self.sheet_name, self.buffers, self.at = {}, 0, {}, 0
         self.made, self.stepped = [], None    # the computed effects, and the level time they stand at
+        self.computed = None     # this frame's, between its two draws
         self.objects = {}        # model path -> [per frame: the instances' (n, 16) rows]
         self.groups = {}         # model path -> what computes them, or None
 
@@ -205,7 +208,7 @@ class Effects:
                 effect.step(ticks, eye, forward)
             elif not hidden(view, PARTICLES if weather else SURFACES):
                 effect.step(ticks, eye, forward)
-                (particles if weather else surfaces).append(in_rows(effect.frame(eye, forward)))
+                (particles if weather else surfaces).append(dict(in_rows(effect.frame(eye, forward)), first=getattr(effect, "first", False)))
         return surfaces, particles
 
     def set_objects(self, view, path, rows, group=None):
@@ -262,10 +265,22 @@ class Effects:
 
     # -- drawing ---------------------------------------------------------------------------------------------
 
-    def draw(self, view):
+    def split(self):
+        """Whether some of the surfaces are drawn before the shrubs and objects."""
+        return any(getattr(effect, "first", False) for effect in self.made)
+
+    def draw(self, view, first=False):
+        """``first``: only what comes before the shrubs and objects; the call without it then draws the rest."""
         from nwo.levels.vertex_lit import _program
-        frame = self.frame(view)
-        surfaces, particles = self.compute(view)
+        frame = None if first else self.frame(view)
+        if first:
+            self.computed = self.compute(view)
+            surfaces, particles = [shown for shown in self.computed[0] if shown["first"]], []
+        elif self.computed is not None:
+            (surfaces, particles), self.computed = self.computed, None
+            surfaces = [shown for shown in surfaces if not shown["first"]]
+        else:
+            surfaces, particles = self.compute(view)
         if frame is not None:
             surfaces += [frame] if frame["runs"] and not hidden(view, SURFACES) else []
             particles += [frame] if frame["particles"] is not None and not hidden(view, PARTICLES) else []

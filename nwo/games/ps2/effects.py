@@ -725,12 +725,18 @@ class Puffs:
 
 
 SURFACES = (('ocean', Ocean), ('seas', Seas), ('strips', Strips), ('sheets', Sheets), ('reservoirs', Reservoirs))
+# What a level draws before its shrubs and mobys, by its name in ``SURFACES``: the frame function (Lombyte's
+# rendering/debug/draw_debug_profiler.c) runs four lists of draw callbacks, one after the ties, one after the shrubs, one after
+# the mobys and one after the particles. These are put in the first; all other surfaces here come after the mobys.
+FIRST = {2: 'seas', 5: 'seas', 7: 'seas', 9: 'seas', 12: 'sheets'}
 
 
 def made(settings, level=None):
     """The effects of a level's ``settings`` (``liquids.settings``, ``runtime.Program.own_effects``); ``level``: its files, for the
     collision grid."""
     found = [kind(settings[name]) for name, kind in SURFACES if settings.get(name)]
+    for effect in found:
+        effect.first = level is not None and isinstance(effect, dict(SURFACES).get(FIRST.get(level.number), ()))
     if settings.get('water') and any(t['mask'] for t in settings['water']['tiles']):
         found.append(Water(settings['water']))
     if settings.get('puffs'):
