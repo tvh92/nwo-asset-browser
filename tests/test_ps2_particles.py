@@ -353,7 +353,7 @@ class DiscTests(unittest.TestCase):
 
     def test_ships_trail_once_they_move(self):
         still = lambda count: lambda tick: (np.tile([100.0 + tick * 0.3, 100, 100], (count, 1)), np.tile(np.eye(3), (count, 1, 1)))
-        for number, counts in ((1, {660: 10}), (2, {1212: 6, 1213: 6}), (3, {116: 35}), (8, {438: 25}), (10, {1973: 5})):
+        for number, counts in ((1, {660: 10}), (2, {1212: 6, 1213: 6}), (3, {116: 35}), (8, {438: 25}), (10, {1973: 5}), (16, {1667: 18, 1669: 18, 1671: 18})):
             with self.subTest(level=number):
                 level = self.level(number)
                 engine, = particles.made(level, {name: still(count) for name, count in counts.items()})

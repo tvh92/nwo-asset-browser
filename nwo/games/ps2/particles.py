@@ -1308,6 +1308,29 @@ class Jets(Flying):
         self.driven.tick(e, on)
 
 
+class Traffic(Flying):
+    """l16/mobys/path_walker.c, classes 1667, 1669 and 1671: the haze behind the ships around Kalebo III, from each every other tick.
+    ``turns``: 0 or 1 per ship, by its place among all objects."""
+
+    BEHIND, SPAN, LIFE = 0.5, 75.0, 35
+
+    def __init__(self, count, where, turns, words):
+        super().__init__(count, where, (0, 0, 0))
+        self.turns, self.reach = np.array(turns), self.SPAN
+        self.first, self.last, self.share, self.stray, self.size = words
+
+    def give(self, e, on, places):
+        own = (self.turns[on] == e.now % 2) & (np.linalg.norm(self.places[on] - e.eye, axis=1) < self.SPAN)
+        on, count = on[own], int(own.sum())
+        if not count:
+            return
+        ahead = along(np.asarray(self.where(e.now)[1])[on, 0], 1.0)
+        around, over = e.random.uniform(-math.pi, math.pi, (2, count))
+        aside = np.stack([np.cos(around) * np.cos(over), np.sin(around) * np.cos(over), np.sin(over)], -1) * self.stray * TICK
+        speeds = ahead * (np.linalg.norm(self.moved[on], axis=1) * self.share)[:, None] + aside
+        puffs(e, self.places[on] - ahead * self.BEHIND, speeds, self.first, self.last, self.LIFE, self.size * UNIT)
+
+
 # -- others --------------------------------------------------------------------------------------------------------------
 
 class Drops(Emitter):
@@ -2001,6 +2024,13 @@ def trails(number, at, spots, reach, size=1.0, other=None):
     return make
 
 
+def traffic(number):
+    def make(r, where):
+        turns = [index % 2 for index, thing in enumerate(r.placed) if thing['number'] == number]
+        return Traffic(len(turns), where, turns, r.program.words(0x161E98, '2I3f'))
+    return make
+
+
 def puffing(number):
     form = Puffing.FORMS[number]
     return lambda r, where: Puffing(sum(t['number'] == number for t in r.placed), where, r.joints(number, form[0]), form)
@@ -2024,8 +2054,7 @@ def rockets(r, _things):
 FLYING = {1: {660: jets, 688: bombing}, 2: {1212: trails(1212, 0x161F84, 3, 192), 1213: trails(1213, 0x161FD8, 2, 192)},
           3: {number: puffing(number) for number in Puffing.FORMS}, 8: {438: trails(438, 0x161A48, (-2.3, 0, 0.3), 288)},
           9: {1212: trails(1212, 0x161CF0, 3, 192), 1213: trails(1213, 0x161D44, 2, 192)},
-          10: {1973: trails(1973, 0x162074, 2, 192, 1.5, 0x1620B0)}}
-
+          10: {1973: trails(1973, 0x162074, 2, 192, 1.5, 0x1620B0)}, 16: {number: traffic(number) for number in (1667, 1669, 1671)}}
 
 ALONE = {688}            # those whose way is known here as well
 
@@ -2136,7 +2165,7 @@ MADE = {0: (0x272F68, 0x26D000), 1: (0x288410, 0x3089F0, 0x2F68A0, 0x2FFCD0, 0x2
         0x3060F8, 0x2F7628), 7: (0x302238, 0x29B3F8, 0x31C340), 8: (0x2F5830, 0x2DD3C0, 0x2DE3E0, 0x308C90, 0x27D448, 0x3040C0), 9: (0x2F8C70,
         0x291A80, 0x303040, 0x2EB970), 10: (0x2C7A20, 0x2C74B8, 0x2C9590, 0x2E5BE0, 0x2BE858, 0x2EA1F0, 0x265FB0, 0x2DE630, 0x2D98F0, 0x2DD270), 11: (0x300010,
         0x2983A0, 0x30C480, 0x31AE68, 0x31B098, 0x294450), 12: (0x308BE0, 0x28B8A8, 0x300B00, 0x2E3948), 13: (0x2FA708, 0x27EB58, 0x3046A0, 0x275578), 14: (0x2F2CB8, 0x27ABF8,
-        0x300968, 0x3017F8, 0x2EE6B0), 15: (0x2DB100, 0x262888, 0x2E54C0, 0x2647F0, 0x2E7F68), 16: (0x2D6378, 0x26E3A8, 0x2DFF38, 0x2C7788), 17: (0x26CA50, 0x2E4D48,
+        0x300968, 0x3017F8, 0x2EE6B0), 15: (0x2DB100, 0x262888, 0x2E54C0, 0x2647F0, 0x2E7F68), 16: (0x2E7A30, 0x2D6378, 0x26E3A8, 0x2DFF38, 0x2C7788), 17: (0x26CA50, 0x2E4D48,
         0x26E978, 0x2E3A30), 18: (0x2E19D8, 0x274FD8, 0x2ED990)}
 
 
