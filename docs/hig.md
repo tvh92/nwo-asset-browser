@@ -102,7 +102,12 @@ The level modules call the bloom with 0x80 as that test; the global named after 
 - On PS2 the multiplayer arenas and the lobby never call it.
 - The bloom comes before the screen's other effects (swirl, vignette, colour).
 
-**The PS2's glow is too strong to trust, so it starts off.** With the numbers above, small lights look right, but a surface that fills much of the picture gains more than ten times its colour in the blurred copies: the red lava of level 10 turns yellow and the machines in it white, where the PSP keeps it red. No step in the code read so far weakens it, and it has not been compared with a running console. **Glow** in the level viewer's lighting options and **Visual effects** in the model view turn it on, and keep the choice for PS2 apart from the PSP's; thumbnails have none.
+**The PS2's glow is stronger here than in the only picture of it, so it starts off.** With the numbers above a surface that fills much of the picture gains more than ten times its colour in the blurred copies: the red lava of level 10 turns yellow and the machines in it white, where the PSP keeps it red. What it was compared with, none of it a console:
+
+- An emulator picture with the bloom working (PCSX2 pull request 12487, `HIGTreehouse`): lamps standing in the room glow, so placed scenery does take part. But beside a lamp the halo adds about 75 of 255 where the decoded steps give about 245, and it is narrower. It has the shape of a cross, as if the taps down read the buffer from before the taps across, although the game flushes the texture cache between them (`BLOOM_BlurHV`). With such taps the decoded steps match its reach but are still two to three times as strong, and no step in the code read so far explains that. Neither is built in.
+- Emulator recordings without any glow say nothing about it: PCSX2's game database (`SCUS-97615`) turns on Auto Flush in 2.0, noted as the fix for this game's missing bloom, and does not yet in 1.7.5000. The soft discs around the swing targets and along the beam in such a recording are not the bloom: they lower the red and blue behind them, which an added glow cannot do.
+
+**Glow** in the level viewer's lighting options and **Visual effects** in the model view turn it on, and keep the choice for PS2 apart from the PSP's; thumbnails have none.
 
 Secret Agent Clank on PSP marks its pixels in the same way but has a bloom of its own, which is not decoded: its glow is drawn with Size Matters' numbers.
 
