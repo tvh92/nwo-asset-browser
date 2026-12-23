@@ -19,13 +19,14 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import effects, hooks, kinds, level as level_mod, liquids, live, moby, moby_motion, scenery, static, world
+from nwo.games.ps2 import ambient, effects, hooks, kinds, level as level_mod, liquids, live, moby, moby_motion, scenery, static, world
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
 
 PREFIX = 'levels/'
 EFFECT_ZONES = ('effects', 'particles', 'point_lights', 'mobys_spawned')   # nwo.levels.live_effects.ZONES
 METAL = ('chrome', 'glass')   # the names of the metal layers' maps
+REACH = 12.0            # units: how far out a model's surface counts when its movement is cut into keys
 SPAWNED = '#spawned'   # nwo.levels.live_effects.SPAWNED
 LEAN = 0.13            # more than the wind moves a vertex, as a share of the model's size
 LIVES = 512            # created objects of a class whose light is told apart
@@ -124,13 +125,19 @@ def metal_mask(parts):
     return np.concatenate([np.full(len(p['positions']), p['role'] == 'metal') for p in parts])
 
 
-def moving(look, instances):
-    """The geometry entries that make every instance of a model play its ``Pose``'s clip, from its start as the games do."""
-    part = {k: np.concatenate([p[k] for p in look.bind]) for k in ('positions', 'normals', 'joints', 'weights')}
-    motion = Motion(part, instances, look.clip.shape[1])
-    motion.clip('clip', look.clip, look.rate)
-    for i in range(instances):
-        motion.play(i, 'clip')
+def moving(look, instances, tracks=None):
+    """The geometry entries that make every instance of a model play its ``Pose``'s clip, from its start as the games do, and those
+    of ``tracks`` {instance: (matrices, keys a second, the first key)} move."""
+    if look.clip is None:
+        motion = Motion({**{k: np.concatenate([p[k] for p in look.parts]) for k in ('positions', 'normals')}, 'joints': None}, instances)
+    else:
+        part = {k: np.concatenate([p[k] for p in look.bind]) for k in ('positions', 'normals', 'joints', 'weights')}
+        motion = Motion(part, instances, look.clip.shape[1])
+        motion.clip('clip', look.clip, look.rate)
+        for i in range(instances):
+            motion.play(i, 'clip')
+    for i, track in (tracks or {}).items():
+        motion.track(i, *track)
     low, high = motion.bounds()
     return dict(motion=motion.packed(), bounds=(low.tolist(), high.tolist()),
                 radius=float(np.linalg.norm(np.maximum(np.abs(low), np.abs(high)))))
@@ -318,6 +325,7 @@ class _Loader:
         except _ERRORS as error:
             self.out.put(('note', 'mobys', f'no class table, so every first sequence is assumed: {error}'))
         shown = np.array([self.wanted(name) for name in names], bool)
+        movements = self.ambient(placed, shown)
         for number, count in Counter(placed.numbers[shown].tolist()).most_common():
             if self.cancel.is_set():
                 return None
@@ -336,8 +344,11 @@ class _Loader:
                 shape['instance_colours'] = np.stack([world.lit_moby(normals, placed.columns[i], int(placed.select[i]),
                                                                      placed.colours[i], self.sets, metal) for i in own])
                 matrices, flips, _all = groups(world.rows(placed.columns[own]))
-                if look.clip is not None:
-                    shape.update(moving(look, len(own)))
+                reach = min(max(float(np.linalg.norm(p['positions'], axis=1).max()) for p in look.parts), REACH)
+                tracks = {at: movements[i].track(matrices[at], reach * float(np.linalg.norm(placed.columns[i][0, :3])))
+                          for at, i in enumerate(own.tolist()) if i in movements}
+                if look.clip is not None or tracks:
+                    shape.update(moving(look, len(own), tracks))
             except _ERRORS as error:
                 reasons[f'{row["path"]} does not decode: {error}'] += count
                 continue
@@ -361,6 +372,24 @@ class _Loader:
             self.models += 1
         return dict(placed=int(shown.sum()), resolved=drawn, unresolved=int(shown.sum()) - drawn, skipped_skinned=0,
                     reasons=dict(reasons), duplicates=[])
+
+    def ambient(self, placed, shown):
+        """Put the objects where the level's start does, take out those it hides, and {row: how it moves} of the others."""
+        found, notes = ambient.movements(self.source.level(self.number))
+        moves, hides = {}, 0
+        for i, what in found.items():
+            if getattr(what, 'hidden', False):
+                hides += bool(shown[i])
+                shown[i] = False
+            else:
+                placed.columns[i] = what.columns()
+                if isinstance(what, ambient.Moves):
+                    moves[i] = what
+        for note in notes:
+            self.out.put(('note', 'mobys', note))
+        if hides:
+            self.out.put(('note', 'mobys', f'{hides} objects are left out: the game hides them until the player comes'))
+        return moves
 
     # -- what the level makes while it runs ------------------------------------------------------------------
 

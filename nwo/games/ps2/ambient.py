@@ -1,0 +1,966 @@
+"""What a Ratchet & Clank level's placed objects do while nobody plays: the traffic, the animals, fans and platforms that move by
+themselves, and where the game puts an object when its level starts.
+
+The rules are hand translations of the classes' update functions as Lombyte (GPL-3.0) decompiled them for the same disc; each names
+its file. The numbers come from the object's own settings and the paths of the level's gameplay file, constants from the functions.
+What needs the player is left where it waits: ``Still``. What the browser adds is said where it is added: a random start is drawn
+from a fixed seed, and what turns or swings at rates that share no period repeats after the nearest number of whole turns.
+
+Coordinates are the games': Z up, front +X, turns in radians about X, Y and Z (applied in that order).
+"""
+from __future__ import annotations
+
+import math
+import struct
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from nwo.games.ps2 import liquids, world
+
+TICK = 60.0            # updates a second
+PATHS, CUBOIDS = 0x70, 0x60   # the gameplay file's words that point to its paths and its boxes
+TOLERANCE = 0.03       # units a surface may be off between two keys
+MOST_KEYS = 24000      # keys of one movement
+STEPS = (60, 45, 30, 20, 15, 12, 10, 8, 6, 5, 4, 3, 2, 1)   # ticks between two keys, the longest that is good enough is taken
+GONE_STEPS = 6         # the same for what leaves and comes back: it fades within one
+TURN = 2 * math.pi
+LONGEST = 240.0        # seconds within which unrelated swings have to come round together
+
+
+# -- movements ---------------------------------------------------------------------------------------------
+
+@dataclass
+class Still:
+    """An object the level's start puts somewhere else, or hides."""
+    position: tuple
+    rotation: tuple
+    scale: float = 1.0
+    hidden: bool = False
+
+    def columns(self):
+        return world.euler_columns(np.array([self.position]), np.array([self.rotation]), np.array([self.scale]))[0]
+
+
+@dataclass
+class Moves:
+    """A movement that repeats after ``seconds``. ``place``: times (n,) in 0 .. seconds -> positions (n, 3), rotations (n, 3), scales
+    (n,) or one. ``start``: where in it the object is when the level starts. ``gone``: [(from, to)] times when it is not drawn; a
+    jump is an empty span."""
+    seconds: float
+    place: object
+    start: float = 0.0
+    gone: list = field(default_factory=list)
+
+    def sample(self, times):
+        """(n, 4, 4) columns at the times."""
+        positions, rotations, scales = self.place(np.asarray(times, np.float64))
+        columns = world.euler_columns(positions, rotations, np.broadcast_to(np.asarray(scales, np.float64), (len(positions),)))
+        return columns
+
+    def columns(self):
+        """Where the object is when the level starts, or first in sight."""
+        columns = self.sample([self.start])
+        return columns[0]
+
+    def track(self, matrix, reach):
+        """(matrices (F, 3, 4) in the model's own space, keys a second, the first key) for an instance drawn with ``matrix`` (16,): the
+        viewer's row matrix."""
+        keys, rate = self.keys(reach)
+        matrix = np.array(matrix, np.float64).reshape(4, 4)
+        matrix[:, 3] = 0, 0, 0, 1    # the viewer keeps other things there
+        own = world.rows(keys).reshape(-1, 4, 4) @ np.linalg.inv(matrix)
+        return own.transpose(0, 2, 1)[:, :3], rate, self.start * rate
+
+    def keys(self, reach=3.0):
+        """((F, 4, 4) columns of evenly spaced keys, keys a second): the fewest that keep a point ``reach`` from the middle within
+        the tolerance."""
+        ticks = max(2, round(self.seconds * TICK))
+        dense = self.sample(self.seconds * np.arange(ticks) / ticks)
+        for step in STEPS:
+            count = max(2, round(ticks / step))
+            if count > MOST_KEYS and step > 1:
+                continue
+            if self.gone and step > GONE_STEPS:
+                continue
+            keys = dense if count == ticks else self.sample(self.seconds * np.arange(count) / count)
+            hide = self._hidden(count)
+            if count == ticks:
+                break
+            at = np.arange(ticks) * (count / ticks)
+            low = np.minimum(at.astype(int), count - 1)
+            high, share = (low + 1) % count, (at - low)[:, None, None]
+            seen = ~(hide[low] | hide[high])
+            off = (keys[low] + (keys[high] - keys[low]) * share - dense)[seen]
+            if not len(off) or np.linalg.norm(off[:, 3, :3], axis=1).max() + reach * np.abs(off[:, :3, :3]).max() <= TOLERANCE:
+                break
+        keys = keys.copy()
+        keys[hide, :3, :3] = 0.0
+        return keys, count / self.seconds
+
+    def _hidden(self, count):
+        """Which of ``count`` keys are not drawn: those in a gap, and the two on both sides of a jump."""
+        hide, step = np.zeros(count, bool), self.seconds / count
+        for low, high in self.gone:
+            first, last = math.ceil(low / step - 1e-6) - 1, math.ceil(high / step - 1e-6)
+            hide[np.arange(first, last + 1) % count] = True
+        return hide
+
+
+@dataclass
+class Carried(Moves):
+    """An object fixed to one that moves: ``place`` gives the bearer's columns, ``offset`` its place in them."""
+    offset: np.ndarray = None
+
+    def sample(self, times):
+        return self.offset @ self.place(np.asarray(times, np.float64))
+
+
+def carried(o, bearer, movement):
+    """``o`` riding on ``bearer``, as it stands on it where the level places both."""
+    columns = [_columns(thing) for thing in (o, bearer)]
+    return Carried(movement.seconds, movement.sample, movement.start, movement.gone, offset=columns[0] @ np.linalg.inv(columns[1]))
+
+
+def _columns(o):
+    return world.euler_columns(*(np.array([o[k]], np.float64) for k in ('position', 'rotation')), np.array([o['scale']]))[0]
+
+
+def along_ticks(positions, rotations, first, last, scales=1.0, **more):
+    """The ``Moves`` of a simulated lap: rows a tick, the lap from tick ``first`` to ``last`` (both may lie between two ticks)."""
+    positions, turns = np.asarray(positions, np.float64), np.unwrap(np.asarray(rotations, np.float64), axis=0)
+    rows, grid = np.concatenate([positions, turns], axis=1), np.arange(len(positions))
+    scales = np.asarray(scales, np.float64)
+
+    def place(times):
+        at = first + times * TICK
+        got = np.stack([np.interp(at, grid, row) for row in rows.T], -1)
+        return got[:, :3], got[:, 3:], np.interp(at, grid, scales) if scales.ndim else scales
+    return Moves((last - first) / TICK, place, **more)
+
+
+def spins(o, rate, axis=2, position=None, rotation=None):
+    """A steady turn about one axis, ``rate`` radians a second."""
+    position, rotation = (np.array(v, np.float64) for v in (o['position'] if position is None else position,
+                                                             o['rotation'] if rotation is None else rotation))
+
+    def place(times):
+        turned = np.repeat(rotation[None], len(times), 0)
+        turned[:, axis] += rate * times
+        return np.repeat(position[None], len(times), 0), turned, o['scale']
+    return Moves(TURN / abs(rate), place)
+
+
+def steps(o, stops):
+    """A movement in stages: ``stops`` [(seconds, offset (3,) from the object's place)], straight lines between them."""
+    at, offsets = np.array([s[0] for s in stops], np.float64), np.array([s[1] for s in stops], np.float64)
+
+    def place(times):
+        moved = np.stack([np.interp(times, at, column) for column in offsets.T], -1)
+        return np.array(o['position']) + moved, np.repeat(np.array([o['rotation']], np.float64), len(times), 0), o['scale']
+    return Moves(at[-1], place)
+
+
+def together(rates):
+    """(seconds, whole turns of each rate (radians a second) in them): the shortest time in which every turn count is within half a
+    percent of a whole one; the nearest to that where nothing under ``LONGEST`` is."""
+    rates, best = np.abs(np.asarray(rates, np.float64)) / TURN, None
+    for turns in range(1, int(LONGEST * rates[0]) + 2):
+        seconds = turns / rates[0]
+        whole = np.maximum(np.rint(rates * seconds), 1)
+        off = np.abs(whole / (rates * seconds) - 1).max()
+        if best is None or off < best[0]:
+            best = off, seconds, whole
+        if off < 0.005:
+            break
+    return best[1], best[2]
+
+
+def sways(room, o, swings, scale=None, position=None, rotation=None, product=None):
+    """An object that swings in place. ``swings``: [(axis: 0-2 the position's, 3-5 the turn's, amplitude, radians a second)], sines
+    that start at random. ``product`` (amplitude, two rates): ``update_moby_rotation_oscillation``, whose turns about X and Y are
+    the product of two sines and of a sine and a cosine."""
+    rates = [rate for _axis, _amplitude, rate in swings] + list(product[1:] if product else ())
+    seconds, turns = together(rates)
+    phases = room.random(o).uniform(0, TURN, len(rates))
+    base = np.concatenate([o['position'] if position is None else position, o['rotation'] if rotation is None else rotation]).astype(np.float64)
+    scale = o['scale'] if scale is None else scale
+
+    def place(times):
+        angles = times[:, None] / seconds * turns * TURN + phases
+        rows = np.repeat(base[None], len(times), 0)
+        for (axis, amplitude, _rate), angle in zip(swings, angles.T):
+            rows[:, axis] += amplitude * np.sin(angle)
+        if product:
+            a, b = angles.T[-2:]
+            rows[:, 3], rows[:, 4] = product[0] * np.sin(a) * np.sin(b), product[0] * np.sin(a) * np.cos(b)
+        return rows[:, :3], rows[:, 3:], scale
+    return Moves(seconds, place)
+
+
+# -- the game's helpers ------------------------------------------------------------------------------------
+
+def wrapped(angle):
+    return (angle + math.pi) % TURN - math.pi
+
+
+def spring_turn(speed, angle, target, strength, damping, most):
+    """(speed, angle) after a tick of shared/math/interpolation/spring_turn.c."""
+    left = wrapped(target - angle)
+    speed += strength * max(-1.0, min(1.0, left / 0.15707964)) - damping * speed
+    if most:
+        speed = max(-most, min(most, speed))
+    speed = max(-abs(left), min(abs(left), speed))
+    return speed, angle + speed
+
+
+def approach(value, speed, target, gain, brake, most):
+    """(value, speed) after a tick of math/interpolation/advance_accelerated_scalar.c."""
+    left = target - value
+    toward = lambda want, step: speed + max(-step, min(step, want - speed))
+    if speed * left >= 0 and left:
+        stop = speed * speed / brake * 0.5
+        if abs(left) < stop:
+            speed = toward(0.0, brake if stop < abs(left) + abs(speed) else brake * 1.1)
+        else:
+            want = min(most, math.sqrt(2 * brake * abs(left)))
+            speed = toward(math.copysign(want, left), gain)
+        return (value + speed, speed) if abs(speed) < abs(left) else (target, speed)
+    speed = toward(0.0, brake)
+    return value + speed, speed
+
+
+def camera_path(points, at, loop=True):
+    """(positions, rotations (n, 3), the points' fourth number) along straight stretches between ``points`` (N, 4), the turns gliding
+    into the next stretch's over each: math of camera/sample_camera_path.c. ``at``: the point's number plus the share."""
+    count, at = len(points), np.asarray(at, np.float64)
+    i = np.floor(at).astype(int)
+    ends = np.zeros(len(at), bool)
+    if not loop:
+        ends = i >= count - 2
+        i = np.where(ends, count - 2, i)
+    share = np.where(ends, np.minimum(at - i, 1.0), at - i)
+    a, b, c = (points[(i + k) % count] for k in range(3))
+    first, second = b[:, :3] - a[:, :3], c[:, :3] - b[:, :3]
+    second = np.where(ends[:, None], first, second)
+    heading, climb = (lambda v: np.arctan2(v[:, 1], v[:, 0])), (lambda v: np.arctan2(v[:, 2], np.hypot(v[:, 0], v[:, 1])))
+    glide = lambda x, y: x + (np.mod(y - x + math.pi, TURN) - math.pi) * share
+    lean = np.where(ends, 0.0, a[:, 3]), np.where(ends, 0.0, b[:, 3])
+    rotations = np.stack([np.zeros(len(at)), -glide(climb(first), climb(second)), glide(heading(first), heading(second))], -1)
+    return a[:, :3] + first * share[:, None], rotations, -glide(*lean)
+
+
+def along(points, speed, share, scale, loop=True, nod=1.0, lift=0.0, lean=False):
+    """Flying along straight stretches by ``camera_path``: ``speed`` units a second on the first stretch, and every other takes as
+    long as that. Without ``loop`` it waits at the last point and starts again at the first."""
+    seconds = len(points) * float(np.linalg.norm(points[1, :3] - points[0, :3])) / speed
+
+    def place(times):
+        positions, rotations, roll = camera_path(points, times / seconds * len(points), loop)
+        positions[:, 2] += lift
+        rotations[:, 1] *= nod
+        if lean:
+            rotations[:, 0] = roll
+        return positions, rotations, scale
+    return Moves(seconds, place, share * seconds, [] if loop else [(seconds, seconds)])
+
+
+def rounds(points, speed, near, scale, steering=None):
+    """Walking a closed line of straight stretches at ``speed`` units a second, on to the next point once ``near`` this one. It
+    faces its way, turning into the next stretch's over each; ``steering`` (acceleration, most): it turns by them instead. A last
+    point on the first is left out: the game snaps to one side for the stretch without length."""
+    points = points[:, :3]
+    if np.linalg.norm(points[0] - points[-1]) < near:
+        points = points[:-1]
+    count, step = len(points), speed / TICK
+    headings = np.arctan2(*(np.roll(points, -1, 0) - points)[:, [1, 0]].T).tolist()
+    long = np.linalg.norm(np.roll(points, -1, 0) - points, axis=1).tolist()
+    at, node, turning, z, rows, starts = points[0].copy(), 0, 0.0, headings[0], [], [0]
+    while len(starts) < 4 and len(rows) < 400000:
+        goal = points[(node + 1) % count]
+        gap = goal - at
+        left = float(np.linalg.norm(gap))
+        if steering:
+            facing = math.atan2(gap[1], gap[0])
+            z, turning = approach(z, turning, z + wrapped(facing - z), steering[0] / TICK ** 2, steering[0] / TICK ** 2, steering[1] / TICK)
+        else:
+            after = headings[(node + 1) % count]
+            z = after + wrapped(headings[node] - after) * left / max(long[node], 1e-6)
+        rows.append((*at, 0.0, 0.0, z))
+        at = at + gap * min(1.0, step / max(left, 1e-9))
+        if left < near:
+            node += 1
+            if node == count:
+                node = 0
+                starts.append(len(rows))
+    rows = np.array(rows)
+    return along_ticks(rows[:, :3], rows[:, 3:], starts[-2], starts[-1], scale)
+
+
+class Spline:
+    """A closed path flown as a smooth curve through its points: ``compute_path_node_tangent``, ``evaluate_cubic_hermite_segment`` and
+    ``compute_sampled_spline_path_lengths`` of shared/rendering/effects/spawn_type_10_particle.c."""
+
+    def __init__(self, points, tension, bias):
+        points = points[:, :3]
+        if np.linalg.norm(points[0] - points[-1]) < 0.5:
+            points = points[:-1]
+        self.points = points
+        before, after = points - np.roll(points, 1, 0), np.roll(points, -1, 0) - points
+        tangents = before * ((1 - tension) * (1 + bias) / 2) + after * ((1 - tension) * (1 - bias) / 2)
+        most = 1.1 * np.minimum(np.linalg.norm(before, axis=1), np.linalg.norm(after, axis=1))
+        length = np.linalg.norm(tangents, axis=1)
+        self.tangents = tangents * np.where(length > most, most / np.maximum(length, 1e-9), 1.0)[:, None]
+        nodes = np.arange(len(points))[:, None] + np.linspace(0, 1, 21)[None]
+        curve = self.at(nodes.ravel(), np.repeat(np.arange(len(points)), 21)).reshape(len(points), -1, 3)
+        self.lengths = np.linalg.norm(np.diff(curve, axis=1), axis=2).sum(axis=1)
+
+    def at(self, u, node=None):
+        """(n, 3) positions at ``u``, the point's number plus the share of its segment."""
+        u = np.asarray(u, np.float64)
+        node = np.floor(u).astype(int) if node is None else node
+        t, i, j = (u - node)[:, None], node % len(self.points), (node + 1) % len(self.points)
+        a, b, c, d = 2 * t**3 - 3 * t**2 + 1, t**3 - 2 * t**2 + t, t**3 - t**2, 3 * t**2 - 2 * t**3
+        return a * self.points[i] + b * self.tangents[i] + c * self.tangents[j] + d * self.points[j]
+
+
+def pilot(room, o, rest, steady, side, pace=1.0):
+    """A ship that flies a closed path for ever: ``gunship_update`` (shared/vehicles/gunship.c) and its copy ``red_ship_1_update``
+    (l03/mobys/red_ship_1.c). ``rest``: where its settings behind the curve's start; ``pace``: times its own speed; ``steady``: whether each step is corrected to
+    the true speed; ``side``: where its offsets are. None without a path."""
+    s = o['settings']
+    f = lambda at: struct.unpack_from('<f', s, rest + at)[0]
+    index = struct.unpack_from('<i', s, 0x74)[0]
+    if index < 0:
+        return None
+    tension, bias, speed, roll, pitch, smooth, bank, keep = (f(at) for at in (4, 8, 0xC, 0x10, 0x18, 0x20, 0x24, 0x28))
+    speed *= pace
+    yaw_offset = struct.unpack_from('<h', s, rest + 0x32)[0]
+    first = struct.unpack_from('<i', s, 0x60)[0]
+    key = 'pilot', index, tension, bias, speed, roll, pitch, smooth, bank, keep, yaw_offset, steady
+    if key not in room.kept:
+        room.kept[key] = _flight(Spline(room.path(index), tension, bias), speed, roll, pitch, smooth, bank, keep, yaw_offset, steady)
+    spline, us, positions, rotations = room.kept[key]
+    count = len(spline.points)
+    if first <= 0:
+        first = int(np.argmin(np.linalg.norm(spline.points - np.array(o['position']), axis=1)))
+        first = 0 if first == count - 1 else first
+    first += 1    # its first stretch skips a point: it goes from the nearest straight to the next but one
+    begin, end = (float(np.interp(count + first % count + lap * count, us, np.arange(len(us)))) for lap in (0, 1))
+    offsets = [struct.unpack_from('<f', s, side + 4 * k)[0] for k in (0, 1)]
+    offsets = [room.random(o).uniform(-1, 1) * v / 1000 if v > 500 else v for v in offsets]
+    if any(offsets):
+        forward = np.stack([np.cos(rotations[:, 2]) * np.cos(rotations[:, 1]), np.sin(rotations[:, 2]) * np.cos(rotations[:, 1]),
+                            -np.sin(rotations[:, 1])], -1)
+        across = np.cross(forward, forward - [0, 0, 1])
+        positions = positions + across * offsets[0] + np.cross(forward, across) * offsets[1]
+    return along_ticks(positions, rotations, begin, end, o['scale'])
+
+
+def _flight(spline, speed, roll, pitch, smooth, bank, keep, yaw_offset, steady):
+    """(spline, where it is on it, positions, rotations) a tick over three laps, the first of which settles its springs."""
+    count, us, u = len(spline.points), [], 0.0
+    lengths = spline.lengths.tolist()
+    most = int(4 * sum(lengths) / max(speed, 1e-3)) + 100
+    while u < 3 * count + 2 and len(us) < most:
+        us.append(u)
+        node = int(u)
+        step = speed / max(lengths[node % count], 1e-6)
+        if steady:
+            went = float(np.linalg.norm(np.subtract(*spline.at([u + step, u], np.array([node, node])))))
+            step = step * speed / went if went else step
+        u = u + step
+    us = np.array(us)
+    positions = spline.at(us)
+    ahead = np.diff(positions, axis=0, append=positions[-1:] * 2 - positions[-2:-1])
+    yaws = np.arctan2(ahead[:, 1], ahead[:, 0]) + math.radians(yaw_offset)
+    climbs = -np.arctan2(ahead[:, 2], np.hypot(ahead[:, 0], ahead[:, 1]))
+    rotations, (x, y, z), swing, nod, k = np.zeros((len(us), 3)), (0.0, float(climbs[0]), float(yaws[0])), 0.0, 0.0, math.radians(1)
+    for i, (yaw, climb) in enumerate(zip(yaws.tolist(), climbs.tolist())):
+        turn = wrapped(yaw - z) / (smooth or 1.0)
+        z += turn
+        nod, y = spring_turn(nod, y, climb, pitch * 10 * k / 3600, pitch * 5 * k / 3600, pitch * k / 60)
+        swing, x = spring_turn(swing, x, wrapped(wrapped(x - turn * bank) * keep), roll * 10 * k / 3600, roll * 5 * k / 3600, roll * k / 60)
+        rotations[i] = x, y, z
+    return spline, us, positions, rotations
+
+
+# -- the levels --------------------------------------------------------------------------------------------
+
+class Room:
+    """What the rules read of a level."""
+
+    def __init__(self, level):
+        self.number, self.gameplay = level.number, level.gameplay()
+        self.objects = [dict(o, index=i) for i, o in enumerate(liquids.objects(self.gameplay))]
+        self.kept, self.found, self.notes, self.done = {}, {}, [], set()
+
+    def movement(self, index):
+        """What the object at a row of the table does, or None; its rule may say it of others too."""
+        if index not in self.done:
+            self.done.add(index)
+            o = self.objects[index]
+            rule = RULES.get(o['number'])
+            if rule and self.number in ONLY.get(o['number'], (self.number,)):
+                try:
+                    made = rule(self, o)
+                    self.found.update(made if isinstance(made, dict) else {} if made is None else {index: made})
+                except (ValueError, struct.error, IndexError) as error:
+                    self.notes.append(f'class {o["number"]} stands still: {error}')
+        return self.found.get(index)
+
+    def path(self, index):
+        """The (n, 4) points of a path of the gameplay file; the fourth number is the path's own."""
+        start = struct.unpack_from('<i', self.gameplay, PATHS)[0]
+        count, data = struct.unpack_from('<2i', self.gameplay, start)
+        if not 0 <= index < count:
+            raise ValueError(f'the level has no path {index}')
+        at = start + data + struct.unpack_from('<i', self.gameplay, start + 16 + index * 4)[0]
+        points = struct.unpack_from('<i', self.gameplay, at)[0]
+        return np.frombuffer(self.gameplay, '<f4', points * 4, at + 16).reshape(-1, 4).astype(np.float64)
+
+    def box(self, index):
+        """(matrix (4, 4) as columns, the three rows that take a point into it, its rotation) of a box of the gameplay file."""
+        start = struct.unpack_from('<i', self.gameplay, CUBOIDS)[0]
+        if not 0 <= index < struct.unpack_from('<i', self.gameplay, start)[0]:
+            raise ValueError(f'the level has no box {index}')
+        rows = np.frombuffer(self.gameplay, '<f4', 32, start + 16 + index * 128).reshape(8, 4).astype(np.float64)
+        return rows[:4], rows[4:7, :3], rows[7, :3]
+
+    def inside(self, points, index):
+        """Whether each of (n, 3) points is in a box: rendering/occlusion/is_point_inside_clip_volume.c."""
+        matrix, into, _rotation = self.box(index)
+        return (np.abs((points - matrix[3, :3]) @ into) <= 1).all(axis=1)
+
+    def random(self, o):
+        """The source of an object's random numbers: the game draws them anew at each start, the browser always the same."""
+        return self.kept.setdefault(('random', o['index']), np.random.default_rng(o['index']))
+
+
+def _numbers(o, layout, at):
+    return struct.unpack_from('<' + layout, o['settings'], at)
+
+
+def put(o, dx=0.0, dy=0.0, dz=0.0, rotation=None, scale=None):
+    """The object a little beside where the level places it."""
+    x, y, z = o['position']
+    return Still((x + dx, y + dy, z + dz), tuple(o['rotation'] if rotation is None else rotation), o['scale'] if scale is None else scale)
+
+
+def lowered(by):
+    return lambda room, o: put(o, dz=-by)
+
+
+def sized(scale):
+    """A class whose own size its code sets anew, whatever the level says."""
+    return lambda room, o: put(o, scale=scale)
+
+
+def hidden(room, o):
+    return Still(o['position'], o['rotation'], o['scale'], hidden=True)
+
+
+def fighter_jet(room, o):
+    """l01/mobys/fighter_jet.c: a ship on a path. The game also shrinks and slows it with its distance from the camera, and fades it
+    out from 125 to 175 units up; here it is drawn whole up to the middle of that."""
+    flight = pilot(room, o, 0xF0, True, 0x130)
+    if flight is None:
+        return None
+    ticks = max(2, round(flight.seconds * TICK))
+    times = flight.seconds * np.arange(ticks) / ticks
+    high = flight.sample(times)[:, 3, 2] > 150
+    if high.all():
+        return hidden(room, o)
+    flight.gone = _spans(high, times, flight.seconds)
+    return flight
+
+
+def _spans(mask, times, seconds):
+    """[(from, to)] of the runs of a mask over evenly spaced times of a loop; a run over the end counts on past it."""
+    if not mask.any():
+        return []
+    step, first = seconds / len(mask), int(np.argmin(mask))
+    found, start = [], None
+    for i in range(first, first + len(mask) + 1):
+        if mask[i % len(mask)] and start is None:
+            start = i
+        elif not mask[i % len(mask)] and start is not None:
+            found.append((start * step, i * step))
+            start = None
+    return found
+
+
+def stationary_ship(room, o):
+    """l01/mobys/stationary_ship.c: one with a path is hidden until Ratchet comes."""
+    return hidden(room, o) if _numbers(o, 'i', 0x74)[0] >= 0 else None
+
+
+def bomber(room, o):
+    """l01/mobys/bomber_jet.c: on a path at twice its stored speed; one with a box waits at its start for Ratchet. The game slows and
+    shrinks it with its distance from the camera, and it drops bombs; neither is shown."""
+    flight = pilot(room, o, 0xF0, True, 0x130, pace=2.0)
+    if flight is None or _numbers(o, 'i', 0x170)[0] < 0:
+        return flight
+    positions, rotations, _scale = flight.place(np.array([0.0]))
+    return Still(tuple(positions[0]), tuple(rotations[0]), o['scale'])
+
+
+def fan(room, o):
+    """l01/mobys/fan.c: turns one way and back at 2 turns a second, with pauses of a second and a half at full speed. The start
+    is random."""
+    ramp = np.concatenate([np.linspace(-1, 1, 31)[1:], np.ones(90), np.linspace(1, -1, 31)[1:], -np.ones(90)])
+    turned = np.concatenate([[0.0], np.cumsum(-2 * TURN / TICK * ramp)])
+    seconds = len(ramp) / TICK
+    start = room.random(o).uniform(0, seconds)
+    turned -= np.interp(start * TICK, np.arange(len(turned)), turned)
+
+    def place(times):
+        rotation = np.repeat(np.array([o['rotation']], np.float64), len(times), 0)
+        rotation[:, 2] += np.interp(times * TICK, np.arange(len(turned)), turned)
+        return np.repeat(np.array([o['position']], np.float64), len(times), 0), rotation, o['scale']
+    return Moves(seconds, place, start)
+
+
+def piston_platform(room, o):
+    """l01/mobys/piston_platform.c: down or up by a stroke, two seconds of waiting between them."""
+    travel, _speed, period = _numbers(o, '3f', 0xA8)
+    took, away = int(period * 60) / TICK, travel * (1 if o['settings'][0xA4] else -1)
+    return steps(o, [(0, (0, 0, 0)), (2, (0, 0, 0)), (2 + took, (0, 0, away)), (4 + took, (0, 0, away)), (4 + 2 * took, (0, 0, 0))])
+
+
+def bridge_half(room, o):
+    """l01/mobys/bridge_half.c: swung open until the bridge is called."""
+    swing, turn = 0.62831855, o['rotation'][2]
+    x, y, z = o['position']
+    lean = 11 * math.sin(swing)
+    return Still((x + math.cos(turn) * lean, y + math.sin(turn) * lean, z - 11 + 11 * math.cos(swing)), (o['rotation'][0], swing, turn), o['scale'])
+
+
+def traffic(room, o):
+    """l03/mobys/red_ship_1.c: the ships over Metropolis. Up to 1.5 units beside and over their path at random. The game lets a group
+    of them wait while none is in sight; here all fly on."""
+    return pilot(room, o, 0x100, False, 0x140)
+
+
+TRAIN_NOSE, TRAIN_CAR = 20.0, 22.0    # units from the path's start to the engine, and from one car to the next: measured in the running game
+
+
+def train(room, o):
+    """l03/mobys/metropolis_train_locomotive.c: the train waits for Ratchet at the start of a path, its nose forward."""
+    car, _path, index = _numbers(o, '3i', 0xA0)
+    if index < 0:
+        return None
+    points = room.path(index)[:2, :3]
+    turn = math.atan2(points[1, 1] - points[0, 1], points[1, 0] - points[0, 0])
+    way, back, found = np.array([math.cos(turn), math.sin(turn), 0]), TRAIN_NOSE, {}
+    found[o['index']] = Still(tuple(points[0] - way * back), (0.0, 0.0, wrapped(turn + math.pi)), o['scale'])
+    while car >= 0 and car not in found:
+        back += TRAIN_CAR
+        found[car] = Still(tuple(points[0] - way * back), (0.0, 0.0, turn), room.objects[car]['scale'])
+        car = _numbers(room.objects[car], 'i', 0xC0)[0]
+    return found
+
+
+def spinning_sign(room, o):
+    """l03/mobys/robo_shack_sign.c."""
+    return spins(o, 0.47996554)
+
+
+def gliding_platform(room, o):
+    """l03/mobys/moving_platform_small.c: from one end of its path to the other in four seconds, slow at both ends, with its own
+    wait there."""
+    index, = _numbers(o, 'i', 0xE0)
+    wait, = _numbers(o, 'i', 0xF0)
+    back, = _numbers(o, 'i', 0xF8)
+    size, = _numbers(o, 'f', 0xFC)
+    ends = room.path(index)[[0, -1], :3]
+    if back:
+        ends = ends[::-1]
+    wait /= TICK
+
+    def place(times):
+        half = 4 + wait
+        way, at = (times // half).astype(int) % 2, np.clip(np.mod(times, half) / 4, 0, 1)
+        share = np.where(at < 0.5, 2 * at * at, 1 - 2 * (1 - at) ** 2)
+        share = np.where(way == 0, share, 1 - share)[:, None]
+        return ends[0] + (ends[1] - ends[0]) * share, np.repeat(np.array([o['rotation']], np.float64), len(times), 0), size
+    return Moves(2 * (4 + wait), place)
+
+
+def last_point(room, o):
+    """l04/mobys/path_progress_mover.c: the object it names stands at the end of its path until the crank is turned."""
+    _crank, target, path = _numbers(o, '3i', 0)
+    named = room.objects[target]
+    return {target: Still(tuple(room.path(path)[-1, :3]), named['rotation'], named['scale'])}
+
+
+BOOST = 0.484    # units from a booster's foot to the plate on its first joint when it is up, measured in the running game
+
+
+def booster(room, o):
+    """l04/mobys/platform_booster.c: it rises when the level starts, and its plate rides on its first joint."""
+    target = _numbers(o, 'i', 4)[0]
+    if target < 0:
+        return None
+    x, y, z = o['position']
+    return {target: Still((x, y, z + BOOST), room.objects[target]['rotation'], room.objects[target]['scale'])}
+
+
+def hovering_platform(room, o):
+    """l04/mobys/floating_platform.c: bobs by 0.75 units once a round of its clip, which it plays at a random pace of 0.5 to 0.8. Its
+    rings' own turning is not shown."""
+    pace, crank = room.random(o).uniform(0.5, 0.8), _numbers(o, 'i', 0x230)[0]
+    x, y, z = o['position']
+    height = z + (15.0 if crank >= 0 and room.objects[crank]['number'] == 280 else 0.0)
+    found = sways(room, o, [(2, 0.75, pace / 118 * TURN * TICK)], position=(x, y, height))
+    return found
+
+
+ERRAND_WAIT, ERRAND_REST = 300, 600    # ticks at the box, and before it looks for one again
+
+
+def plow(room, o):
+    """l04/mobys/snow_plow.c: Eudora's craft on their paths. Some leave theirs for a while to a box they pass. What one carries hangs
+    from it. Their rotors' own turning is not shown."""
+    flight = pilot(room, o, 0xF0, True, 0x130)
+    if flight is None:
+        return None
+    s, found = o['settings'], {}
+    boxes = [b for b in struct.unpack_from('<4i', s, 0x150) if b >= 0]
+    flight = _errands(room, o, flight, boxes, struct.unpack_from('<f', s, 0xFC)[0])
+    found[o['index']], load = flight, struct.unpack_from('<i', s, 0x17C)[0]
+    if load >= 0 and o['number'] in (480, 494):
+        lies = o['number'] == 480
+        thing, offset = room.objects[load], np.array([0.5, 0, -5] if lies else [0, 0, -2], np.float64)
+
+        def place(times):
+            positions, rotations, _scale = flight.place(times)
+            axes = world.euler_columns(positions, rotations, np.ones(len(positions)))[:, :3, :3]
+            return positions + np.einsum('i,nij->nj', offset, axes), rotations + [0, math.pi / 2 if lies else 0, 0], thing['scale']
+        found[load] = Moves(flight.seconds, place, flight.start)
+    return found
+
+
+def _errands(room, o, flight, boxes, speed):
+    """A lap with its stops at boxes: ``SNOW_PLOW_SCAN_CLIP_VOLUMES`` and what follows it."""
+    ticks = round(flight.seconds * TICK)
+    lap = flight.seconds * np.arange(ticks) / ticks
+    positions, rotations, _scale = flight.place(lap)
+    inside = [(b, room.inside(positions, b)) for b in boxes]
+    if not any(mask.any() for _b, mask in inside):
+        return flight
+    grid, at, pace, timer, out = np.arange(ticks), 0.0, 1.0, 0, []
+    k = math.pi / 3 / 3600
+    while at < ticks and len(out) < 60 * ticks:
+        here, i = [np.interp(at, grid, row) for row in np.concatenate([positions, rotations], 1).T], int(at)
+        out.append(here)
+        pace, timer = min(1.0, pace + 20 / 3600 / speed), max(0, timer - 1)
+        box = next((b for b, mask in inside if mask[i]), None) if not timer else None
+        at += pace
+        if box is None:
+            continue
+        matrix, _into, turned = room.box(box)
+        back, turn = np.array(here), 0.0
+        for goal, facing, near, wait in ((matrix[3, :3], turned[2], math.radians(10), ERRAND_WAIT), (back[:3], back[5], math.radians(2), 0)):
+            for _tick in range(20000):
+                now = np.array(out[-1])
+                turn, now[5] = spring_turn(turn, now[5], facing, k, 3 * k, math.pi / 60)
+                gap = goal - now[:3]
+                length = float(np.linalg.norm(gap))
+                now[:3] += gap / max(length, 1e-9) * min(length, 3 / TICK)
+                out.append(now)
+                if math.hypot(*gap[:2]) < 1 and abs(wrapped(now[5] - facing)) < near:
+                    break
+            out += [out[-1]] * wait
+            turn = 0.0
+        pace, timer = 0.0, ERRAND_REST
+    out = np.array(out)
+    return along_ticks(np.concatenate([out[:, :3], out[:1, :3]]), np.concatenate([out[:, 3:], out[:1, 3:]]), 0, len(out), o['scale'])
+
+
+def rocking_platform(room, o):
+    """l05/mobys/floating_platform.c."""
+    return sways(room, o, [(4, math.radians(1), math.radians(47.2)), (3, math.radians(2), math.radians(63.7))], rotation=(0, 0, o['rotation'][2]))
+
+
+def riding(room, o):
+    """l05/mobys/box.c: fixed to the object it names."""
+    bearer = _numbers(o, 'i', 0x80)[0]
+    if bearer < 0:
+        return None
+    movement = room.movement(bearer)
+    return carried(o, room.objects[bearer], movement) if isinstance(movement, Moves) else None
+
+
+def scenery_ship(room, o):
+    """l05/mobys/scenery_ship.c: leans into the turns, the sharpest by 60 degrees. Its trails are not shown."""
+    share = _numbers(o, 'f', 4)[0]
+    points = room.path(_numbers(o, 'i', 0)[0]).copy()
+    ahead = np.roll(points, -1, 0) - points
+    headings = np.arctan2(ahead[:, 1], ahead[:, 0])
+    turns = np.array([wrapped(a) for a in headings - np.roll(headings, 1)])
+    points[:, 3] = turns * (math.pi / 3 / max(np.abs(turns[1:-1]).max(), 1e-6))
+    return along(points, 30, share, 0.5, lean=True)
+
+
+def television(room, o):
+    """l05/mobys/television.c."""
+    return sways(room, o, [(2, 1.0, 0.87266463)], scale=2.3)
+
+
+def swaying_lamp(room, o):
+    """shared/props/lamp.c: turns to both sides by 30 degrees in 24 to 30 seconds. The nodding of its shade is not shown."""
+    return sways(room, o, [(5, 0.5235988, room.random(o).uniform(0.20943951, 0.2617994))])
+
+
+def hovering_taxi(room, o):
+    """l05/mobys/taxi.c and shared/vehicles/taxi_path.c: waits at a stop, bobbing. The one stop that a mission opens is hidden."""
+    stops = [b for b in _numbers(o, '5i', 0x80)]
+    near = [i for i, b in enumerate(stops) if b >= 0 and np.linalg.norm(room.box(b)[0][3, :3] - o['position']) < 1]
+    if not near:
+        return None
+    if near[-1] == BRANCH:
+        return hidden(room, o)
+    matrix, _into, rotation = room.box(stops[near[-1]])
+    return sways(room, o, HOVER, position=matrix[3, :3], rotation=rotation)
+
+
+BRANCH = 2    # which of a taxi's five stops the mission opens
+HOVER = [(2, 0.25, 2.0943951), (4, 0.08726646, 1.6929693), (3, 0.08726646, 0.9250245)]   # how taxis and shuttles bob and rock
+
+
+def sliding_door(room, o):
+    """l05/mobys/moby_843.c: a door's half beside the middle of the box it names."""
+    box, _trigger, away, reversed_ = _numbers(o, '2ifi', 0x10)
+    matrix, _into, rotation = room.box(box)
+    side = matrix[1, :3] / np.linalg.norm(matrix[1, :3]) * (-away if reversed_ else away)
+    return Still(tuple(matrix[3, :3] + side), (*o['rotation'][:2], rotation[2]), o['scale'])
+
+
+def puzzle_door(room, o):
+    """l05/mobys/moby_893.c: some hang upside down, some start open."""
+    upside, is_open = _numbers(o, '2i', 0x50)
+    side = _columns(dict(o, scale=1.0))[1, :3] * ((2 if upside else -2) if is_open else 0)
+    return put(o, side[0], side[1], side[2] + (4 if upside else 0), rotation=(math.pi, *o['rotation'][1:]) if upside else None)
+
+
+def grill_door(room, o):
+    """l05/mobys/moby_895.c: a quarter turn open."""
+    return put(o, rotation=(*o['rotation'][:2], o['rotation'][2] + (-1 if _numbers(o, 'i', 0)[0] else 1) * math.pi / 2))
+
+
+def turning_platform(room, o):
+    """l02/mobys/platform.c."""
+    return spins(o, 0.08726646)
+
+
+def background_ship(room, o):
+    """shared/vehicles/background_ship_1.c and background_ship_2.c: on Aridia it stops at the end of its path and starts anew."""
+    index, share, orxon = _numbers(o, 'i', 0x60)[0], _numbers(o, 'f', 0x74)[0], room.number == 10
+    if index < 0:
+        return None
+    return along(room.path(index), 5 if orxon else 20, share, o['scale'] * (0.5 if orxon else 1.0), loop=room.number in (9, 10))
+
+
+def pterodactyl(room, o):
+    """shared/props/pterodactyl.c."""
+    index, lift, share = _numbers(o, 'iff', 0x60)
+    if index < 0:
+        return None
+    points = room.path(index)
+    first, last = (float(np.linalg.norm(points[0, :3] - points[k, :3])) for k in (1, -1))
+    return along(points, 6, share, o['scale'] * 2.0, loop=abs(first - last) < 0.1, nod=0.5, lift=lift)
+
+
+def flyer(room, o):
+    """l08/mobys/path_following_moby.c: up to 5 units over or under its path at random."""
+    index, share = _numbers(o, 'if', 0)
+    lift = room.random(o).uniform(-5, 5)
+    return along(room.path(index), 45, share, o['scale'], nod=0.5, lift=lift) if index >= 0 else None
+
+
+def patrol(room, o):
+    """l08/mobys/gunship.c, heavy_gunship.c and shrub.c: Batalia's three airships circle, and fire at random, until the cannon is
+    manned."""
+    steering = (math.radians(20), math.radians(90)) if o['number'] == 444 else None
+    return rounds(room.path(_numbers(o, 'i', 0x44)[0]), 5, 0.5, o['scale'], steering)
+
+
+def waiting_shuttle(room, o):
+    """l08/mobys/shuttle.c: one without a path hovers where it is placed, the other is hidden until it is unlocked."""
+    if _numbers(o, 'i', 0x80)[0] >= 0:
+        return hidden(room, o)
+    return sways(room, o, HOVER)
+
+
+def swing_gate(room, o):
+    """l08/mobys/swing_gate.c: hangs 30 units out from its hinge, at the angle of a crank that is not turned yet."""
+    turned = (o['rotation'][0], math.radians(_numbers(o, 'f', 8)[0]), o['rotation'][2])
+    out = _columns(dict(o, rotation=turned, scale=1.0))[2, :3] * 30
+    return put(o, *out, rotation=turned)
+
+
+def at_path_start(room, o):
+    """l08/mobys/rocket.c: on its ramp."""
+    return Still(tuple(room.path(_numbers(o, 'i', 0x64)[0])[0, :3]), o['rotation'], o['scale'])
+
+
+SHOTS = 12    # turns of a rocket launcher before the browser repeats them
+LAUNCHER = math.radians(5) / TICK ** 2, math.radians(5) / TICK ** 2, math.radians(10) / TICK   # what it speeds up and brakes by, its most
+SHOT_TICKS = 30   # its shot's clip, about
+
+
+def rocket_launcher(room, o):
+    """l02/mobys/rocket_launcher.c: turns to a random side, fires, waits one to three seconds. Its rockets are not shown."""
+    chance, z, speed, turned = room.random(o), o['rotation'][2], 0.0, []
+    first = z
+    for shot in range(SHOTS):
+        turned += [z] * int(chance.uniform(60, 180) + SHOT_TICKS)
+        goal = z + wrapped((first if shot == SHOTS - 1 else chance.uniform(0, math.pi)) - z)
+        for _tick in range(3000):
+            z, speed = approach(z, speed, goal, *LAUNCHER)
+            turned.append(z)
+            if abs(goal - z) < 1e-4:
+                break
+        speed = 0.0
+    rotations = np.repeat(np.array([o['rotation']], np.float64), len(turned) + 1, 0)
+    rotations[:, 2] = turned + [first]
+    return along_ticks(np.repeat(np.array([o['position']], np.float64), len(rotations), 0), rotations, 0, len(turned), o['scale'])
+
+
+def floating_platform(room, o):
+    """l09/mobys/platform.c."""
+    x, y, z = o['position']
+    return sways(room, o, [(2, 0.14, 0.52359879)], position=(x, y, z - 0.3), product=(0.08726646, 0.31415927, 0.4886922))
+
+
+def docked_shuttle(room, o):
+    """l09/mobys/shuttle.c: bobs at the start of its path, its back to the way."""
+    points = room.path(_numbers(o, 'i', 0xAC)[0])[:, :3]
+    away = points[0] - points[1]
+    turn = (*o['rotation'][:2], math.atan2(away[1], away[0]))
+    return sways(room, o, [(2, 0.14, 0.5235988)], position=points[0], rotation=turn, product=(0.08726646, 0.31415927, 0.4886922))
+
+
+def sunken_piece(room, o):
+    """l09/mobys/floating_ship_piece.c: one that names a ship lies under the lava, tilted at random, until that is shot down."""
+    if _numbers(o, 'i', 0x8C)[0] < 0:
+        return sways(room, o, [], product=(0.08726646, 0.43633231, 0.54105204))
+    return put(o, dz=-5.0, rotation=(*room.random(o).uniform(-math.pi / 2, math.pi / 2, 2), o['rotation'][2]))
+
+
+HULL, LINK = 1184, 1181
+# The airships' other parts from the hull, in its own axes: measured in the running game, which takes them from the models' joints.
+AIRSHIP = {1182: (13.571, 0, -2.424), 1183: (8.339, 0, -1.595), 1185: (-0.196, 5.199, -1.855), 1186: (-0.177, -6.906, -1.855),
+           1187: (-9.157, 0, -0.79), 1188: (-13.704, 0, -0.79), 1189: (-18.169, 0, 0.642)}
+
+
+def airship(room, o):
+    """l09/mobys/airship_part.c: the hull bobs and rocks by its own settings, the parts go with it."""
+    bob, bob_rate, _a, _b, rock, rate, other = _numbers(o, '7f', 0x48)
+    k = math.radians(1)
+    hull = sways(room, o, [(2, bob, bob_rate * k)], product=(rock * k, rate * k, other * k))
+    found = {o['index']: hull}
+    hulls = [h for h in room.objects if h['number'] == HULL]
+    for part in room.objects:
+        if part['number'] in AIRSHIP and min(hulls, key=lambda h: math.dist(h['position'], part['position'])) is o:
+            offset = np.eye(4)
+            offset[3, :3] = AIRSHIP[part['number']]
+            found[part['index']] = Carried(hull.seconds, hull.sample, hull.start, offset=offset)
+    return found
+
+
+def airship_chain(room, o):
+    """l09/mobys/airship_chain_link.c: the links between an airship and its anchor, each pulled to 1.3 units from both neighbours.
+    The rule is followed to its rest at every second of the hull's movement."""
+    if 'chains' in room.kept:
+        return None
+    room.kept['chains'], found = True, {}
+    links = {c['index']: c for c in room.objects if c['number'] == LINK}
+    where = {i: np.array(c['position']) for i, c in links.items()}
+    tips = {i: _columns(dict(c, scale=1.0))[0, :3] * LINK_LONG + c['position'] for i, c in links.items()}
+    hulls = {h['index']: np.array(h['position']) for h in room.objects if h['number'] == HULL}
+
+    def nearest(point, among, reach, but):
+        i = min((i for i in among if i != but), key=lambda i: math.dist(among[i], point), default=None)
+        return i if i is not None and math.dist(among[i], point) < reach else None
+    up, down = {}, {}
+    for i, link in links.items():
+        above, below = _numbers(link, '2i', 0x60)
+        up[i] = above if above >= 0 else nearest(tips[i], where, 0.5, i)
+        up[i] = nearest(tips[i], hulls, 10, i) if up[i] is None else up[i]
+        down[i] = below if below >= 0 else nearest(where[i], tips, 0.5, i)
+    fixed = {i for i in links if up[i] is None or down[i] not in links}
+    free = {i for i in links if i not in fixed and down[i] not in fixed}
+    for top, place in hulls.items():
+        chain, i = [], next((i for i in links if up[i] == top), None)
+        while i in links and i not in chain:
+            chain.append(i)
+            i = down[i]
+        movement = room.movement(top)
+        if not chain or not isinstance(movement, Moves):
+            continue
+        count = max(8, round(movement.seconds))
+        times = movement.seconds * np.arange(count) / count
+        at = np.repeat(np.array([where[i] for i in chain])[:, None], count, 1)
+        head = movement.place(times)[0][None]
+        moves = np.array([i in free for i in chain])
+        for _round in range(CHAIN_ROUNDS):
+            gaps = np.concatenate([head, at[:-1]]) - at
+            pull = gaps * (1 - 1.3 / np.maximum(np.linalg.norm(gaps, axis=2, keepdims=True), 1e-6))
+            pull[:-1] -= pull[1:].copy()
+            at[moves] += (pull * 0.3 - [0, 0, 9.8 / 3600 * 0.3 / 0.7])[moves]
+        gaps = np.concatenate([head, at[:-1]]) - at
+        for k, i in enumerate(chain):
+            if i in fixed:
+                continue
+            turns = np.stack([np.full(count, links[i]['rotation'][0]), -np.arctan2(gaps[k, :, 2], np.hypot(gaps[k, :, 0], gaps[k, :, 1])),
+                              np.arctan2(gaps[k, :, 1], gaps[k, :, 0])], -1)
+            found[i] = _through(times, movement.seconds, at[k], turns, links[i]['scale'], movement.start)
+    return found
+
+
+LINK_LONG = 1.15      # units from a placed link's foot to its tip, about: to find its neighbour by
+CHAIN_ROUNDS = 400
+
+
+def _through(times, seconds, positions, rotations, scale, start):
+    """The loop through rows at evenly spaced times."""
+    rows = np.concatenate([positions, np.unwrap(rotations, axis=0)], 1)
+    rows = np.concatenate([rows, rows[:1]])
+    rows[-1, 3:] = rows[-2, 3:] + wrapped(rows[0, 3:] - rows[-2, 3:])
+    at = np.append(times, seconds)
+
+    def place(when):
+        got = np.stack([np.interp(when, at, row) for row in rows.T], -1)
+        return got[:, :3], got[:, 3:], scale
+    return Moves(seconds, place, start)
+
+
+RULES = {
+    660: fighter_jet, 688: bomber, 666: stationary_ship, 703: piston_platform, 705: fan, 715: piston_platform, 730: hidden, 746: bridge_half, 790: hidden,
+    **dict.fromkeys((75, 115, 116, 117, 118, 119, 120, 132, 795), traffic),
+    822: train, 825: spinning_sign, 868: gliding_platform, 905: gliding_platform, 928: gliding_platform, 1012: hidden, 816: hidden,
+    617: last_point, 434: booster, 481: hovering_platform, **dict.fromkeys((466, 480, 485, 486, 488, 490, 493, 494, 495, 498, 555), plow),
+    810: rocking_platform, 812: riding, 79: scenery_ship, 984: television, 823: swaying_lamp, 998: hovering_taxi, 1139: hidden,
+    843: sliding_door, 852: lowered(8.0), 853: lowered(8.0), 893: puzzle_door, 895: grill_door, 830: lowered(0.35),   # rising_gate.c, floor_button.c
+    707: turning_platform, 734: turning_platform, 1212: background_ship, 1213: background_ship, 1973: background_ship, 733: rocket_launcher,
+    1564: pterodactyl, 438: flyer, 444: patrol, 462: patrol, 463: patrol, 424: waiting_shuttle, 468: swing_gate, 469: swing_gate, 435: at_path_start,
+    664: floating_platform, 1766: docked_shuttle, 1320: sunken_piece, HULL: airship, LINK: airship_chain,
+    13: sized(0.65),   # shared/pickups/bolt.c
+}
+ONLY = {}    # class: the levels whose update function a rule follows, where another level gives the class another
+
+
+def supported(level):
+    return level.game == 'rac1'
+
+
+def movements(level):
+    """({a placed object's row in the table: its ``Still`` or ``Moves``}, notes)."""
+    if not supported(level):
+        return {}, []
+    room = Room(level)
+    for o in room.objects:
+        room.movement(o['index'])
+    return room.found, sorted(set(room.notes))

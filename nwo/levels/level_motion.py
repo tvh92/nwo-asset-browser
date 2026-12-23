@@ -8,8 +8,8 @@ texel, in this order:
 2. for a skinned model four per vertex: position, normal, and eight joints as joint * 512 + weight (weights sum to 256);
 3. the clips (per frame and joint three matrix rows) and the tracks (per frame three rows).
 
-Matrices are for column vectors. A track moves the model before its instance matrix. Every clip and track repeats; one of a
-single frame holds. The model's own buffers keep a still pose, for the lightings that do not read this.
+Matrices are for column vectors. A track moves the model before its instance matrix. Every clip and track repeats, and goes on where
+it was when the level's clock starts again; one of a single frame holds. The model's own buffers keep a still pose, for the lightings that do not read this.
 """
 from __future__ import annotations
 
@@ -26,14 +26,15 @@ RATE = 30.0          # frames a second of a sampled ``cycle``
 MOST_FRAMES = 240
 GL_RGBA32F, GL_RGBA, GL_FLOAT, GL_NEAREST = 0x8814, 0x1908, 0x1406, 0x2600
 UNIT = 2             # the texture unit
-UNIFORMS = ("uMotion", "uMoves", "uJoints", "uClock")
+PERIOD = 1024.0      # seconds after which the level's clock starts again (LevelViewport.TIME_PERIOD)
+UNIFORMS = ("uMotion", "uMoves", "uJoints", "uClock", "uLaps")
 VERTEX = """
-uniform sampler2D uMotion; uniform float uClock;
+uniform sampler2D uMotion; uniform float uClock, uLaps;   // and how often the clock has started again
 uniform int uMoves;     // instances with a row, 0 for a model that stands still
 uniform int uJoints;    // 0 for a model without a skeleton
 vec4 moved(int at) { return texelFetch(uMotion, ivec2(at % 4096, at / 4096), 0); }
 void frames(vec4 row, int size, out int a, out int b, out float share) {
-    float at = mod(uClock * row.z + row.w, row.y);
+    float at = mod(uClock * row.z + row.w + mod(uLaps * mod(1024.0 * row.z, row.y), row.y), row.y);
     int count = int(row.y), i = min(int(at), count - 1);
     share = at - float(i);
     a = int(row.x) + i * size;
@@ -217,13 +218,20 @@ def _tracks(texels, instances):
     return found
 
 
-def track_matrix(motion, instance, clock):
+def moment(view):
+    """(the level's clock, how often it has started again since the level was opened)."""
+    from nwo.levels.vertex_lit import sky_seconds
+    laps, clock = divmod(sky_seconds(view, view.__dict__.setdefault("_motion_clock", dict(seen=0.0, laps=0))), PERIOD)
+    return clock, laps
+
+
+def track_matrix(motion, instance, clock, laps=0):
     """(3, 4): where a track has an instance, in the model's own space, as the shader's ``move`` mixes it; None without one."""
     track = motion['tracks'].get(instance) if motion else None
     if track is None:
         return None
     matrices, rate, phase = track
-    at = (clock * rate + phase) % len(matrices)
+    at = (clock * rate + phase + laps * (PERIOD * rate % len(matrices))) % len(matrices)
     first = min(int(at), len(matrices) - 1)
     return matrices[first] + (matrices[(first + 1) % len(matrices)] - matrices[first]) * (at - first)
 
@@ -236,7 +244,9 @@ def bind(view, u, model):
         sway.bind(view, u, model)
     if motion:
         sh.glUniform1i(u["uJoints"], motion['joints'])
-        sh.glUniform1f(u["uClock"], view.game_time())
+        clock, laps = moment(view)
+        sh.glUniform1f(u["uClock"], clock)
+        sh.glUniform1f(u["uLaps"], laps)
         sh.glActiveTexture(view.GL_TEXTURE0 + UNIT)
         gl.glBindTexture(view.GL_TEXTURE_2D, motion['texture'])
         sh.glActiveTexture(view.GL_TEXTURE0)

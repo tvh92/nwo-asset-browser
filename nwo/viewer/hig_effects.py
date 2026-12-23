@@ -498,7 +498,7 @@ def _placed(view, model, groups):
 def _later(view, axis):
     """[(stage, -depth, item, effect, instance rows, track)] of what is see-through, added or subtracted, in drawing order; the
     track is where a moving object is now, or None. A clip's pose is taken as its first frame."""
-    from nwo.levels.level_motion import track_matrix
+    from nwo.levels.level_motion import moment, track_matrix
     out = []
     for item in view._draw_list:
         key, model, (first, count), groups = item
@@ -513,7 +513,7 @@ def _later(view, axis):
         if not len(rows):
             continue
         moving = (model.get("motion") or {}).get("tracks")   # asking for the time keeps the clock running
-        tracks = [track_matrix(model["motion"], int(row[0, 3] + 0.5), view.game_time()) if moving else None for row in rows]
+        tracks = [track_matrix(model["motion"], int(row[0, 3] + 0.5), *moment(view)) if moving else None for row in rows]
         at = np.array([middles[first] if t is None else t[:, :3] @ middles[first] + t[:, 3] for t in tracks])
         far = (np.einsum("ni,nij->nj", at, rows[:, :3, :3]) + rows[:, 3, :3]) @ axis[:3]
         out += [(effect["stage"], -d, item, effect, row, track) for d, row, track in zip(far.tolist(), rows, tracks)]

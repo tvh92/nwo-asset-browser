@@ -1,0 +1,147 @@
+"""What the placed objects of the PS2 games' levels do by themselves: the helpers on built data, and one level of the real disc.
+
+The real-disc tests read RAC1_ISO and skip without it.
+"""
+import math
+import os
+import struct
+import unittest
+
+import numpy as np
+
+from nwo.games.ps2 import ambient, disc, level, world
+from nwo.levels import level_motion
+
+ISO = os.environ.get('RAC1_ISO', '')
+SQUARE = np.array([[0, 0, 0, 0], [30, 0, 0, 0], [30, 30, 0, 0], [0, 30, 0, 0]], np.float64)
+
+
+def placed(number=1, settings=b'', index=0, position=(1.0, 2.0, 3.0), rotation=(0.0, 0.0, 0.0), scale=1.0):
+    return dict(number=number, settings=settings, index=index, position=position, rotation=rotation, scale=scale)
+
+
+class Room(ambient.Room):
+    """A level of given objects and paths."""
+
+    def __init__(self, objects=(), paths=()):
+        self.number, self.objects, self.paths = 1, list(objects), list(paths)
+        self.kept, self.found, self.notes, self.done = {}, {}, [], set()
+
+    def path(self, index):
+        return self.paths[index]
+
+
+class MovementTests(unittest.TestCase):
+    def test_a_track_puts_the_instance_where_the_movement_says(self):
+        o = placed(rotation=(0.1, 0.2, 0.3), scale=2.0)
+        movement = ambient.spins(o, math.pi)
+        matrix = world.rows(movement.columns()[None])[0].ravel()
+        matrix[3::4] = 7, 0.5, 0.25, 9      # the viewer's own numbers
+        keys, rate, first = movement.track(matrix, 3.0)
+        self.assertAlmostEqual(len(keys) / rate, 2.0)
+        self.assertEqual(first, 0)
+        quarter = np.eye(4)
+        quarter[:3] = keys[len(keys) // 4]
+        matrix = matrix.reshape(4, 4)
+        matrix[:, 3] = 0, 0, 0, 1
+        np.testing.assert_allclose(quarter.T @ matrix, world.rows(movement.sample([len(keys) // 4 / rate]))[0].reshape(4, 4), atol=1e-6)
+
+    def test_keys_are_no_closer_than_the_movement_needs(self):
+        slow, fast = (ambient.spins(placed(), rate).keys(3.0) for rate in (0.1, 6.0))
+        self.assertLess(slow[1], fast[1])
+
+    def test_what_is_gone_has_no_size_in_its_keys(self):
+        movement = ambient.along(SQUARE, 30, 0.0, 1.0, loop=False)
+        keys, _rate = movement.keys()
+        sizes = np.linalg.norm(keys[:, 0, :3], axis=1)
+        self.assertEqual(sizes[0], 0)
+        self.assertAlmostEqual(sizes[len(sizes) // 2], 1)
+
+    def test_unrelated_swings_come_round_together(self):
+        seconds, turns = ambient.together([1.0, 1.61803, 0.7])
+        self.assertLessEqual(seconds, ambient.LONGEST)
+        np.testing.assert_allclose(turns * math.tau / seconds, [1.0, 1.61803, 0.7], rtol=0.02)
+
+    def test_the_browser_draws_the_same_random_start_every_time(self):
+        o = placed(index=5)
+        first, again = (ambient.sways(Room([o]), o, [(2, 0.5, 1.0)]).columns() for _ in range(2))
+        np.testing.assert_array_equal(first, again)
+        self.assertLessEqual(abs(first[3, 2] - 3), 0.5)
+
+
+class PathTests(unittest.TestCase):
+    def test_a_flight_takes_every_stretch_in_the_time_of_the_first(self):
+        movement = ambient.along(SQUARE * [1, 2, 1, 1], 30, 0.5, 1.0)
+        self.assertAlmostEqual(movement.seconds, 4.0)
+        np.testing.assert_allclose(movement.sample([0, 0.5, 1.5, 2])[:, 3, :2], [[0, 0], [15, 0], [30, 30], [30, 60]], atol=1e-9)
+        np.testing.assert_allclose(movement.columns()[3, :2], [30, 60], atol=1e-9)
+
+    def test_a_ship_on_a_smooth_path_comes_back_to_where_it_began(self):
+        settings = bytearray(0x180)
+        struct.pack_into('<i', settings, 0x60, 0)
+        struct.pack_into('<i', settings, 0x74, 0)
+        struct.pack_into('<9f', settings, 0xF4, 0, 0, 0.2, 90, 0, 90, 0, 5, 1.0)
+        o = placed(settings=bytes(settings))
+        flight = ambient.pilot(Room([o], [SQUARE]), o, 0xF0, True, 0x130)
+        ends = flight.sample([0, flight.seconds - 1e-6])
+        self.assertLess(np.abs(ends[0] - ends[1]).max(), 0.05)
+        self.assertGreater(flight.seconds, 9)
+
+    def test_a_patrol_turns_the_next_way_over_each_stretch(self):
+        walk = ambient.rounds(SQUARE, 6, 0.5, 1.0)
+        self.assertAlmostEqual(walk.seconds, 20, delta=0.5)
+        ends = walk.sample([0, walk.seconds - 1e-6])
+        self.assertLess(np.abs(ends[0] - ends[1]).max(), 0.15)
+
+    def test_a_missing_path_leaves_a_note(self):
+        o = placed(number=1564, settings=struct.pack('<iff', 3, 0, 0).rjust(0x6C, b'\0'))
+        room = Room([o])
+        self.assertIsNone(room.movement(0))
+        self.assertIn('1564', room.notes[0])
+
+
+class LapTests(unittest.TestCase):
+    def test_a_loop_goes_on_when_the_levels_clock_starts_again(self):
+        matrices = np.zeros((7, 3, 4))
+        matrices[:, 0, 3] = range(7)
+        motion = dict(tracks={0: (matrices, 0.9, 2.0)})
+        for laps in (1, 5):
+            whole = (0.9 * (laps * level_motion.PERIOD + 3.0) + 2.0) % 7
+            first = int(whole)
+            want = first + ((first + 1) % 7 - first) * (whole - first)
+            self.assertAlmostEqual(level_motion.track_matrix(motion, 0, 3.0, laps)[0, 3], want, places=6)
+
+
+@unittest.skipUnless(ISO, 'RAC1_ISO is not set')
+class DiscTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.disc = disc.Disc(ISO)
+
+    def test_the_traffic_of_metropolis_flies(self):
+        source = level.Level(self.disc, 3)
+        found, notes = ambient.movements(source)
+        self.assertEqual(notes, [])
+        numbers = [o['number'] for o in ambient.liquids.objects(source.gameplay())]
+        ships = [found[i] for i, number in enumerate(numbers) if number == 75]
+        self.assertEqual(len(ships), 38)
+        self.assertTrue(all(isinstance(s, ambient.Moves) and 5 < s.seconds < 600 for s in ships))
+
+    def test_an_airships_parts_and_chains_go_with_its_hull(self):
+        source = level.Level(self.disc, 9)
+        found, notes = ambient.movements(source)
+        self.assertEqual(notes, [])
+        numbers = np.array([o['number'] for o in ambient.liquids.objects(source.gameplay())])
+        for number, count in ((1184, 10), (1182, 10)):
+            self.assertEqual(sum(isinstance(found.get(i), ambient.Moves) for i in np.flatnonzero(numbers == number)), count)
+        links = [found[i].columns() for i in np.flatnonzero(numbers == 1181) if i in found]
+        self.assertGreater(len(links), 100)
+
+    def test_other_games_have_no_rules_yet(self):
+        class Other:
+            game = 'rac2'
+        self.assertEqual(ambient.movements(Other), ({}, []))
+
+
+if __name__ == '__main__':
+    unittest.main()
