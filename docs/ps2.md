@@ -194,6 +194,7 @@ Pools and rain were checked against the game's code in the emulator. The setting
 **What a level creates** (`spawned.py`). `Group.at` gives the places of the objects of one class at any time; `live_effects.Effects.refresh` asks for them each frame, all at one time. The recording's objects of those classes are not shown.
 
 - **Still**: the other parts of round doors, split doors, gates and drawbridges as they stand at the start, teleporter leaves, locks, the gadgebots' pads, turret stands.
+- **Rings behind ships** of Kerwan (class 235, thrown by the traffic of classes 75 and 119): they need a function that tells where the ships are, as the trails in `particles.py` do. The colour changes in four steps, the game's every tick.
 - **Balls on wires** of Orxon (class 1090): what the sparks of class 947 leave behind. `spawned.Wire` tells from the time alone where a spark and its balls are, so the light of `lights.py`, the balls and the glows around them in `particles.py` go together.
 - **Turning**: energy spheres, and the parts of Batalia's gunship, whose place is the placed ship's.
 - **Path movers** of Kerwan (class 898, launched by the placed 899): rows along paths.
@@ -229,7 +230,7 @@ What is not the game's, or is missing:
 - Orxon's flames stop at the walls of the collision grid, as in the game, but go through placed objects, which the game's stop at.
 - Of Hoven's platforms (240) only the one that waits for another object gives something off, as in the game. The others do so in no state they reach without Ratchet.
 - The rays stay at the place in the gameplay file. The game lifts and rocks some of these objects.
-- What only a fight, Ratchet or a switch starts is left out. So are, for now: the sparks of Kerwan's traffic of classes 75 and 119, which are objects of their own. The recording still shows those of them that it caught.
+- What only a fight, Ratchet or a switch starts is left out.
 
 The update rules were compared with the game's own functions in the emulator, from equal records: every kind but the one of the targets and one that no emitter uses ends at the same tick, with places and sizes equal up to rounding and colours within one step. The targets' places stay within 0.0005 unit. Random numbers differ, so for the emitters the rates and ranges were compared, and they agree where the game's pool is not full. Nebula G34's light has the game's colours, place and radius.
 

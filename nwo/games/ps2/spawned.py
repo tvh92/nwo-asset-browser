@@ -564,6 +564,47 @@ class Balls(Group):
         return found, np.full(len(found), 0.5)
 
 
+class Rings(Group):
+    """l03/mobys/red_ship_1.c, shared/rendering/effects/parent_following_effect.c: what Metropolis' ships of classes 75 and 119 throw
+    behind them, one every 13 ticks when they are slower than 40 units a second and within 90 units of the camera. It keeps to its
+    ship, falls back, turns, grows and fades. ``where``: as ``particles.Flying`` has it; ``point``: from where on a ship,
+    in its own units. Its colour changes in steps here, once for each ring that follows."""
+
+    moves = True
+    LIFE, EVERY, FAST, NEAR, SCALE, GROWS, FALLS, TURNS = 50, 13, 40 / 60, 90.0, 0.15, 1.02, 2.5 / 60, math.radians(300) / 60
+    COLOURS = {75: ((0xA0, 0x30, 0), (0xA0, 0x90, 0)), 119: ((0x40, 0xA0, 0), (0x80, 0xA0, 0))}     # as it starts and as it ends
+
+    def __init__(self, number, count, where, point, seed=1):
+        self.where, self.point, self.many = where, np.asarray(point, np.float64), math.ceil(self.LIFE / self.EVERY)
+        self.turns = np.random.default_rng((seed, number)).uniform(-math.pi, math.pi, (count, 64))
+        super().__init__(235, np.zeros((count * self.many, 4, 3)))
+        first, last = np.array(self.COLOURS[number], float)
+        steps = [first + (last - first) * min(self.EVERY * (k + 0.5) / self.LIFE, 1) for k in range(self.many)]
+        self.colours = [tuple(int(v) for v in step) for step in steps] * count
+
+    def rings(self, places, axes, ages, turns):
+        """(matrices, alphas) of rings of these ages behind ships at ``places``, whose first axes are ``axes``."""
+        ahead = unit(axes)
+        behind = ahead * (1, 1, -1) * (self.FALLS * ages)[:, None]      # the game takes the ship's pitch the other way around here
+        rotations = np.stack([turns + self.TURNS * ages, -np.arcsin(np.clip(ahead[:, 2], -1, 1)), np.arctan2(ahead[:, 1], ahead[:, 0])], -1)
+        return (world.euler_columns(places - behind, rotations, self.SCALE * self.GROWS ** ages)[:, :, :3], 1 - ages / self.LIFE)
+
+    def at(self, clock, eye):
+        tick, count = round(clock * 60), len(self.turns)
+        places, axes = (np.asarray(v, np.float64) for v in self.where(tick))
+        paced = np.linalg.norm(places - self.where(tick - 1)[0], axis=1)
+        starts = np.arange(count) * 5 % self.EVERY                      # not all at one time
+        born, since = np.divmod((tick - starts)[:, None], self.EVERY)
+        born, ages = born - np.arange(self.many), (since + np.arange(self.many) * self.EVERY).ravel()
+        shown = (paced < self.FAST) & (np.linalg.norm(places - eye, axis=1) < self.NEAR)
+        shown = np.repeat(shown, self.many) & (ages > 0) & (ages < self.LIFE)
+        found, alphas = np.zeros((len(ages), 4, 3)), np.zeros(len(ages))
+        spots = np.repeat(places + np.einsum('j,njk->nk', self.point, axes), self.many, 0)[shown]
+        turns = self.turns[np.arange(count)[:, None], born % self.turns.shape[1]].ravel()
+        found[shown], alphas[shown] = self.rings(spots, np.repeat(axes[:, 0], self.many, 0)[shown], ages[shown], turns[shown])
+        return found, alphas
+
+
 class Gunship:
     """l08/mobys/gunship.c: the parts of the gunship. Three of them turn, and carry the rest. The one with the gun looks at the
     camera, which stands for Ratchet."""
@@ -794,6 +835,16 @@ def balls(r):
     return [Balls(found)] if found else []
 
 
+def rings(r, moving):
+    """The ``Rings`` of the ships that ``moving`` tells of: {class: ``where`` of ``particles.Flying``}."""
+    found = []
+    for number in Rings.COLOURS if r.number == 3 else ():
+        things = r.objects(number)
+        if things and number in moving:
+            found.append(Rings(number, len(things), moving[number], Joints(r, things[:1], 0).places[0]))
+    return found
+
+
 def movers(r):
     things = [thing for thing in r.objects(899) if struct.unpack_from('<i', thing['settings'])[0] >= 0] if r.number == 3 else []
     return [Movers(898, [path(r.gameplay, struct.unpack_from('<i', thing['settings'])[0]) for thing in things], things)] if things else []
@@ -839,13 +890,13 @@ MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, ha
           gunship, swarms, asteroids, tankers, balls)
 
 
-def made(level, reader):
-    """([``Group``], notes) of a level; ``reader``: its ``glows.Reader``."""
+def made(level, reader, moving=None):
+    """([``Group``], notes) of a level; ``reader``: its ``glows.Reader``; ``moving``: as ``particles.made`` has it."""
     found, notes = [], []
     if liquids.supported(level):
-        for make in MAKERS:
+        for make in (*MAKERS, rings):
             try:
-                found += make(reader)
+                found += make(reader, moving or {}) if make is rings else make(reader)
             except (ValueError, IndexError, KeyError, StopIteration, struct.error) as error:
                 notes.append(f'{make.__name__} left out: {error}')
     return found, notes

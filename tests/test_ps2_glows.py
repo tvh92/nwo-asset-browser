@@ -62,6 +62,16 @@ class GroupTests(unittest.TestCase):
         self.assertTrue(np.allclose(one[1], -other[1]))
         self.assertAlmostEqual(np.linalg.det(one[:3]) * np.linalg.det(other[:3]), -1)
 
+    def test_rings_fall_behind_their_ship(self):
+        where = lambda tick: (np.array([[tick * 0.1, 0.0, 5.0], [tick * 0.9, 0.0, 5.0]]), np.tile(np.eye(3), (2, 1, 1)))   # the second is too fast
+        group = spawned.Rings(75, 2, where, (-1.0, 0, 0))
+        found, alphas = group.at(5.0, np.array([30.0, 0, 0]))
+        rings = found[alphas > 0, 3]
+        self.assertTrue(3 <= len(rings) <= 4)
+        self.assertTrue(((rings[:, 0] < 29) & (rings[:, 0] > 26.9)).all())
+        self.assertTrue(np.allclose(rings[:, 1:], (0, 5)))
+        self.assertEqual((group.at(5.0, np.array([200.0, 0, 0]))[1] > 0).sum(), 0)
+
     def test_a_tanker_follows_its_path(self):
         way = np.array([(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)], float)
         place, turn = spawned.Tankers._pose(way, 0, 0.25)
