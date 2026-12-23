@@ -126,6 +126,31 @@ class SurfaceTests(unittest.TestCase):
         self.assertEqual((blends(10), blends(52), blends(90)), ([0x4044, 0x3F68], [0x4044, 0x1F68], [0x4044]))
         self.assertTrue(np.allclose(fall.frame((0, 0, 0), None)['uvs'], (0, 0.5)))
 
+    def sea(self, **values):
+        triangle = np.array([[0.0, 0, 0], [100, 0, 0], [200, 0, 0]])
+        return effects.Seas([dict(dict(vertices=triangle, uvs=[np.zeros((3, 2))], colours=np.full((3, 4), 128, np.uint8), frames=['a', 'b', 'c'],
+                                       ticks=30, fixed=[1.0], speeds=[0.0], bob=0.0, hides=[], solid=False,
+                                       fog=dict(colour=(1, 2, 3), near=0.0, far=200.0, near_keep=1.0, far_keep=0.0)), **values)])
+
+    def test_a_sea_mixes_two_textures_and_its_fog(self):
+        for fixed in (1.0, 0.25):
+            sea = self.sea(fixed=[fixed])
+            sea.step(40, None, None)                                # a third of the way from the second texture to the third
+            frame = sea.frame((0, 0, 0), (1, 0, 0))
+            self.assertEqual([run[0] for run in frame['runs']], ['b', 'c', None])
+            self.assertEqual({run[3] for run in frame['runs']}, {0 if fixed == 1 else effects.NO_DEPTH})
+            first, second, fog = frame['colours'].reshape(3, 3, 4)[..., 3] / 128
+            behind = (1 - first) * (1 - second) * (1 - fog)
+            self.assertTrue(np.allclose(behind, 1 - fixed, atol=0.01))
+            self.assertTrue(np.allclose(fog, np.array([0, 0.5, 1]) * fixed, atol=0.01))
+            self.assertTrue(np.allclose(second * (1 - fog), np.array([1, 0.5, 0]) * fixed / 3, atol=0.01))
+            self.assertEqual(frame['colours'][6].tolist()[:3], [1, 2, 3])
+
+    def test_a_sea_is_hidden_from_inside_its_boxes(self):
+        sea = self.sea(hides=[np.array([[2.0, 0, 0], [0, 2, 0], [0, 0, 2], [10, 10, 10]])])
+        self.assertEqual(len(sea.frame((11.0, 10.0, 9.0), (1, 0, 0))['positions']), 0)
+        self.assertEqual(len(sea.frame((13.0, 10.0, 10.0), (1, 0, 0))['positions']), 9)
+
     def test_an_ocean_lies_around_the_camera(self):
         sea = effects.Ocean(dict(level=10.0, under=5.0, near=(0,) * 4, middle=(9,) * 4, sky=(99,) * 4, inner=(100,) * 4, outer=(0,) * 4, cell=50.0,
                                  rise=0.0, ahead=600.0, high=64.0, flat='f', waves=[('a', 2.0, (0.0, 0.0)), ('b', 3.0, (0.0, 0.04))]))
@@ -272,21 +297,22 @@ class DiscTests(unittest.TestCase):
             if height is not None:
                 self.assertAlmostEqual(tiles[0]['position'][2], height, places=2)
 
-    def test_the_strips_and_oceans_of_the_other_levels(self):
-        for number, kinds in ((11, ['Ocean', 'Sheets', 'Water']), (12, ['Sheets', 'Reservoirs', 'Water']), (16, ['Ocean'])):
+    def test_the_liquids_of_the_other_levels(self):
+        for number, kinds in ((2, ['Seas']), (3, ['Seas']), (5, ['Seas', 'Water']), (7, ['Seas', 'Water']), (9, ['Seas']), (14, ['Seas', 'Rain']), (11, ['Ocean', 'Sheets', 'Water']), (12, ['Sheets', 'Reservoirs', 'Water']), (16, ['Ocean'])):
             _level, settings, pictures = self.settings(number)
             made = effects.made(settings)
             self.assertEqual([type(m).__name__ for m in made], kinds)
-            for effect in made:
+            for effect in made[:3 if number != 14 else 1]:
                 frame = effect.frame((400.0, 400.0, 240.0), (1.0, 0.0, 0.0))
-                self.assertLessEqual({run[0] for run in frame['runs']}, pictures.keys())
+                self.assertLessEqual({run[0] for run in frame['runs']} - {None}, pictures.keys())
                 self.assertTrue(np.isfinite(frame['positions']).all() and len(frame['positions']) == len(frame['uvs']) == len(frame['colours']))
 
     def test_the_rain_of_batalia(self):
         level, settings, _pictures = self.settings(8)
         self.assertIsNone(settings['water'])
         self.assertEqual((settings['rain']['streaks'], settings['rain']['splashes']), ([0, 1], list(range(2, 12))))
-        falls, rain = effects.made(settings, level)
+        sea, falls, rain = effects.made(settings, level)
+        self.assertEqual(len(sea.frame((0.0, 0.0, 50.0), (1.0, 0.0, 0.0))['positions']), 2940 * 3 * 3)
         self.assertEqual(len(falls.frame((285.0, 237.0, 27.0), None)['positions']), 9138 + 6675)
         rain.step(1, (143.9, 197.4, 40.6), (0.99, -0.09, -0.1))
         self.assertGreater(len(rain.drops['far']), 300)

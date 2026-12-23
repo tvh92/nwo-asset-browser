@@ -295,6 +295,73 @@ class Sheets:
         return dict(positions=self.positions, uvs=np.concatenate(uvs).astype(np.float32), colours=self.colours, runs=runs, particles=None)
 
 
+def over(shares):
+    """The alphas with which layers drawn over each other come to ``shares`` (layers, n) of the whole."""
+    rest = 1 - np.cumsum(shares[::-1], 0)[::-1] + shares
+    return np.where(rest > 1e-9, shares / np.maximum(rest, 1e-9), 1.0)
+
+
+class Seas:
+    """Seas, lava and lava falls: still surfaces whose texture turns into the next of a row, and that fade to a colour with depth.
+    ``settings``: [dict(vertices (n, 3) of triangles, uvs [(n, 2)], colours (n, 4), frames: texture keys, ticks: how long one lasts, fixed: how
+    much of what lies behind it each of its layers covers, one a ``uvs``, speeds: what a tick adds to each layer's v, fog: None or
+    dict(colour, near, far, near_keep, far_keep), bob: how far it rises and sinks, hides: [(3 axes and a place)] of boxes: it is not
+    drawn while the camera is in one)].
+
+    The game mixes the two textures first; here each is drawn over the other, with alphas that come to the same."""
+
+    def __init__(self, settings):
+        self.time, self.parts = 0, []
+        for one in settings:
+            vertices, count = one['vertices'], len(one['vertices'])
+            layers = [(uvs, fixed, speed) for uvs, fixed, speed in zip(one['uvs'], one['fixed'], one['speeds'])]
+            passes = 3 if one['fog'] else 2
+            uvs = np.concatenate([uv for uv, *_ in layers for _ in range(passes)]).astype(np.float32)
+            colours = np.concatenate([one['colours']] * passes * len(layers))
+            colours[:, 3] = 0
+            if one['fog']:
+                for k in range(len(layers)):
+                    colours[(3 * k + 2) * count:(3 * k + 3) * count, :3] = one['fog']['colour']
+            positions = np.concatenate([vertices] * passes * len(layers))[:, _ORDER].astype(np.float32)
+            self.parts.append((one, layers, passes, count, positions, uvs, colours))
+
+    def step(self, ticks, _eye, _forward):
+        self.time += ticks
+
+    def frame(self, eye, forward):
+        out, runs, first = [], [], 0
+        for one, layers, passes, count, positions, uvs, colours in self.parts:
+            if any(np.abs(np.linalg.solve(np.transpose(box[:3]), np.subtract(eye, box[3]))).max() <= 1 for box in one['hides']):
+                continue
+            step, share = divmod(self.time, one['ticks'])
+            share, frames = share / one['ticks'], one['frames']
+            pair = [frames[step % len(frames)], frames[(step + 1) % len(frames)]]
+            clear = np.ones(1)
+            if one['fog']:
+                fog = one['fog']
+                depth = (one['vertices'] - np.asarray(eye, np.float64)) @ np.asarray(forward, np.float64)
+                clear = fog['near_keep'] + (fog['far_keep'] - fog['near_keep']) * np.clip((depth - fog['near']) / (fog['far'] - fog['near']), 0, 1)
+            positions, uvs, colours = positions.copy(), uvs.copy(), colours.copy()
+            if one['bob']:
+                positions[:, _ORDER.index(2)] += math.sin(self.time % 360 * 0.017444444 - 3.14) * one['bob']
+            for k, (_uvs, fixed, speed) in enumerate(layers):
+                shares = [fixed * (1 - share) * clear, fixed * share * clear, fixed * (1 - clear)][:passes]
+                at = k * passes * count
+                uvs[at:at + passes * count, 1] += self.time * speed % 1.0
+                keep = 0 if fixed > 0.75 else NO_DEPTH   # weaker ones are drawn with a test that their vertices' alpha of 0 fails
+                keep = 0 if k or one['solid'] else keep
+                for i, alpha in enumerate(over(np.array(shares))):
+                    colours[at + i * count:at + (i + 1) * count, 3] = np.round(alpha * 128)
+                    if alpha.max() > 0:
+                        runs.append(((*pair, None)[i], 0x44, (0, 0), keep, first + at + i * count, count))
+            first += len(positions)
+            out.append((positions, uvs, colours))
+        if not out:
+            return surface(np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 4), np.uint8), [])
+        positions, uvs, colours = (np.concatenate(a) if len(out) > 1 else a[0] for a in zip(*out))
+        return dict(positions=positions, uvs=uvs, colours=colours, runs=runs, particles=None)
+
+
 class Reservoirs:
     """Bodies of water that glow and dim. ``settings``: ``texture``, ``blend``, ``colours`` (2, 4), ``turn``: radians a tick, and
     ``places``: [(vertices of strips of four (n, 3))]."""
@@ -571,7 +638,7 @@ class Rain:
                     runs=[], particles=particles)
 
 
-SURFACES = (('ocean', Ocean), ('strips', Strips), ('sheets', Sheets), ('reservoirs', Reservoirs))
+SURFACES = (('ocean', Ocean), ('seas', Seas), ('strips', Strips), ('sheets', Sheets), ('reservoirs', Reservoirs))
 
 
 def made(settings, level=None):

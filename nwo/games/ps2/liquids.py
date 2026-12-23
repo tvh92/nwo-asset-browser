@@ -1,11 +1,12 @@
 """What the liquids and the weather of Ratchet & Clank's levels are made of, read from the disc without running the game: the
-settings of the pools and the rain that ``effects`` draws.
+settings of the water, lava and rain that ``effects`` draws.
 
 A level's program holds the tables of its liquids in its data, and its code sets the rest when the level starts. The places of
 the tables and the numbers the code sets follow Lombyte's decompilation of this very disc
 (https://github.com/lombyte-project/Lombyte, GPL-3.0: ``src/overlays/`` and ``config/us/levels/functions.tsv``); the comments
-name its files. They fit one build only, so ``Program`` checks a level's program against ``BUILDS`` first. Where a table's rows are
-filled in by the objects a level places, those are read from its gameplay file.
+name its files. The seas also follow OpenRAC (https://github.com/OpenRAC/OpenRAC, GPL-3.0-or-later). The tables fit one build
+only, so ``Program`` checks a level's program against ``BUILDS`` first. Where a table's rows are filled in by the objects a level
+places, those are read from its gameplay file.
 
 Everything is in the games' axes (Z up).
 """
@@ -21,8 +22,8 @@ import numpy as np
 from nwo.games.ps2 import effects, gs, world
 
 # {level: the CRC-32 of its program} on the disc of Ratchet & Clank (USA), SCUS-971.99.
-BUILDS = {1: 0x52C1916A, 5: 0xFC6103B6, 7: 0x481229D5, 8: 0x15FBA582, 11: 0xEC566235, 12: 0x4DD2876F, 13: 0x6BF0BEB8,
-          14: 0x07362F9E, 16: 0x9D461233}
+BUILDS = {1: 0x52C1916A, 2: 0x80E4B768, 3: 0xA432B0B6, 5: 0xFC6103B6, 7: 0x481229D5, 8: 0x15FBA582, 9: 0xD32291F2,
+          11: 0xEC566235, 12: 0x4DD2876F, 13: 0x6BF0BEB8, 14: 0x07362F9E, 16: 0x9D461233}
 EFFECT_TABLE, EFFECT_BANK = 0x58, 0x68   # core index: the effect textures and where their pictures start in the core
 PARTICLE_LISTS, HEIGHT_MAP = 0x6C, 0xA4  # core index: the pictures each kind of particle takes; the height map for the weather
 PVARS, PVAR_DATA, PVAR_INDEX = 0x54, 0x58, 0x58          # the gameplay file's object settings, and which of them an object has
@@ -80,6 +81,14 @@ class Pictures:
         key = f'{picture.shape[1]}x{picture.shape[0]}_{hashlib.md5(picture.tobytes()).hexdigest()[:16]}'
         self.named.setdefault(key, picture)
         return key
+
+    def frame(self, number):
+        """The same for a picture the program mixes with the next one itself: it takes the colours in their stored order, where
+        the console's own drawing swaps some, and nothing of it is see-through."""
+        width, height, pixels, palette = self.stored(number)
+        picture = np.frombuffer(palette, np.uint8).reshape(256, 4)[np.frombuffer(pixels, np.uint8)].reshape(height, width, 4).copy()
+        picture[..., 3] = 255
+        return self.name(picture)
 
     def __call__(self, number):
         if number not in self.known:
@@ -385,6 +394,97 @@ def ocean(program, placed, pictures):
                 waves=[(pictures(kind + 0x28 + k), speeds[k], drifts[k]) for k in range(2)])
 
 
+# -- seas and lava ------------------------------------------------------------------------------------------
+
+# The liquid grids: OpenRAC's docs/engine/systems/WORLD_ANIMATION.md, section 4, and port/game/rac1-pal/hand/level_liquid_grid.c
+# (GPL-3.0-or-later), with Lombyte's shared/rendering/build_interpolated_dma_packet.c and draw_textured_grid.c. A block is
+# BLOCK x BLOCK cells, drawn as one strip of ZIGZAG vertices. Per level: where the strips' order is (the blocks' texture places
+# follow it), and per grid its record, what the texture places are scaled by, and its fixed blend factor.
+GRID, BLOCK, ZIGZAG, ORDER = '4f2f2HI4f4B2IH2B', 7, 124, 0x100
+GRIDS = {2: (0x1CB400, [(at, 1 / 6, 0x80) for at in (0x1F3C00, 0x1F3CD0, 0x1F3D30, 0x1F3D90, 0x1F3DD0, 0x1F3E10, 0x1F3C60)]),   # l02 ocean_aridia.c
+         3: (0x1CAF00, [(0x1DC1A0, 2 / 3, 0x20)]),                          # shared/mobys/moby_draw_callback_update.c, class 994
+         5: (0x1CB280, [(0x211B20, 1.0, 0x80)]),                            # l05/mobys/ocean_rilgar.c, class 879
+         7: (0x1CAE80, [(0x208560, 2 / 3, 0x80), (0x1D3400, 2 / 3, 0x80)]), # l07/mobys/ocean_umbris.c, 1018, and moby_draw_registration_update.c, 460
+         8: (0x1CB600, [(0x1D7060, 2 / 3, 0x80)]),                          # l08/mobys/water_surface.c, 327
+         9: (0x1CAF80, [(0x1FC740, 1.0, 0x80)]),                            # l09/draw_level09_textured_surfaces.c, 317
+         14: (0x1CB500, [(0x1E9C60, 2 / 3, 0x40)])}                         # l14/mobys/audio_stream_callback_keeper.c, 1260
+HIDDEN = {5: (879, 8), 7: (1018, 1)}     # the class whose first settings name boxes; from inside one the level's first grid is not drawn
+BOBS = {5: (59.5, 0.25)}                 # ocean_rilgar.c: its middle height and how far it goes from there
+ARIDIA = dict(near=0.0, far=260080 / world.UNITS, near_keep=1.0, far_keep=0.0, colour=(15, 15, 25))   # ocean_aridia.c's own fog
+BOXES = 0x60                             # the gameplay file's boxes
+FALLS, PIECES = (0x1F3080, 0x6C), (0x1F63C0, 10)   # Gaspar's lava falls and pieces of lava between the grid's
+
+
+def grid(program, pictures, at, scale, fixed, order, places):
+    """One of ``effects.Seas``'s settings."""
+    (x, y, z, _reach, wide, deep, columns, rows, _packet, near, far, near_keep, far_keep, *colour, ticks, colours, shown, first, count,
+     _fixed) = program.words(at, GRID)
+    across, down = -(-columns // BLOCK), -(-rows // BLOCK)
+    block = np.flatnonzero(program.array(shown, 'u1', across * down))
+    tint = program.array(colours, 'u1', across * down * 0x200).reshape(-1, 0x200)[block, 0x10:].reshape(len(block), ZIGZAG, 4)
+    row, column = np.divmod(order // 8, BLOCK + 1)
+    vertices = np.empty((len(block), ZIGZAG, 3))
+    vertices[..., 0] = x + ((block % across)[:, None] * BLOCK + column) * wide
+    vertices[..., 1] = y + ((block // across)[:, None] * BLOCK + row) * deep
+    vertices[..., 2] = z
+    triangles = effects.strips([ZIGZAG])
+    corners = order[triangles].reshape(-1, 3)
+    triangles = triangles.reshape(-1, 3)[(corners != np.roll(corners, 1, 1)).all(1)].ravel()   # without those that only lead on
+    fog = dict(colour=tuple(colour), near=near / world.UNITS, far=far / world.UNITS, near_keep=near_keep / 255, far_keep=far_keep / 255)
+    return dict(vertices=vertices[:, triangles].reshape(-1, 3), uvs=[np.tile(places[triangles] * scale, (len(block), 1))],
+                colours=tint[:, triangles].reshape(-1, 4), frames=[pictures.frame(first + k) for k in range(count)], ticks=ticks,
+                fixed=[fixed / 0x80], speeds=[0.0], fog=fog, bob=0.0, hides=[], solid=False)
+
+
+def _gaspar(program, pictures, lava):
+    """The lava falls of Gaspar, and the pieces of lava beside the grid."""
+    falls, (at, count) = [], FALLS
+    for i in range(count):
+        points, uvs, _none, strips, *starts = program.words(at + i * 0x40 + 0x10, '4I16h')
+        total = starts[strips]
+        falls.append((program.array(points, '<f4', total * 3).reshape(-1, 3), program.array(uvs, '<f4', total * 2).reshape(-1, 2),
+                      np.diff(starts[:strips + 1]).tolist()))
+    counts = [n for *_, sizes in falls for n in sizes]
+    order, place = effects.strips(counts), np.concatenate([np.arange(n) for n in counts])
+    tint = (place * 0x89 & 0xF) * 0x20200 + 0x80787070
+    points, uvs = (np.concatenate([fall[k] for fall in falls])[order] for k in (0, 1))
+    found = [dict(lava, vertices=points, uvs=[uvs, uvs + (0, 0.5)], colours=tint.astype('<u4').view('u1').reshape(-1, 4)[order],
+                  frames=lava['frames'], ticks=20, fixed=[1.0, 0x60 / 0x80], speeds=[-1 / 2048, -2 / 2048], fog=None, solid=True)]
+    points, uvs, counts, (at, count) = [], [], [], PIECES
+    for i in range(count):
+        where, places, _none, size = program.words(at + i * 0x20 + 0x10, '4I')
+        points.append(program.array(where, '<f4', size * 3).reshape(-1, 3))
+        uvs.append(program.array(places, '<f4', size * 2).reshape(-1, 2) * 0.5)
+        counts.append(size)
+    order = effects.strips(counts)
+    found.append(dict(lava, vertices=np.concatenate(points)[order], uvs=[np.concatenate(uvs)[order]],
+                      colours=np.tile(np.array([0x8E, 0x7C, 0x75, 0], np.uint8), (len(order), 1))))
+    return found
+
+
+def seas(program, gameplay, placed, pictures):
+    """``effects.Seas``'s settings of a level, or None."""
+    number = program.level.number
+    if number not in GRIDS:
+        return None
+    at, records = GRIDS[number]
+    order, places = program.array(at, '<u2', ZIGZAG), program.array(at + ORDER + 16, '<f4', ZIGZAG * 2).reshape(-1, 2)
+    found = [grid(program, pictures, *record, order, places) for record in records]
+    if number in HIDDEN:
+        owner, count = HIDDEN[number]
+        boxes = world._table(gameplay, BOXES, 0x80)
+        for thing in placed:
+            if thing['number'] == owner:
+                named = struct.unpack_from(f'<{count}i', thing['settings'])
+                found[0]['hides'] = [np.frombuffer(boxes[k].tobytes(), '<f4', 16).reshape(4, 4)[:, :3].astype(float) for k in named if k >= 0]
+    if number in BOBS:
+        middle, found[0]['bob'] = BOBS[number]
+        found[0]['vertices'][:, 2] = middle
+    if number == 2:
+        found = [dict(one, fog=ARIDIA) for one in found]
+    return found + (_gaspar(program, pictures, found[0]) if number == 9 else [])
+
+
 # -- rain --------------------------------------------------------------------------------------------------
 
 RAIN, SNOWS = 1400, (12,)     # the class that makes the weather, and the level where it makes snow
@@ -417,8 +517,9 @@ def rain(level, placed):
 # -- a level -----------------------------------------------------------------------------------------------
 
 # {level: the drawing functions of what ``settings`` gives besides pools and rain}: a recording leaves them out.
-DRAWN = {1: (0x2F60F8, 0x2F6150, 0x2FEB28, 0x309BF8), 8: (0x2F0DC8, 0x309030), 11: (0x30A908, 0x31DB50, 0x31E930), 12: (0x2ECAC0, 0x30BE68),
-         16: (0x2DE3C0,)}
+DRAWN = {1: (0x2F60F8, 0x2F6150, 0x2FEB28, 0x309BF8), 2: (0x2EA048,), 3: (0x2DC990,), 5: (0x316070,), 7: (0x2F8038, 0x30D420),
+         8: (0x2DA0D0, 0x2F0DC8, 0x309030), 9: (0x2EF750,), 11: (0x30A908, 0x31DB50, 0x31E930), 12: (0x2ECAC0, 0x30BE68),
+         14: (0x303350,), 16: (0x2DE3C0,)}
 
 
 def drawn(level):
@@ -435,7 +536,8 @@ def supported(level):
 def settings(level, sun):
     """({'water': ..., 'rain': ..., one of ``effects.SURFACES``: ...}, {name: RGBA picture}) for ``effects.made``."""
     program, pictures = Program(level), Pictures(level)
-    placed = objects(level.gameplay())
+    gameplay = level.gameplay()
+    placed = objects(gameplay)
     return dict(water=pools(program, placed, pictures, sun), rain=rain(level, placed), strips=strips(program, pictures),
                 sheets=sheets(program, pictures), reservoirs=reservoirs(program, placed, pictures),
-                ocean=ocean(program, placed, pictures)), pictures.named
+                ocean=ocean(program, placed, pictures), seas=seas(program, gameplay, placed, pictures)), pictures.named

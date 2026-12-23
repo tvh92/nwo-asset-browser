@@ -139,16 +139,14 @@ class DiscTests(unittest.TestCase):
             self.skipTest('RAC1_ISO is not set')
 
     def test_aridia_runs(self):
-        """A few frames of the third level: Ratchet stands, its water lies flat and its emitters work."""
+        """A few frames of the third level: Ratchet stands and its emitters work; its swamp, which is drawn from the disc, is left out."""
         messages = []
         with mock.patch.multiple(live, SETTLE=1, BLENDED=2, FRAMES=4):
             live.record(ISO, 2, messages.append)
         self.assertEqual(messages[-1][0], 'done', messages[-1][:2])
         last = messages[-1][1][-1]
-        widest = max((last['positions'][first:first + count] for *_state, first, count in last['runs']),
-                     key=lambda p: np.ptp(p, axis=0).max())
-        self.assertGreater(np.ptp(widest, axis=0).max(), 50)
-        self.assertLess(np.ptp(widest[:, 1]), 1)
+        self.assertGreater(len(last['runs']), 0)
+        self.assertLess(max(np.ptp(last['positions'][first:first + count], axis=0).max() for *_state, first, count in last['runs']), 50)
         self.assertGreater(len(last['particles']['kind']), 100)
         self.assertTrue({run[0] for run in last['runs'] if run[0]} <= {k for m in messages if m[0] == 'frame' for k in m[2]})
 
