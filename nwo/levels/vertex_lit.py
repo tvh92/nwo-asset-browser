@@ -35,16 +35,16 @@ SOLID = 0.75
 # line from the camera to the object, and the layer fades out between 8 and 24 units. The console pulls it a hair nearer;
 # the share here, 0.2%, is this viewer's.
 METAL = """
-uniform int uMetal; uniform vec4 uSphere;   // the object's centre and radius, in the model's space
+uniform int uMetal; uniform vec4 uMetalSphere;   // the object's centre and radius, in the model's space
 void metal(vec3 n, vec4 view) {
     float size = length(aInst0.xyz);
-    vec3 at = (gl_ModelViewMatrix * vec4(uSphere.x * aInst0.xyz + uSphere.y * aInst1.xyz + uSphere.z * aInst2.xyz + aInst3.xyz, 1.0)).xyz;
+    vec3 at = (gl_ModelViewMatrix * vec4(uMetalSphere.x * aInst0.xyz + uMetalSphere.y * aInst1.xyz + uMetalSphere.z * aInst2.xyz + aInst3.xyz, 1.0)).xyz;
     vec3 c = mat3(gl_ModelViewMatrix) * (n.x * aInst0.xyz + n.y * aInst1.xyz + n.z * aInst2.xyz) / size;
     vec3 d = normalize(at) * vec3(1.0, -1.0, -1.0);   // the console's view: right, down, forward
     c *= vec3(1.0, -1.0, -1.0);
     c = vec3(c.x, d.z * c.y - d.y * c.z, d.y * c.y + d.z * c.z);
     vUV = vec2(d.z * c.x - d.x * c.z, c.y) * 0.5 + 0.5;
-    vColour.a *= clamp((24.0 + at.z + uSphere.w * size) / 16.0, 0.0, 1.0);
+    vColour.a *= clamp((24.0 + at.z + uMetalSphere.w * size) / 16.0, 0.0, 1.0);
     vec4 nearer = gl_ProjectionMatrix * vec4(view.xyz * 0.998, 1.0);
     gl_Position.z = nearer.z / nearer.w * gl_Position.w;
 }
@@ -178,7 +178,7 @@ uniform sampler2D uTex; uniform int uHasTex;
 void main() { gl_FragColor = uHasTex != 0 ? texture2D(uTex, vUV) * vColour : vColour; }
 """
 UNIFORMS = ("uTex", "uRows", "uVertices", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange",
-            "uFogReciprocal", "uFogPlanes", "uBlend", "uLights", "uSlide", "uMetal", "uSphere", *level_motion.UNIFORMS,
+            "uFogReciprocal", "uFogPlanes", "uBlend", "uLights", "uSlide", "uMetal", "uMetalSphere", *level_motion.UNIFORMS,
             *(f"{name}[{i}]" for name in ("uLightAt", "uLightColour") for i in range(8)))
 SECOND_UNIFORMS = ("uSecond", "uSecondSlide", "uSecondTex", "uSecondColour", "uSecondShare")
 SECOND_UNIT = 3
@@ -336,7 +336,7 @@ def draw_level(view):
                     sh.glUniform1i(u["uVertices"], light["vertices"])
                     level_motion.bind(view, u, model)
                 if flags.get("metal"):
-                    sh.glUniform4f(u["uSphere"], *model.get("metal_sphere") or (0.0, 0.0, 0.0, 0.0))
+                    sh.glUniform4f(u["uMetalSphere"], *model.get("metal_sphere") or (0.0, 0.0, 0.0, 0.0))
                 view._draw_span(model, span, instances)
     finally:
         end_blend(view)
