@@ -9,7 +9,9 @@ A material's ``vertex_lit`` entry and a sky shell name their ``blend`` mode, 0 a
 
 A model's colours lie in one RGBA8 texture, row after row of instances: the instance's number rides in the unused fourth
 number of its first matrix row (nwo.games.ps2.scene) and the vertex's is gl_VertexID. The functions take the
-``LevelViewport``; the world is its loader's dict(fog, background, sky).
+``LevelViewport``; the world is its loader's dict(fog, background, sky). A sky shell may name ``turn``, (the clock in seconds,
+the direction the camera looks in, Y up) -> the (3, 3) turn of its row vectors, and a sky ``stars``, dict(before: the shell they
+are drawn before, at: the clock -> what ``star_quads`` takes). Only these and sliding textures keep a sky redrawing.
 
 The point lights a level's code makes (nwo.levels.live_effects) are added per vertex as the games light their terrain; their ties,
 shrubs and mobys take one merged light an object instead, so those differ a little. Moving models: nwo.levels.level_motion.
@@ -264,20 +266,50 @@ def sky_record(view, sky):
                 view._gl.glTexParameteri(view.GL_TEXTURE_2D, parameter, GL_REPEAT)
             view._gl.glBindTexture(view.GL_TEXTURE_2D, 0)
         textures.append(name)
-    shells = []
-    for shell in sky["shells"]:
+    shells, stars = [], sky.get("stars")
+    for i, shell in enumerate(sky["shells"]):
+        if stars and i == stars["before"]:
+            shells.append(dict(stars=stars["at"], fog=None))
         if len(shell["positions"]):
             shells.append(dict({k: np.ascontiguousarray(shell[k], np.float32) for k in ("positions", "uvs", "colours")},
                                faces=[(textures[t] if t is not None else 0, np.ascontiguousarray(tris, np.uint32))
                                       for t, tris in shell["faces"].items()],
-                               slide=shell.get("slide"), blend=shell.get("blend", 0), fog=shell.get("fog"),
+                               slide=shell.get("slide"), turn=shell.get("turn"), blend=shell.get("blend", 0), fog=shell.get("fog"),
                                radius=float(np.linalg.norm(shell["positions"], axis=1).max())))
-    return dict(textures=textures, shells=shells)
+    return dict(textures=textures, shells=shells, seen=0.0, laps=0)
+
+
+def sky_seconds(view, record):
+    """The level clock without its return to 0, so that nothing in the sky jumps there. A clock set back by hand starts over."""
+    now = view.game_time()
+    if now < record["seen"]:
+        if not view.animate_time:
+            record["laps"] = 0
+        elif record["seen"] - now > view.TIME_PERIOD / 2:
+            record["laps"] += 1
+    record["seen"] = now
+    return now + record["laps"] * view.TIME_PERIOD
+
+
+def star_quads(stars, textures, right, up):
+    """A shell of ``stars``, dict(positions (n, 3), half (n,) half diagonals, angles (n,), colours (n, 4), textures (n,) numbers in
+    the sky's ``textures``): squares facing the view, whose ``right`` and ``up`` are Y up like the positions."""
+    import numpy as np
+    cos, sin = np.cos(stars["angles"])[:, None], np.sin(stars["angles"])[:, None]
+    half, right, down = stars["half"][:, None], np.asarray(right), -np.asarray(up)
+    a, b = half * (cos * right + sin * down), half * (cos * down - sin * right)
+    places = stars["positions"]
+    corners = np.stack([places + a, places + b, places - b, places - a], 1).reshape(-1, 3)
+    tris = np.arange(len(places))[:, None] * 4 + (0, 1, 2, 1, 2, 3)
+    return dict(positions=np.ascontiguousarray(corners, np.float32), uvs=np.tile(np.float32([(0, 0), (1, 0), (0, 1), (1, 1)]), (len(places), 1)),
+                colours=np.ascontiguousarray(np.repeat(stars["colours"], 4, 0), np.float32),
+                faces=[(textures[t], np.ascontiguousarray(tris[stars["textures"] == t], np.uint32)) for t in np.unique(stars["textures"])],
+                slide=None, turn=None, blend=1, fog=None, radius=float(np.linalg.norm(corners, axis=1).max()))
 
 
 def draw_sky(view):
-    """The world's sky around the camera: rotation only, no depth, before everything else."""
-    from nwo.levels.viewport import BASIS, view_matrix
+    """The world's sky around the camera: no depth, before everything else."""
+    from nwo.levels.viewport import BASIS, look_vectors, view_matrix
     from nwo.viewer.hig_effects import end_blend, set_blend
     if view._world_sky is None:
         view._world_sky = sky_record(view, view.world["sky"])
@@ -302,17 +334,25 @@ def draw_sky(view):
     for name in arrays:
         gl.glEnableClientState(name)
     gl.glColorPointer.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.c_int, ctypes.c_void_p]
-    middle = math.sqrt(view._near * view._far)
+    middle, record = math.sqrt(view._near * view._far), view._world_sky
+    forward, right, up = ((x, z, -y) for x, y, z in look_vectors(view._yaw, view._pitch))   # Y up, as BASIS has it
+    moving = any(shell.get("stars") or shell["turn"] for shell in record["shells"])
+    seconds = sky_seconds(view, record) if moving else 0.0
     try:
-        for shell in view._world_sky["shells"]:
+        for shell in record["shells"]:
             if shell["fog"] and not view.fog_enabled:
                 continue
+            if shell.get("stars"):
+                shell = star_quads(shell["stars"](seconds), record["textures"], right, up)
             if not set_blend(view, shell["blend"], straight=True):
                 continue
             gl.glPushMatrix()
             gl.glLoadMatrixf((ctypes.c_float * 16)(*view_matrix((0.0, 0.0, 0.0), view._yaw, view._pitch)))
             gl.glMultMatrixf((ctypes.c_float * 16)(*BASIS))
             gl.glScalef(*(middle / max(shell["radius"], 1e-6),) * 3)   # only a vertex's direction matters
+            if shell["turn"]:
+                (a, b, c), (d, e, f), (g, h, i) = shell["turn"](seconds, forward).tolist()
+                gl.glMultMatrixf((ctypes.c_float * 16)(a, b, c, 0, d, e, f, 0, g, h, i, 0, 0, 0, 0, 1))
             gl.glVertexPointer(3, view.GL_FLOAT, 0, pointer(shell["positions"]))
             gl.glTexCoordPointer(2, view.GL_FLOAT, 0, pointer(shell["uvs"]))
             gl.glColorPointer(4, view.GL_FLOAT, 0, pointer(shell["colours"]))
