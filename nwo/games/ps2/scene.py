@@ -6,7 +6,8 @@ for a game whose level programs run (``live``), ('effects', ...): what the runni
 browser's own entry of the class (``Ps2Source``), so a picked one opens in the Model tab. Terrain has no entry there.
 
 ``instance_colours`` of a model's geometry holds a colour per instance and vertex as the game lights it (``world``); the
-fourth number of an instance matrix's first row, which no shader reads as part of the matrix, is the instance's number.
+fourth number of an instance matrix's first row, which no shader reads as part of the matrix, is the instance's number, and
+that of its last row says how it sways (``nwo.levels.sway``).
 """
 from __future__ import annotations
 
@@ -18,12 +19,15 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import anim, effects, hooks, level as level_mod, liquids, live, moby, static, world
+from nwo.games.ps2 import effects, hooks, level as level_mod, liquids, live, moby, moby_motion, scenery, static, world
 from nwo.games.ps2.mesh import AXES, oriented
+from nwo.levels.level_motion import Motion
 
 PREFIX = 'levels/'
 EFFECT_ZONES = ('effects', 'particles', 'point_lights', 'mobys_spawned')   # nwo.levels.live_effects.ZONES
+METAL = ('chrome', 'glass')   # the names of the metal layers' maps
 SPAWNED = '#spawned'   # nwo.levels.live_effects.SPAWNED
+LEAN = 0.13            # more than the wind moves a vertex, as a share of the model's size
 LIVES = 512            # created objects of a class whose light is told apart
 SOLID = 0.75   # the games' alpha test: texels from 0x60 on write depth, the others only blend
 WRAP, CLAMP = 1, 3   # a texture's sampler address modes (viewport.GL_ADDRESS)
@@ -93,43 +97,70 @@ def groups(rows):
     return rows, flips, {(bool(flip), ()): _packed(rows[flips == flip]) for flip in np.unique(flips)}
 
 
-def _first_pose(parts, asset, game):
-    """The parts in the first frame of the class's first sequence, as (positions, unit normals) replaced; unchanged for a
-    class without one. A bind pose has its arms spread, which no placed character shows."""
-    skeleton = moby.skeleton(asset.blob, game)
-    offsets = anim.sequence_offsets(asset.blob) if skeleton else []
-    if not offsets:
-        return parts
-    sequence = anim.read(asset.blob, offsets[0][1], len(skeleton['joints']), game, skeleton['inherits'])
-    rig = anim.rig(skeleton, anim.own_joints(sequence, skeleton['joints']))
-    _fps, q, t, s = anim.pose(sequence, rig)
-    skin = anim.worlds(q[:1], t[:1], s[:1], [j['parent'] for j in rig['joints']])[0] @ rig['inverse_binds']
-    if not np.isfinite(skin).all():
-        raise ValueError('its first pose is not finite')
-    out = []
-    for part in parts:
-        if rig['helpers']:
-            part = hooks._onto_scale_joints(part, rig['helpers'])
-        blend = np.einsum('vk,vkij->vij', part['weights'] / 256.0, skin[part['joints']])
-        out.append(dict(part, positions=np.einsum('vij,vj->vi', blend[:, :3, :3], part['positions']) + blend[:, :3, 3],
-                        normals=np.einsum('vij,vj->vi', blend[:, :3, :3], part['normals'])))
-    return out
-
-
-def moby_parts(asset, game):
-    """(the parts a moby is drawn with, notes): its body, else its bangles, else its metal layer, as the Model tab's first
-    look, in its first pose."""
+def moby_look(asset, game, **choice):
+    """(``moby_motion.Pose``, notes) of the parts a moby is drawn with: its body, else its bangles, and its metal layer. A
+    body's bangles are off: the games start a moby with none of their bits set. ``choice``: what ``moby_motion.pose`` picks
+    the sequence by. A bind pose has its arms spread, which no placed character shows, so only a class without a sequence is
+    left in it."""
     parts, _notes = moby.parts(asset.blob, game, asset.packets)
-    for role in ('body', 'bangle', 'metal'):
-        chosen = [p for p in parts if p['role'] == role]
-        if chosen:
-            break
-    else:
+    chosen = [p for p in parts if p['role'] == 'body'] or [p for p in parts if p['role'] == 'bangle']
+    chosen += [p for p in parts if p['role'] == 'metal']
+    if not chosen:
         raise ValueError('the class has no mesh')
     try:
-        return _first_pose(chosen, asset, game), []
+        return moby_motion.pose(chosen, asset.blob, game, **choice), []
     except _ERRORS as error:
-        return chosen, [f'shown in its bind pose: {error}']
+        return moby_motion.Pose(chosen), [f'shown in its bind pose: {error}']
+
+
+def unit_normals(parts):
+    """(V, 3) unit normals of parts in the games' axes, as ``world.lit_moby`` takes them."""
+    normals = np.concatenate([p['normals'] for p in parts])[:, np.argsort(AXES)]
+    return normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+
+
+def metal_mask(parts):
+    """(V,): which vertices of parts belong to a metal layer."""
+    return np.concatenate([np.full(len(p['positions']), p['role'] == 'metal') for p in parts])
+
+
+def moving(look, instances):
+    """The geometry entries that make every instance of a model play its ``Pose``'s clip, from its start as the games do."""
+    part = {k: np.concatenate([p[k] for p in look.bind]) for k in ('positions', 'normals', 'joints', 'weights')}
+    motion = Motion(part, instances, look.clip.shape[1])
+    motion.clip('clip', look.clip, look.rate)
+    for i in range(instances):
+        motion.play(i, 'clip')
+    low, high = motion.bounds()
+    return dict(motion=motion.packed(), bounds=(low.tolist(), high.tolist()),
+                radius=float(np.linalg.norm(np.maximum(np.abs(low), np.abs(high)))))
+
+
+def layered(part, namer, slides):
+    """(the geometry of a tie whose packets add a ``static.Layer``, {material path: (its slot, the layer)}). Triangles with
+    a layer get a material of their own: the first pass's path, then what the layer adds. ``slides``: the matrices that move."""
+    faces, found = {}, {}
+    for (slot, layer), tris in part['layered']['faces'].items():
+        if layer:
+            layer = layer._replace(slide=layer.slide if layer.slide in slides else 0,
+                                   own_slide=layer.own_slide if layer.own_slide in slides else 0)
+            if layer.slot is None and not layer.own_slide:
+                layer = None   # a matrix nothing moves
+        faces.setdefault((slot, layer), []).extend(tris)
+
+    def named(key):
+        slot, layer = key
+        info = namer(slot)
+        if layer is None:
+            return info
+        second = '' if layer.slot is None else namer(layer.slot)['path'].removeprefix('materials/')
+        path = f'{info["path"]}#{second}:' + ':'.join(map(str, (*layer.colour, *layer[1:2], *layer[3:])))
+        found[path] = slot, layer
+        return dict(path=path, name=info['name'] + '_second')
+    shape = geometry([dict(part, faces=faces)], named)
+    if any(layer.slot is not None for _slot, layer in found.values()):
+        shape['raw_vectors'], shape['static_vector_eligible'] = _packed(part['layered']['vectors']), True   # to the shader
+    return shape, found
 
 
 # -- the loader ------------------------------------------------------------------------------------------
@@ -140,6 +171,8 @@ class _Loader:
         self.zone_filter, self.started = zone_filter, time.perf_counter()
         self.world = world.World(source.level(number))
         self.game, self.sets = source.game, self.world.sets
+        self.slides = scenery.slides(self.world.gameplay, self.game, number)
+        self.swaying = set()   # paths of the models the wind moves, shared with the viewer's world
         self.models, self.materials, self.cache, self.points = 0, set(), {}, []
         self.liquid, self.rain = 0, False   # triangles of the computed liquids; whether it rains
         self.entries = {}   # (kind, class table row) -> (model entry, the reference of this level's copy)
@@ -168,16 +201,18 @@ class _Loader:
                 found[number] = self.entries[kind, at]
         return found
 
-    def post_materials(self, shape, clamped=None):
-        """The material entries of a geometry that were not posted yet. ``clamped``: {material path: (S, T)}."""
+    def post_materials(self, shape, clamped=None, layers=None):
+        """The material entries of a geometry that were not posted yet. ``clamped``: {material path: (S, T)}; ``layers``:
+        {material path: (the ``static.Layer``, the second texture's path, its (S, T) or None)}."""
         todo = [m for m in shape['materials'] if m['path'] not in self.materials]
         if not todo:
             return
         self.materials.update(m['path'] for m in todo)
-        entries = hooks.material_textures(self.source, todo, self.cache)
+        plain = {m['path']: m['path'].split('#')[0] for m in todo}   # without its layer
+        entries = hooks.material_textures(self.source, [dict(m, path=plain[m['path']]) for m in todo], self.cache)
         found = {}
         for material in todo:
-            entry, info = entries[material['index']], hooks._material(self.source, material['path'])
+            entry, info = entries[material['index']], hooks._material(self.source, plain[material['path']])
             texture = entry.get('_c')
             soft = False
             if texture is not None:
@@ -185,7 +220,20 @@ class _Loader:
                     soft = bool((np.frombuffer(texture['pixels'], np.uint8)[3::4] < SOLID * 255).any())
                 modes = [CLAMP if c else WRAP for c in (clamped or {}).get(material['path'], (False, False))]
                 entry['_c'] = dict(texture, sampler=dict(address=modes))
-            entry['vertex_lit'] = dict(opaque=bool(info['opaque']), soft=soft)
+            entry['vertex_lit'] = flags = dict(opaque=bool(info['opaque']), soft=soft)
+            layer, second, wrap = (layers or {}).get(material['path'], (None, None, None))
+            if layer and layer.own_slide:
+                flags['slide'] = scenery.slide(self.slides[layer.own_slide])
+            if second:
+                modes = [CLAMP if c else WRAP for c in wrap or (False, False)]
+                entry['_second'] = dict(hooks._cached(self.source, self.cache, second), sampler=dict(address=modes))
+                flags['second'] = dict(kind=layer.kind, colour=[c / 128.0 for c in layer.colour], keep=layer.keep,
+                                       amount=layer.amount, masked=layer.masked,
+                                       slide=scenery.slide(self.slides[layer.slide]) if layer.slide else None)
+            if material['path'].rsplit('/', 1)[-1] in METAL:   # over the body, by the camera: no other lighting has it
+                entry['vertex_lit'] = dict(opaque=False, soft=True, metal=True)
+                entry['_c'] = dict(texture, sampler=dict(address=[CLAMP, CLAMP])) if texture else None
+                entry.update(shadow_only=True, no_shadow_cast=True)
             found[material['path']] = entry
         self.out.put(('materials', found))
         self.cache.clear()   # each material is posted once
@@ -220,20 +268,34 @@ class _Loader:
             try:
                 asset = self.source.asset(row['key'], reference)
                 parts, _notes, opaque = getattr(static, kind)(asset.blob, self.game)
-                namer, part = hooks._namer(self.source, asset.textures, opaque), parts[0]
-                shape, own = geometry(parts, namer), np.flatnonzero(placed.numbers == number)
+                namer, part, layers = hooks._namer(self.source, asset.textures, opaque), parts[0], {}
+                own = np.flatnonzero(placed.numbers == number)
+                if part['layered']:
+                    shape, layers = layered(part, namer, self.slides)
+                else:
+                    shape = geometry(parts, namer)
                 if part['light'] is None:
                     shape['instance_colours'] = np.full((len(own), len(part['positions']), 4), 0x80, np.uint8)
                 else:
                     shape['instance_colours'] = np.stack([world.lit_static(
                         part['light'], placed.columns[i], int(placed.select[i]), placed.colours[i], self.sets) for i in own])
-                instances = groups(world.rows(placed.columns[own]))
+                matrices, mode = world.rows(placed.columns[own]), scenery.sway_mode(kind, asset.blob, self.game)
+                if mode:
+                    matrices[:, 15] = scenery.sway_codes(kind, self.game, mode, own.tolist())
+                    self.swaying.add(row['path'])
+                    low, high = (np.array(corner) for corner in shape['bounds'])
+                    room = LEAN * shape['radius']   # its lowest point may lie below its origin, so not its height
+                    shape.update(radius=shape['radius'] + room, bounds=((low - room).tolist(), (high + room).tolist()))
+                instances = groups(matrices)
             except _ERRORS as error:
                 self.error(row['path'], error)
                 continue
             self.points.append(instances[0][:, 12:15])
             self.out.put(('model', row['path'], shape, False, [(self.zone(name), instances[2])]))
-            self.post_materials(shape, {namer(slot)['path']: wrap for slot, wrap in part['clamps'].items()})
+            clamped = {namer(slot)['path']: wrap for slot, wrap in part['clamps'].items()}
+            clamped.update({path: part['clamps'].get(slot, (False, False)) for path, (slot, _layer) in layers.items()})
+            self.post_materials(shape, clamped, {path: (layer, asset.textures.get(layer.slot), part['clamps'].get(layer.slot))
+                                                 for path, (_slot, layer) in layers.items()})
             self.models += 1
 
     def moby_zones(self, placed):
@@ -242,8 +304,19 @@ class _Loader:
             return ['mobys'] * len(placed.numbers)
         return ['mobys' if m < 0 else f'mobys_mission_{m:02d}' for m in placed.missions.tolist()]
 
+    def choice(self, number, codes):
+        """What ``moby_motion.pose`` picks a class's sequence by. Ratchet's own sequences lie outside his class."""
+        level, hero = self.source.level(self.number), None
+        if number == 0:
+            hero = next(((level.block(at), 0, slot) for slot, at in level.hero_sequences()), None)
+        return dict(number=number, code=codes is None or number in codes, sequence=hero)
+
     def mobys(self, placed, names):
-        rows, reasons, drawn = self.rows('moby'), Counter(), 0
+        rows, reasons, drawn, codes = self.rows('moby'), Counter(), 0, None
+        try:
+            codes = moby_motion.updates(self.source.level(self.number).section('overlay'))
+        except _ERRORS as error:
+            self.out.put(('note', 'mobys', f'no class table, so every first sequence is assumed: {error}'))
         shown = np.array([self.wanted(name) for name in names], bool)
         for number, count in Counter(placed.numbers[shown].tolist()).most_common():
             if self.cancel.is_set():
@@ -257,14 +330,14 @@ class _Loader:
                 continue
             try:
                 asset = self.source.asset(row['key'], reference)
-                parts, notes = moby_parts(asset, self.game)
-                shape, own = geometry(parts, hooks._namer(self.source, asset.textures)), np.flatnonzero(shown & (placed.numbers == number))
-                back = np.argsort(AXES)
-                normals = np.concatenate([p['normals'] for p in parts])[:, back]
-                normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+                look, notes = moby_look(asset, self.game, **self.choice(number, codes))
+                shape, own = geometry(look.parts, hooks._namer(self.source, asset.textures)), np.flatnonzero(shown & (placed.numbers == number))
+                shape['metal_sphere'], normals, metal = look.sphere, unit_normals(look.parts), metal_mask(look.parts)
                 shape['instance_colours'] = np.stack([world.lit_moby(normals, placed.columns[i], int(placed.select[i]),
-                                                                     placed.colours[i], self.sets) for i in own])
+                                                                     placed.colours[i], self.sets, metal) for i in own])
                 matrices, flips, _all = groups(world.rows(placed.columns[own]))
+                if look.clip is not None:
+                    shape.update(moving(look, len(own)))
             except _ERRORS as error:
                 reasons[f'{row["path"]} does not decode: {error}'] += count
                 continue
@@ -277,7 +350,7 @@ class _Loader:
             for at, i in enumerate(own.tolist()):
                 by_zone.setdefault(names[i], []).append((at, i))
             for zone, members in by_zone.items():
-                actors = [dict(zone=self.zone(zone), name=name, actor_path=f'class {number}', id=f'moby {i}', model=row['path'],
+                actors = [dict(zone=self.zone(zone), name=name, actor_path=f'class {number}{look.note()}', id=f'moby {i}', model=row['path'],
                                matrix_rows=matrices[at].reshape(4, 4).tolist(), group_key=(bool(flips[at]), ()), drawn=True)
                           for at, i in members]
                 ats = np.array([at for at, _i in members])
@@ -361,17 +434,16 @@ class _Loader:
                 continue
             try:
                 asset = self.source.asset(row['key'], reference)
-                parts, _notes = moby_parts(asset, self.game)
-                shape = geometry(parts, hooks._namer(self.source, asset.textures))
-                normals = np.concatenate([p['normals'] for p in parts])[:, np.argsort(AXES)]
-                normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+                look, _notes = moby_look(asset, self.game, moving=False)
+                shape, normals = geometry(look.parts, hooks._namer(self.source, asset.textures)), unit_normals(look.parts)
+                shape['metal_sphere'], metal = look.sphere, metal_mask(look.parts)
                 colours, placed = [], [[] for _ in frames]
                 for life, items in enumerate(list(slots.values())):
                     columns = world.euler_columns(*(np.array([item[k] for _at, item in items], np.float64)
                                                     for k in ('position', 'rotation', 'scale')))
                     if life < LIVES:
                         first = items[0][1]
-                        colours.append(world.lit_moby(normals, columns[0], first['select'] & 0xF, first['colour'], self.sets))
+                        colours.append(world.lit_moby(normals, columns[0], world.moby_select(first['select']), first['colour'], self.sets, metal))
                     matrices = world.rows(columns)
                     matrices[:, 3] = life % LIVES
                     matrices[:, 7] = [min(item['alpha'], 0x80) / 0x80 for _at, item in items]
@@ -405,7 +477,8 @@ class _Loader:
         out, blocks, placed = self.out, self.world.terrain_blocks(), self.world.mobys()
         names = self.moby_zones(placed)
         every = [name for name, _block in blocks] + ['ties', 'shrubs'] + sorted(set(names) | {'mobys'})
-        view = dict(self.world.settings, sky=None)
+        view = dict(self.world.settings, sky=None,
+                    sway=dict(rate=scenery.frame_rate(self.source.disc.identity.serial), models=self.swaying))
         try:
             view['sky'] = self.world.sky()
         except _ERRORS as error:

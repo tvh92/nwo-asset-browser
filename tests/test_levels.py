@@ -191,6 +191,26 @@ class LevelLoadRobustnessTests(unittest.TestCase):
         self.assertIn('t/a.texture', fake.shading_warning)
         self.assertNotIn('t/a.texture', by_path)   # not cached as failed: pixels may arrive with a later entry
 
+    def test_gl_entry_keeps_how_a_texture_slides(self):
+        from nwo.viewer.viewport import ModelViewport
+        slide = object()
+        self.assertIs(ModelViewport._gl_entry(None, dict(slide=slide), {})['slide'], slide)
+
+    def test_shaders_linked_together_agree_on_their_uniforms(self):
+        """The High Impact Games' levels link their own fragment shader to the vertex shader of vertex_lit."""
+        import re
+        from nwo.levels import vertex_lit
+        from nwo.viewer import hig_effects
+
+        def uniforms(text):
+            text = re.sub(r'//[^\n]*', '', text)
+            return {name.split('[')[0].strip(): kind for kind, names in re.findall(r'uniform\s+(\w+)\s+([^;]+);', text)
+                    for name in names.split(',')}
+        for vertex, fragment in ((vertex_lit.SCENERY_VERTEX, vertex_lit.SCENERY_FRAGMENT), (hig_effects.level_vertex(), hig_effects.level_fragment())):
+            a, b = uniforms(vertex), uniforms(fragment)
+            self.assertGreater(len(a), 5)
+            self.assertEqual({k: a[k] for k in a.keys() & b.keys()}, {k: b[k] for k in a.keys() & b.keys()})
+
     def test_instances_for_a_missing_model_are_ignored(self):
         from nwo.levels.viewport import LevelViewport
         view = LevelViewport.__new__(LevelViewport)

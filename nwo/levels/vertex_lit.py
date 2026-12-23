@@ -9,20 +9,46 @@ A material's ``vertex_lit`` entry and a sky shell name their ``blend`` mode, 0 a
 
 A model's colours lie in one RGBA8 texture, row after row of instances: the instance's number rides in the unused fourth
 number of its first matrix row (nwo.games.ps2.scene) and the vertex's is gl_VertexID. The functions take the
-``LevelViewport``; the world is its loader's dict(fog, background, sky).
+``LevelViewport``; the world is its loader's dict(fog, background, sky). A sky shell may name ``turn``, (the clock in seconds,
+the direction the camera looks in, Y up) -> the (3, 3) turn of its row vectors, and a sky ``stars``, dict(before: the shell they
+are drawn before, at: the clock -> what ``star_quads`` takes). Only these and sliding textures keep a sky redrawing.
+
+A material's ``vertex_lit`` entry may name a ``second`` texture pass (the PS2 ties', nwo.games.ps2.static.Layer): the same triangles
+again with another texture, its own colour instead of the light, and coordinates that are stored or follow the view. The
+first pass is opaque, so both are drawn in one: picture = first * keep + second * amount, each fogged by itself.
 
 The point lights a level's code makes (nwo.levels.live_effects) are added per vertex as the games light their terrain; their ties,
-shrubs and mobys take one merged light an object instead, so those differ a little. Moving models: nwo.levels.level_motion.
+shrubs and mobys take one merged light an object instead, so those differ a little. Moving models: nwo.levels.level_motion;
+scenery in the wind: nwo.levels.sway.
 """
 from __future__ import annotations
 
 import ctypes
 import math
 
-from nwo.levels import level_motion
+from nwo.levels import level_motion, sway
 
 ROW_WIDTH = 4096
 SOLID = 0.75
+# A PS2 moby's metal layer: chrome or glass over its body (nwo.games.ps2; OpenRAC's docs/engine/systems/MOBY_RENDERING.md 6, and
+# ``metal_env`` of rac-rs2, https://github.com/AsobiCodes/rac-rs2, GPL-3.0). The normal looks up a sphere map turned to the
+# line from the camera to the object, and the layer fades out between 8 and 24 units. The console pulls it a hair nearer;
+# the share here, 0.2%, is this viewer's.
+METAL = """
+uniform int uMetal; uniform vec4 uMetalSphere;   // the object's centre and radius, in the model's space
+void metal(vec3 n, vec4 view) {
+    float size = length(aInst0.xyz);
+    vec3 at = (gl_ModelViewMatrix * vec4(uMetalSphere.x * aInst0.xyz + uMetalSphere.y * aInst1.xyz + uMetalSphere.z * aInst2.xyz + aInst3.xyz, 1.0)).xyz;
+    vec3 c = mat3(gl_ModelViewMatrix) * (n.x * aInst0.xyz + n.y * aInst1.xyz + n.z * aInst2.xyz) / size;
+    vec3 d = normalize(at) * vec3(1.0, -1.0, -1.0);   // the console's view: right, down, forward
+    c *= vec3(1.0, -1.0, -1.0);
+    c = vec3(c.x, d.z * c.y - d.y * c.z, d.y * c.y + d.z * c.z);
+    vUV = vec2(d.z * c.x - d.x * c.z, c.y) * 0.5 + 0.5;
+    vColour.a *= clamp((24.0 + at.z + uMetalSphere.w * size) / 16.0, 0.0, 1.0);
+    vec4 nearer = gl_ProjectionMatrix * vec4(view.xyz * 0.998, 1.0);
+    gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+}
+"""
 VERTEX = """
 #version 130
 in vec4 aInst0; in vec4 aInst1; in vec4 aInst2; in vec4 aInst3;
@@ -32,7 +58,7 @@ uniform vec4 uLightColour[8];                    // w: the share faces turned aw
 out vec2 vUV; out vec4 vColour; out float vDepth;
 flat out vec2 vFade;     // an object a running level creates: its own alpha, and whether it adds to the picture
 uniform vec2 uSlide;     // how far the texture has slid
-""" + level_motion.VERTEX + """
+""" + METAL + level_motion.VERTEX + """
 void main() {
     vec3 model = gl_Vertex.xyz, normal = gl_Normal;
     if (uMoves > 0) move(int(aInst0.w + 0.5), model, normal);
@@ -54,6 +80,7 @@ void main() {
     vec4 view = gl_ModelViewMatrix * vec4(p, 1.0);
     vDepth = -view.z;
     gl_Position = gl_ProjectionMatrix * view;
+    if (uMetal != 0) metal(normal, view);
 }
 """
 FOG = """
@@ -74,19 +101,70 @@ FRAGMENT = """
 #version 130
 in vec2 vUV; in vec4 vColour; in float vDepth; flat in vec2 vFade;
 uniform sampler2D uTex; uniform int uHasTex; uniform int uOpaque; uniform int uSoft;
+uniform int uMetal;
 uniform int uBlend;        // nwo.viewer.hig_effects: 0 alpha, 1 added, 2 subtracted
 """ + FOG + """
 void main() {
     vec4 texel = uHasTex != 0 ? texture(uTex, vUV) : vec4(1.0);
     float alpha = uOpaque != 0 ? 1.0 : clamp(texel.a * vColour.a, 0.0, 1.0);
     bool add = uBlend != 0 || vFade.y > 0.5;
-    bool soft = alpha < 0.75 || vFade.x < 1.0 || add;
+    bool soft = alpha < 0.75 || vFade.x < 1.0 || add || uMetal != 0;
     alpha *= vFade.x;
     if (soft != (uSoft != 0) || alpha < 0.004) discard;
     vec3 colour = fogged(min(texel.rgb * vColour.rgb, vec3(1.0)), vDepth, uBlend != 0);
     gl_FragColor = vec4(colour * alpha, add ? 0.0 : alpha);
 }
 """
+SECOND_KINDS = NORMAL, EYE, SPHERE, STORED = 1, 2, 3, 4   # where the coordinates come from (nwo.games.ps2.static)
+SECOND_VERTEX = """
+in vec3 aStaticPackedVector;      // the vertex's unit normal, or its coordinates
+uniform int uSecond;              // SECOND_KINDS, 0 for none
+uniform vec2 uSecondSlide;
+out vec2 vUV2;
+vec2 secondUV() {
+    if (uSecond == 4) return aStaticPackedVector.xy + uSecondSlide;
+    mat3 turn = mat3(gl_ModelViewMatrix);
+    if (uSecond == 3) {           // a sphere map in the class's own axes, which are the games'
+        vec3 to = -(gl_ModelViewMatrix[3].xyz * turn) - aInst3.xyz;
+        vec3 eye = vec3(dot(to, aInst0.xyz) / dot(aInst0.xyz, aInst0.xyz), dot(to, aInst1.xyz) / dot(aInst1.xyz, aInst1.xyz),
+                        dot(to, aInst2.xyz) / dot(aInst2.xyz, aInst2.xyz));
+        vec3 r = reflect(normalize(gl_Vertex.xyz - eye), aStaticPackedVector).zxy;
+        return vec2(0.5) + vec2(r.x, -r.y) * 0.48 / sqrt(max(2.0 * r.z + 2.0, 1e-4));
+    }
+    vec3 n = turn * (aStaticPackedVector.x * normalize(aInst0.xyz) + aStaticPackedVector.y * normalize(aInst1.xyz)
+                     + aStaticPackedVector.z * normalize(aInst2.xyz));
+    if (uSecond == 1) return vec2(0.5) + 0.48 * vec2(n.x, -n.y);
+    vec3 to = normalize((gl_ModelViewMatrix * vec4(aInst3.xyz, 1.0)).xyz);   // one direction an instance
+    n = reflect(to, n);
+    return vec2(0.5) + 0.3 * vec2(n.x, -n.y);
+}
+"""
+SECOND_FRAGMENT = """
+in vec2 vUV2;
+uniform int uSecond; uniform sampler2D uSecondTex; uniform vec3 uSecondColour;
+uniform vec3 uSecondShare;        // keep, amount, 1 where the first pass's alpha scales the amount
+"""
+
+
+def _put(text, pairs):
+    for old, new in pairs:
+        if text.count(old) != 1:
+            raise ValueError(f"the shader text holds {old!r} {text.count(old)} times")
+        text = text.replace(old, new)
+    return text
+
+
+SCENERY_VERTEX = _put(VERTEX, [("void main() {", SECOND_VERTEX + sway.VERTEX + "void main() {"),
+                               ("+ aInst3.xyz;\n", "+ aInst3.xyz;\n    p = swayed(p, aInst3);\n"),
+                               ("+ uSlide;\n", "+ uSlide;\n    vUV2 = uSecond != 0 ? secondUV() : vec2(0.0);\n")])
+SCENERY_FRAGMENT = _put(FRAGMENT, [("void main() {", SECOND_FRAGMENT + "void main() {"), ("""add ? 0.0 : alpha);
+""", """add ? 0.0 : alpha);
+    if (uSecond != 0) {
+        float share = uSecondShare.y * (uSecondShare.z > 0.5 ? texel.a * vColour.a : 1.0);
+        vec3 more = fogged(min(texture(uSecondTex, vUV2).rgb * uSecondColour, vec3(1.0)), vDepth, false);
+        gl_FragColor.rgb = gl_FragColor.rgb * uSecondShare.x + more * share;
+    }
+""")])
 SKY_VERTEX = """
 #version 120
 varying vec2 vUV; varying vec4 vColour;
@@ -100,8 +178,10 @@ uniform sampler2D uTex; uniform int uHasTex;
 void main() { gl_FragColor = uHasTex != 0 ? texture2D(uTex, vUV) * vColour : vColour; }
 """
 UNIFORMS = ("uTex", "uRows", "uVertices", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange",
-            "uFogReciprocal", "uFogPlanes", "uBlend", "uLights", "uSlide", *level_motion.UNIFORMS,
+            "uFogReciprocal", "uFogPlanes", "uBlend", "uLights", "uSlide", "uMetal", "uMetalSphere", *level_motion.UNIFORMS,
             *(f"{name}[{i}]" for name in ("uLightAt", "uLightColour") for i in range(8)))
+SECOND_UNIFORMS = ("uSecond", "uSecondSlide", "uSecondTex", "uSecondColour", "uSecondShare")
+SECOND_UNIT = 3
 GL_COLOR_ARRAY, GL_RGBA, GL_RGBA8, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_REPEAT = 0x8076, 0x1908, 0x8058, 0x2600, 0x812F, 0x2901
 
 
@@ -162,7 +242,7 @@ def set_fog(view, u):
 def outline_selected(view):
     gl, sh, selected = view._gl, view._shading, view._models.get(view.selected)
     if selected is not None and view._visible_groups(selected):
-        if selected.get("motion"):
+        if selected.get("motion") or sway.sways(view, selected):
             program, u = level_motion.pick_program(view)
             sh.glUniform1f(u["uPickCut"], 0.0)
             level_motion.bind(view, u, selected)
@@ -174,6 +254,19 @@ def outline_selected(view):
         gl.glPolygonMode(view.GL_FRONT_AND_BACK, view.GL_FILL)
 
 
+def _bind_second(view, u, entry, second):
+    """Hand the program a material's second pass, or none."""
+    gl, sh, texture = view._gl, view._shading, (entry or {}).get("_second")
+    sh.glUniform1i(u["uSecond"], second["kind"] if second and texture else 0)
+    if second and texture:
+        sh.glActiveTexture(view.GL_TEXTURE0 + SECOND_UNIT)
+        gl.glBindTexture(view.GL_TEXTURE_2D, texture[0])
+        sh.glUniform3f(u["uSecondColour"], *second["colour"])
+        sh.glUniform3f(u["uSecondShare"], second["keep"], second["amount"], 1.0 if second["masked"] else 0.0)
+        sh.glUniform2f(u["uSecondSlide"], *(second["slide"](view.game_time()) if second["slide"] else (0.0, 0.0)))
+        sh.glActiveTexture(view.GL_TEXTURE0)
+
+
 def draw_level(view):
     """Draw the viewport's draw list with the stored light, then outline the selected model."""
     if view.world.get("effects") == "hig":   # materials with their own blend modes, sorted triangles and glow
@@ -182,12 +275,13 @@ def draw_level(view):
     from nwo.viewer.hig_effects import end_blend, set_blend
     from nwo.viewer.shading import INSTANCE_ATTRIBUTES
     gl, sh = view._gl, view._shading
-    names = {name: at for name, at in INSTANCE_ATTRIBUTES.items() if name.startswith("aInst")}
-    program, u = _program(view, "vertex_lit", VERTEX, FRAGMENT, names, UNIFORMS)
+    names = {name: at for name, at in INSTANCE_ATTRIBUTES.items() if name.startswith("aInst") or name == "aStaticPackedVector"}
+    program, u = _program(view, "vertex_lit", SCENERY_VERTEX, SCENERY_FRAGMENT, names, UNIFORMS + SECOND_UNIFORMS + sway.UNIFORMS)
     sh.glUseProgram(program)
     sh.glUniform1i(u["uTex"], 0)
     sh.glUniform1i(u["uRows"], 1)
     sh.glUniform1i(u["uMotion"], level_motion.UNIT)
+    sh.glUniform1i(u["uSecondTex"], SECOND_UNIT)
     set_fog(view, u)
     lights = view.effects.lights(view) if view.effects else []
     sh.glUniform1i(u["uLights"], len(lights))
@@ -214,6 +308,8 @@ def draw_level(view):
                 if light is None:
                     continue
                 flags = (entry or {}).get("vertex_lit") or {}
+                if not soft and flags.get("metal"):   # it only blends
+                    continue
                 if soft and not (model.get("fades") or light["soft"] and not flags.get("opaque") or flags.get("soft")):
                     continue
                 if blend != flags.get("blend", 0):
@@ -229,18 +325,22 @@ def draw_level(view):
                     sh.glUniform1i(u["uHasTex"], 1 if texture else 0)
                     sh.glUniform1i(u["uOpaque"], 1 if flags.get("opaque") else 0)
                     sh.glUniform1i(u["uBlend"], blend)
-                    slide = (entry or {}).get("slide")   # the clock -> the texture's offset
+                    sh.glUniform1i(u["uMetal"], 1 if flags.get("metal") else 0)
+                    slide = flags.get("slide") or (entry or {}).get("slide")   # the clock -> the texture's offset
                     sh.glUniform2f(u["uSlide"], *(slide(view.game_time()) if slide else (0.0, 0.0)))
+                    _bind_second(view, u, entry, flags.get("second"))
                 if rows is not light:
                     rows = light
                     sh.glActiveTexture(view.GL_TEXTURE0 + 1)
                     gl.glBindTexture(view.GL_TEXTURE_2D, light["texture"])
                     sh.glUniform1i(u["uVertices"], light["vertices"])
                     level_motion.bind(view, u, model)
+                if flags.get("metal"):
+                    sh.glUniform4f(u["uMetalSphere"], *model.get("metal_sphere") or (0.0, 0.0, 0.0, 0.0))
                 view._draw_span(model, span, instances)
     finally:
         end_blend(view)
-        for unit in (level_motion.UNIT, 1, 0):
+        for unit in (SECOND_UNIT, level_motion.UNIT, 1, 0):
             sh.glActiveTexture(view.GL_TEXTURE0 + unit)
             gl.glBindTexture(view.GL_TEXTURE_2D, 0)
     outline_selected(view)
@@ -264,20 +364,50 @@ def sky_record(view, sky):
                 view._gl.glTexParameteri(view.GL_TEXTURE_2D, parameter, GL_REPEAT)
             view._gl.glBindTexture(view.GL_TEXTURE_2D, 0)
         textures.append(name)
-    shells = []
-    for shell in sky["shells"]:
+    shells, stars = [], sky.get("stars")
+    for i, shell in enumerate(sky["shells"]):
+        if stars and i == stars["before"]:
+            shells.append(dict(stars=stars["at"], fog=None))
         if len(shell["positions"]):
             shells.append(dict({k: np.ascontiguousarray(shell[k], np.float32) for k in ("positions", "uvs", "colours")},
                                faces=[(textures[t] if t is not None else 0, np.ascontiguousarray(tris, np.uint32))
                                       for t, tris in shell["faces"].items()],
-                               slide=shell.get("slide"), blend=shell.get("blend", 0), fog=shell.get("fog"),
+                               slide=shell.get("slide"), turn=shell.get("turn"), blend=shell.get("blend", 0), fog=shell.get("fog"),
                                radius=float(np.linalg.norm(shell["positions"], axis=1).max())))
-    return dict(textures=textures, shells=shells)
+    return dict(textures=textures, shells=shells, seen=0.0, laps=0)
+
+
+def sky_seconds(view, record):
+    """The level clock without its return to 0, so that nothing in the sky jumps there. A clock set back by hand starts over."""
+    now = view.game_time()
+    if now < record["seen"]:
+        if not view.animate_time:
+            record["laps"] = 0
+        elif record["seen"] - now > view.TIME_PERIOD / 2:
+            record["laps"] += 1
+    record["seen"] = now
+    return now + record["laps"] * view.TIME_PERIOD
+
+
+def star_quads(stars, textures, right, up):
+    """A shell of ``stars``, dict(positions (n, 3), half (n,) half diagonals, angles (n,), colours (n, 4), textures (n,) numbers in
+    the sky's ``textures``): squares facing the view, whose ``right`` and ``up`` are Y up like the positions."""
+    import numpy as np
+    cos, sin = np.cos(stars["angles"])[:, None], np.sin(stars["angles"])[:, None]
+    half, right, down = stars["half"][:, None], np.asarray(right), -np.asarray(up)
+    a, b = half * (cos * right + sin * down), half * (cos * down - sin * right)
+    places = stars["positions"]
+    corners = np.stack([places + a, places + b, places - b, places - a], 1).reshape(-1, 3)
+    tris = np.arange(len(places))[:, None] * 4 + (0, 1, 2, 1, 2, 3)
+    return dict(positions=np.ascontiguousarray(corners, np.float32), uvs=np.tile(np.float32([(0, 0), (1, 0), (0, 1), (1, 1)]), (len(places), 1)),
+                colours=np.ascontiguousarray(np.repeat(stars["colours"], 4, 0), np.float32),
+                faces=[(textures[t], np.ascontiguousarray(tris[stars["textures"] == t], np.uint32)) for t in np.unique(stars["textures"])],
+                slide=None, turn=None, blend=1, fog=None, radius=float(np.linalg.norm(corners, axis=1).max()))
 
 
 def draw_sky(view):
-    """The world's sky around the camera: rotation only, no depth, before everything else."""
-    from nwo.levels.viewport import BASIS, view_matrix
+    """The world's sky around the camera: no depth, before everything else."""
+    from nwo.levels.viewport import BASIS, look_vectors, view_matrix
     from nwo.viewer.hig_effects import end_blend, set_blend
     if view._world_sky is None:
         view._world_sky = sky_record(view, view.world["sky"])
@@ -302,17 +432,25 @@ def draw_sky(view):
     for name in arrays:
         gl.glEnableClientState(name)
     gl.glColorPointer.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.c_int, ctypes.c_void_p]
-    middle = math.sqrt(view._near * view._far)
+    middle, record = math.sqrt(view._near * view._far), view._world_sky
+    forward, right, up = ((x, z, -y) for x, y, z in look_vectors(view._yaw, view._pitch))   # Y up, as BASIS has it
+    moving = any(shell.get("stars") or shell["turn"] for shell in record["shells"])
+    seconds = sky_seconds(view, record) if moving else 0.0
     try:
-        for shell in view._world_sky["shells"]:
+        for shell in record["shells"]:
             if shell["fog"] and not view.fog_enabled:
                 continue
+            if shell.get("stars"):
+                shell = star_quads(shell["stars"](seconds), record["textures"], right, up)
             if not set_blend(view, shell["blend"], straight=True):
                 continue
             gl.glPushMatrix()
             gl.glLoadMatrixf((ctypes.c_float * 16)(*view_matrix((0.0, 0.0, 0.0), view._yaw, view._pitch)))
             gl.glMultMatrixf((ctypes.c_float * 16)(*BASIS))
             gl.glScalef(*(middle / max(shell["radius"], 1e-6),) * 3)   # only a vertex's direction matters
+            if shell["turn"]:
+                (a, b, c), (d, e, f), (g, h, i) = shell["turn"](seconds, forward).tolist()
+                gl.glMultMatrixf((ctypes.c_float * 16)(a, b, c, 0, d, e, f, 0, g, h, i, 0, 0, 0, 0, 1))
             gl.glVertexPointer(3, view.GL_FLOAT, 0, pointer(shell["positions"]))
             gl.glTexCoordPointer(2, view.GL_FLOAT, 0, pointer(shell["uvs"]))
             gl.glColorPointer(4, view.GL_FLOAT, 0, pointer(shell["colours"]))

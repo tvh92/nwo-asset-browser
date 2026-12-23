@@ -166,15 +166,15 @@ class Level:
         """The chrome or glass map (``CHROME``, ``GLASS``) metal packets are drawn with, or None."""
         size = 128 if at == CHROME else 64
         pixels, palette = struct.unpack_from('<ii', self.index, at)
-        if self.game in ('rac2', 'rac3'):   # the first two pictures of the stash
+        if self.game != 'rac1':   # the first two pictures of the stash
             if not self._stash:
                 return None
             pixels += self._stash
         elif pixels <= 0:
             return None
         try:
-            return gs.picture(size, size, self.gs_ram[pixels:pixels + size * size],
-                              self.gs_ram[palette:palette + gs.PALETTE_BYTES], self.game == 'rac4')
+            return gs.picture(size, size, self.gs_ram[pixels:pixels + size * size],   # unswizzled on Deadlocked too
+                              self.gs_ram[palette:palette + gs.PALETTE_BYTES])
         except ValueError:
             return None
 
