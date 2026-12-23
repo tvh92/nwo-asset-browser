@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from nwo.games.ps2 import liquids, world
+from nwo.games.ps2 import hidden as waiting, liquids, world
 
 TICK = 60.0            # updates a second
 PATHS, CUBOIDS = 0x70, 0x60   # the gameplay file's words that point to its paths and its boxes
@@ -415,7 +415,7 @@ class Room:
         if index not in self.done:
             self.done.add(index)
             o = self.objects[index]
-            rule = RULES.get(o['number'])
+            rule = undrawn if waiting.never(o) else RULES.get(o['number'])
             if rule and self.number in ONLY.get(o['number'], (self.number,)):
                 try:
                     made = rule(self, o)
@@ -471,7 +471,8 @@ def sized(scale):
     return lambda room, o: put(o, scale=scale)
 
 
-def hidden(room, o):
+def undrawn(_room, o):
+    """One whose model is not drawn at any time. What only waits to be shown is for ``hidden.py``."""
     return Still(o['position'], o['rotation'], o['scale'], hidden=True)
 
 
@@ -485,7 +486,7 @@ def fighter_jet(room, o):
     times = flight.seconds * np.arange(ticks) / ticks
     high = flight.sample(times)[:, 3, 2] > 150
     if high.all():
-        return hidden(room, o)
+        return undrawn(room, o)
     flight.gone = _spans(high, times, flight.seconds)
     return flight
 
@@ -506,8 +507,18 @@ def _spans(mask, times, seconds):
 
 
 def stationary_ship(room, o):
-    """l01/mobys/stationary_ship.c: one with a path is hidden until Ratchet comes."""
-    return hidden(room, o) if _numbers(o, 'i', 0x74)[0] >= 0 else None
+    """l01/mobys/stationary_ship.c: one with a path flies it once, from when Ratchet is in its box, and is gone; he starts in it, so
+    here it does so again and again."""
+    path, (tension, bias, speed) = _numbers(o, 'i', 0x74)[0], _numbers(o, '3f', 0xF4)
+    if path < 0:
+        return None
+    course = Spline(room.path(path), tension, bias)
+    ends = np.concatenate([[0.0], np.cumsum(course.lengths[:-2])])   # at the last point but one it is taken away
+    ticks = np.arange(int(ends[-1] / speed) + 1)
+    positions = course.at(np.interp(ticks * speed, ends, np.arange(len(ends))))
+    ahead = np.gradient(positions, axis=0)
+    rotations = np.stack([0 * ticks, 0 * ticks, np.arctan2(ahead[:, 1], ahead[:, 0])], -1)
+    return along_ticks(positions, rotations, 0, len(ticks) - 1, o['scale'], gone=[((len(ticks) - 1) / TICK,) * 2])
 
 
 def bomber(room, o):
@@ -729,18 +740,15 @@ def swaying_lamp(room, o):
 
 
 def hovering_taxi(room, o):
-    """l05/mobys/taxi.c and shared/vehicles/taxi_path.c: waits at a stop, bobbing. The one stop that a mission opens is hidden."""
+    """l05/mobys/taxi.c and shared/vehicles/taxi_path.c: waits at a stop, bobbing."""
     stops = [b for b in _numbers(o, '5i', 0x80)]
     near = [i for i, b in enumerate(stops) if b >= 0 and np.linalg.norm(room.box(b)[0][3, :3] - o['position']) < 1]
     if not near:
         return None
-    if near[-1] == BRANCH:
-        return hidden(room, o)
     matrix, _into, rotation = room.box(stops[near[-1]])
     return sways(room, o, HOVER, position=matrix[3, :3], rotation=rotation)
 
 
-BRANCH = 2    # which of a taxi's five stops the mission opens
 HOVER = [(2, 0.25, 2.0943951), (4, 0.08726646, 1.6929693), (3, 0.08726646, 0.9250245)]   # how taxis and shuttles bob and rock
 
 
@@ -800,10 +808,8 @@ def flyer(room, o):
 
 
 def waiting_shuttle(room, o):
-    """l08/mobys/shuttle.c: one without a path hovers where it is placed, the other is hidden until it is unlocked."""
-    if _numbers(o, 'i', 0x80)[0] >= 0:
-        return hidden(room, o)
-    return sways(room, o, HOVER)
+    """l08/mobys/shuttle.c: one without a path hovers where it is placed, the other waits to be unlocked."""
+    return sways(room, o, HOVER) if _numbers(o, 'i', 0x80)[0] < 0 else None
 
 
 def swing_gate(room, o):
@@ -979,12 +985,10 @@ def bobbing_platform(room, o):
 
 
 def flying_car(room, o):
-    """l14/mobys/flying_car.c: a car on its path, and what hangs from it. One with a box is hidden until Ratchet comes there."""
+    """l14/mobys/flying_car.c: a car on its path, and what hangs from it. One with a box waits for Ratchet."""
     path, part, trigger = _numbers(o, 'i', 0x78)[0], _numbers(o, 'i', 0xA0)[0], _numbers(o, 'i', 0xC4)[0]
-    if path < 0:
+    if path < 0 or trigger >= 0:
         return None
-    if trigger >= 0:
-        return {i: hidden(room, room.objects[i]) for i in (o['index'], part) if i >= 0}
     loop, speed = _numbers(o, 'h', 0x8E)[0] != 0, _numbers(o, 'f', 0xC8)[0]
     car = chaser(room.path(path), speed, o['scale'], loop=loop, wobble=(0.15, 0.05, 0.025))
     found = {o['index']: car}
@@ -1022,11 +1026,9 @@ def level_platform(room, o):
 
 
 def path_mover(room, o):
-    """l14/mobys/path_mover.c: waits at one end of its path; one with a second box is hidden until Ratchet is in it."""
+    """l14/mobys/path_mover.c: waits at one end of its path; one with a second box waits for Ratchet to be in it."""
     index, show = _numbers(o, 'i', 0xB4)[0], _numbers(o, 'i', 0xCC)[0]
-    if show >= 0:
-        return hidden(room, o)
-    if index < 0:
+    if index < 0 or show >= 0:
         return None
     return Still(tuple(room.path(index)[0 if o['settings'][0xA0] else -1, :3]), o['rotation'], o['scale'])
 
@@ -1088,11 +1090,11 @@ def pressed_button(room, o):
 
 
 RULES = {
-    660: fighter_jet, 688: bomber, 666: stationary_ship, 703: piston_platform, 705: fan, 715: piston_platform, 730: hidden, 746: bridge_half, 790: hidden,
+    660: fighter_jet, 688: bomber, 666: stationary_ship, 703: piston_platform, 705: fan, 715: piston_platform, 746: bridge_half,
     **dict.fromkeys((75, 115, 116, 117, 118, 119, 120, 132, 795), traffic),
-    822: train, 825: spinning_sign, 868: gliding_platform, 905: gliding_platform, 928: gliding_platform, 1012: hidden, 816: hidden,
+    822: train, 825: spinning_sign, 868: gliding_platform, 905: gliding_platform, 928: gliding_platform,
     617: last_point, 434: booster, 481: hovering_platform, **dict.fromkeys((466, 480, 485, 486, 488, 490, 493, 494, 495, 498, 555), plow),
-    810: rocking_platform, 812: riding, 79: scenery_ship, 984: television, 823: swaying_lamp, 998: hovering_taxi, 1139: hidden,
+    810: rocking_platform, 812: riding, 79: scenery_ship, 984: television, 823: swaying_lamp, 998: hovering_taxi,
     843: sliding_door, 852: lowered(8.0), 853: lowered(8.0), 893: puzzle_door, 895: grill_door, 830: lowered(0.35),   # rising_gate.c, floor_button.c
     1143: vendor_orb, 707: turning_platform, 734: turning_platform, 1212: background_ship, 1213: background_ship, 1973: background_ship, 733: rocket_launcher,
     1564: pterodactyl, 438: flyer, 424: waiting_shuttle, 468: swing_gate, 469: swing_gate, 435: at_path_start,

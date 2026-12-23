@@ -42,7 +42,7 @@ def zone_names(zones):
 ZONE_GROUPS = {"art": (0, "Art"), "gp": (1, "Gameplay"), "lgt": (2, "Lighting & atmosphere"), "lighting": (2, "Lighting & atmosphere"),
                "atm": (2, "Lighting & atmosphere"), "atmosphere": (2, "Lighting & atmosphere"), "vfx": (3, "Effects"), "fx": (3, "Effects"),
                "terrain": (0, "Art"), "ties": (0, "Art"), "shrubs": (0, "Art"), "mobys": (1, "Gameplay"),   # the PS2 games' layers
-               "characters": (1, "Gameplay"), "crates": (1, "Gameplay"),
+               "characters": (1, "Gameplay"), "crates": (1, "Gameplay"), "hidden": (1, "Gameplay"),
                "effects": (3, "Effects"), "particles": (3, "Effects"), "point": (3, "Effects"),   # and what they make while running
                "neb": (3, "Effects"), "sound": (4, "Audio"), "music": (4, "Audio"), "nav": (5, "Navigation")}
 OTHER_GROUP = (6, "Other")

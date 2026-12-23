@@ -1729,14 +1729,14 @@ def drawn(level):
     return (*MADE.get(level.number, ()), *TRAILED.get(level.number, ())) if liquids.drawn_here(level) else ()
 
 
-def made(level, moving=None):
+def made(level, moving=None, only=None):
     """[the particles of a level], or []. ``moving``: {class: ``where`` of ``Flying``} for the ships that move, which then trail
-    what they do in the game; without it they trail nothing."""
+    what they do in the game; without it they trail nothing. ``only``: which rows of the table give something off."""
     if not liquids.supported(level):
         return []
     r, found = Reader(level), []
     for number, giver in {**SHARED, **GIVERS.get(level.number, {})}.items():
-        things = [t for t in r.placed if t['number'] == number]
+        things = [t for i, t in enumerate(r.placed) if t['number'] == number and (only is None or only(i))]
         if things:
             for emitter in giver(r, things):
                 if len(emitter.places):

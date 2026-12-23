@@ -31,6 +31,7 @@ class KindTests(unittest.TestCase):
         self.assertEqual(zones, ['mobys', 'characters', 'crates', 'mobys_mission_03', 'characters_missions', 'crates_missions',
                                  'mobys_mission_12', 'characters_missions', 'crates_missions'])
         self.assertEqual([z for z in zones[:6] if kinds.starts_off(z)], ['characters', 'crates', 'characters_missions', 'crates_missions'])
+        self.assertTrue(kinds.starts_off(kinds.HIDDEN))
 
 
 class PanelTests(unittest.TestCase):

@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import (ambient, effects, glows, hooks, kinds, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
+from nwo.games.ps2 import (ambient, effects, glows, hidden, hooks, kinds, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
                            scenery, spawned, static, world)
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
@@ -188,6 +188,7 @@ class _Loader:
         self.models, self.materials, self.cache, self.points = 0, set(), {}, []
         self.liquid, self.rain = 0, False   # triangles of the computed liquids; whether it rains
         self.moved = None   # what ``movements`` found
+        self.hidden = None  # and ``waiting``
         self.own_objects, self.own_classes = 0, set()   # the created objects that ``spawned`` places
         self.entries = {}   # (kind, class table row) -> (model entry, the reference of this level's copy)
         self.by_number = {}
@@ -313,10 +314,14 @@ class _Loader:
             self.models += 1
 
     def moby_zones(self, placed):
-        """Per moby its zone's name, by its class's kind; the later games tie some to a mission."""
+        """Per moby its zone's name, by its class's kind; the later games tie some to a mission. What the game hides at the start
+        goes in one zone, whatever its kind."""
         known, numbers = kinds.load(self.game), placed.numbers.tolist()
         missions = [-1] * len(numbers) if placed.missions is None else placed.missions.tolist()
-        return [kinds.zone(known.get(number, kinds.MOBYS), mission) for number, mission in zip(numbers, missions)]
+        zones = [kinds.zone(known.get(number, kinds.MOBYS), mission) for number, mission in zip(numbers, missions)]
+        for i in self.waiting():
+            zones[i] = kinds.HIDDEN
+        return zones
 
     def choice(self, number, codes):
         """What ``moby_motion.pose`` picks a class's sequence by. Ratchet's own sequences lie outside his class."""
@@ -383,6 +388,13 @@ class _Loader:
         return dict(placed=int(shown.sum()), resolved=drawn, unresolved=int(shown.sum()) - drawn, skipped_skinned=0,
                     reasons=dict(reasons), duplicates=[])
 
+    def waiting(self):
+        """The rows of the placed objects that the game hides until something happens."""
+        if self.hidden is None:
+            level = self.source.level(self.number)
+            self.hidden = hidden.placed(ambient.Room(level)) if ambient.supported(level) else frozenset()
+        return self.hidden
+
     def movements(self):
         """What the placed objects do by themselves: ``ambient.movements`` of the level, worked out once."""
         if self.moved is None:
@@ -390,8 +402,9 @@ class _Loader:
         return self.moved
 
     def flying(self, level):
-        """Where the ships that trail something are at any time, for ``particles.made``."""
-        return ambient.where(level, particles.FLYING.get(level.number, {}), self.movements()[0])
+        """Where the ships that trail something are at any time, for ``particles.made`` and ``spawned.made``."""
+        classes = {*particles.FLYING.get(level.number, {}), *(spawned.Hoops.COLOURS if level.number == 3 else ())}
+        return ambient.where(level, classes, self.movements()[0])
 
     def ambient(self, placed, shown):
         """Put the objects where the level's start does, take out those it hides, and {row: how it moves} of the others."""
@@ -408,7 +421,7 @@ class _Loader:
         for note in notes:
             self.out.put(('note', 'mobys', note))
         if hides:
-            self.out.put(('note', 'mobys', f'{hides} objects are left out: the game hides them until the player comes'))
+            self.out.put(('note', 'mobys', f'{hides} objects are left out: the game never draws their models'))
         return moves
 
     # -- what the level makes while it runs ------------------------------------------------------------------
@@ -423,9 +436,15 @@ class _Loader:
             return False
         try:
             settings, pictures = liquids.settings(level, self.world.sets[0, 1])
-            made = [*effects.made(settings, level), *particles.made(level, self.flying(level)), *lights.made(level)]
-            more, shown, notes = glows.made(level)
-            groups, also = spawned.made(level, glows.Reader(level, liquids.Pictures(level)))
+            ships, waits = self.flying(level), self.waiting()
+            there = lambda i: i not in waits
+            made = [*effects.made(settings, level), *particles.made(level, ships, there), *lights.made(level)]
+            more, shown, notes = glows.made(level, there)
+            reader = glows.Reader(level, liquids.Pictures(level))
+            reader.only = there
+            groups, also = spawned.made(level, reader, ships)
+            if waits and self.wanted(kinds.HIDDEN):
+                self.with_hidden(level, made, more, groups, shown)
         except _ERRORS as error:
             self.error('effects', error)
             return False
@@ -434,6 +453,18 @@ class _Loader:
         self.show_groups(groups)
         self.show_made(made + more, {**pictures, **shown})
         return True
+
+    def with_hidden(self, level, made, more, groups, shown):
+        """Add what the objects that are hidden at first give off, draw and hold; it shows with their zone."""
+        reader = glows.Reader(level, liquids.Pictures(level))
+        reader.only = self.waiting().__contains__
+        held = [*spawned.teleporters(reader)]
+        off = particles.made(level, only=reader.only)
+        drawn = [part for some in glows.balls(reader).values() for part in some]
+        for thing in [*held, *off, *([glows.Glows(drawn)] if drawn else [])]:
+            thing.zone = kinds.HIDDEN
+            (groups if thing in held else made if thing in off else more).append(thing)
+        shown.update(reader.picture.named)
 
     def show_made(self, made, pictures):
         from nwo.games.ps2 import runtime
@@ -484,7 +515,7 @@ class _Loader:
             self.own_classes.add(group.number)
             items = [dict(slot=n, number=group.number, columns=spawned.whole(matrix), alpha=0x80, adds=False, colour=colour, select=select)
                      for n, (matrix, colour, select) in enumerate(zip(matrices, group.colours, group.selects))]
-            self.spawned([dict(objects=items)], f'{k}', group if group.moves else None)
+            self.spawned([dict(objects=items)], f'{k}', group if group.moves or getattr(group, 'zone', None) else None)
 
     def spawned(self, frames, tag='', group=None):
         """Post the models of the objects a recording's frames hold; the most drawn at once. ``group``: what says where they are at

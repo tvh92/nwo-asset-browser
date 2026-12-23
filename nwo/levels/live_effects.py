@@ -198,12 +198,14 @@ class Effects:
         eye, forward = game(view._eye), game(look_vectors(view._yaw, view._pitch)[0])
         surfaces, particles = [], []
         for effect in self.made:
+            if hidden(view, getattr(effect, "zone", None)):   # it goes with the objects of a zone of its own
+                continue
             weather = getattr(effect, "weather", False)
             if hasattr(effect, "level_time"):   # what the placed characters move by
                 effect.level_time = now
             if hasattr(effect, "tied"):
                 effect.clock = round(self.stepped * TICK_RATE) - ticks
-                effect.hidden = effect.tied if not view.show_actors or hidden(view, PLACED) else frozenset()
+                effect.hidden = effect.tied if not view.show_actors or hidden(view, getattr(effect, "zone", PLACED)) else frozenset()
             if hasattr(effect, "lights"):   # it lights the level and draws nothing
                 effect.step(ticks, eye, forward)
             elif not hidden(view, PARTICLES if weather else SURFACES):
@@ -240,6 +242,8 @@ class Effects:
                 model["groups_for"], model["groups_version"] = view.zone_state(model), -name.value
                 view._draw_list = None
             rows = frames[self.at % len(frames)] if shown and frames else ()
+            if len(rows) and hidden(view, getattr(self.groups[path], "zone", None)):
+                rows = ()
             if len(rows) and self.groups[path] is not None:
                 rows = np.ascontiguousarray(self.groups[path].rows(now, eye))
             view._cull_counts[self.buffers[path]] = len(rows)

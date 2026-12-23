@@ -77,6 +77,7 @@ The Level type lists the disc's levels and loads one as a scene (`scene.py`, `wo
 | `mobys`, `mobys_mission_<nn>` | Placed objects that are part of the level: doors, machines, lamps, traffic, [moving](#what-placed-mobys-play). The later games tie some to a mission |
 | `characters`, `crates` | The other two [kinds](#kinds-of-mobys) of placed objects. They start switched off |
 | `characters_missions`, `crates_missions` | Those that belong to missions, of all missions together. They start switched off |
+| `hidden_at_start` | Ratchet & Clank only: placed objects that the game [hides at first](#hidden-at-the-start). It starts switched off |
 | `effects`, `particles`, `point_lights`, `mobys_spawned` | Ratchet & Clank only: what the running level makes ([below](#what-a-running-level-makes)) |
 
 A picked model opens in the Model tab, except terrain, which has no entry there.
@@ -137,6 +138,19 @@ A level opens without its entities; a tick in the zone list brings them back. Wh
 - **Characters**: Ratchet, Clank, the people and robots he meets, and whatever attacks him: enemies, their craft, guns and mines.
 - **Crates**: crates, and what lies about to be picked up: bolts, ammo, nanotech, gadgets, weapons.
 - **Mobys**: everything else. Animals that only decorate, traffic, an arena's audience and the empty turrets and vehicles of multiplayer maps count as part of the level, and so does every class that is not clear.
+
+### Hidden at the start
+
+Ratchet & Clank places objects that it does not draw until something happens: Ratchet comes near, a race or a boss fight begins, a mission is done. These are in the zone `hidden_at_start`, at the place the level gives them, except for what its code moves at the start. The zone holds objects of every kind and wins over the others: a character or a crate in it does not show when only `characters` or `crates` is on. What such an object makes goes with it: a teleporter's leaves, the rays around an infobot, the ball in a nanotech crate.
+
+`hidden.py` sorts by placed object, not by class, because often only some of a class are hidden. Most rules read a setting of the object, as the class's code does at the start (Lombyte, `src/overlays`; each rule names its file). Some objects hide whole groups: the arena's courses in Kalebo III, the crates behind Quartu's codebot slot, the platforms of the last fight. `LISTED` holds 45 objects in five levels that no setting explains. They were hidden while the level's own program ran from its start.
+
+- The rules were compared with all 19 levels running in the emulator, ten ticks after the start. They agree, except for six frogs in Nebula G34 that were too far away to have started.
+- An object that waits for Ratchet to enter a box shows if he starts in it: Novalis' large carrier, and one transport each in Kalebo III and Veldin Orbit.
+- **Out of reach is not hidden.** Class 258 hides groups while Ratchet is outside an area, and sentry-bots, robot dogs and some troopers show only while the camera is in theirs. These stay in their usual zones, as nothing else here is cut off by distance.
+- Models the game never draws are left out and are not in the zone (`NEVER`): the tiles that stand for water, and the bodies of vents, conveyor belts and ripples, whose light is drawn as an effect.
+- Ratchet himself, hidden in Orxon for its opening scene, stays with the characters. The bolt crate around ten of Nebula G34's hidden frogs is made by their code and is not shown.
+- What a cleared level or a second play changes is not followed.
 
 Ratchet & Clank is sorted by the code of each class in Lombyte, the later games by the modders' names. Of the classes without a name (most of Going Commando's) the model decided; those lines end with `(look)`.
 
@@ -225,7 +239,7 @@ Still parts are where the running level has them, to 0.001 unit, except the forc
 
 What belongs to a character or a crate carries that class in `owners`: `Glows.hidden` leaves such effects out, and a loader can do the same with a `Group`. What enemies, other characters, crates and pickups create or hold, and everything a fight makes, stays with the recording.
 
-Inferred: an object that takes Ratchet's light and colour in the game takes its maker's here, and the camera stands for Ratchet where something reacts to his distance. Distance fades and mission states are not followed: a teleporter that is hidden until a mission is done is shown with its leaves.
+Inferred: an object that takes Ratchet's light and colour in the game takes its maker's here, and the camera stands for Ratchet where something reacts to his distance. Distance fades and mission states are not followed.
 
 #### Particles and point lights
 

@@ -802,7 +802,9 @@ class Lightning(Part):
 # -- what the parts are made of, read from the disc ----------------------------------------------------------
 
 class Reader:
-    """A level's program, its placed objects and its pictures."""
+    """A level's program, its placed objects and its pictures. ``only``: which rows of the objects' table ``objects`` gives."""
+
+    only = None
 
     def __init__(self, level, pictures):
         self.level, self.number, self.program, self.picture = level, level.number, liquids.Program(level), pictures
@@ -813,7 +815,7 @@ class Reader:
         self.collision = effects.Collision(level.block(at)) if at > 0 else None
 
     def objects(self, *numbers):
-        return [thing for thing in self.placed if thing['number'] in numbers]
+        return [thing for i, thing in enumerate(self.placed) if thing['number'] in numbers and (self.only is None or self.only(i))]
 
     def boxes(self, indices):
         """The (4, 3) matrices of the gameplay file's boxes of these numbers; a negative one names none."""
@@ -1219,9 +1221,10 @@ MAKERS = (mirrors, ripples, panes, lifts, fields, containers, beams, bolts, spar
           searchlights, fires, screens, lightning, ship)
 
 
-def parts(level, pictures):
+def parts(level, pictures, only=None):
     """({function: the parts drawn instead of it}, notes) of a level."""
     r, found, notes = Reader(level, pictures), {}, []
+    r.only = only
     for make in MAKERS:
         try:
             found.update(make(r))
@@ -1230,10 +1233,10 @@ def parts(level, pictures):
     return found, notes
 
 
-def made(level):
-    """([the ``Glows`` of a level], {name: RGBA picture}, notes)."""
+def made(level, only=None):
+    """([the ``Glows`` of a level], {name: RGBA picture}, notes). ``only``: as ``Reader`` has it."""
     pictures = liquids.Pictures(level)
-    found, notes = parts(level, pictures)
+    found, notes = parts(level, pictures, only)
     return [Glows([part for group in found.values() for part in group])] if found else [], pictures.named, notes
 
 

@@ -5,6 +5,8 @@ of the level. The files on the discs make no such difference, so the rule is thi
 
 - characters: Ratchet, Clank, the people and robots he meets, and whatever attacks him: enemies, their craft, guns and mines;
 - crates: crates and what lies about to be picked up: bolts, ammo, nanotech, gadgets, weapons;
+- hidden_at_start (Ratchet & Clank only, by ``hidden.py`` and not by class): what the game hides when the level starts and shows
+  later, of whatever kind;
 - mobys: the rest. Doors, machines, lamps, traffic, animals that only decorate, an arena's audience, empty turrets and vehicles,
   and every class that is not clear.
 """
@@ -15,13 +17,14 @@ import re
 from nwo.games.ps2.source import DATA
 
 MOBYS, CHARACTERS, CRATES = 'mobys', 'characters', 'crates'
-OFF = (CHARACTERS, CRATES)   # what a level opens without
+HIDDEN = 'hidden_at_start'
+OFF = (CHARACTERS, CRATES, HIDDEN)   # what a level opens without
 
 
 def load(game):
     """{class number: CHARACTERS or CRATES} of a game."""
     text = (DATA / f'{game}.kinds').read_text(encoding='utf-8')
-    return {int(number): kind for kind, number in re.findall(rf'^({"|".join(OFF)})\.(\d+)=', text, re.MULTILINE)}
+    return {int(number): kind for kind, number in re.findall(rf'^({CHARACTERS}|{CRATES})\.(\d+)=', text, re.MULTILINE)}
 
 
 def zone(kind, mission):
@@ -34,4 +37,4 @@ def zone(kind, mission):
 
 def starts_off(name):
     """Whether a zone of ``zone`` is switched off until it is asked for."""
-    return name.split('_')[0] in OFF
+    return name in OFF or name.split('_')[0] in OFF
