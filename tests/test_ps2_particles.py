@@ -74,6 +74,40 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(np.allclose(found['position'], [2, 3, 1]))   # the viewer's axes, Y up
 
 
+class ShipTests(unittest.TestCase):
+    """What moves trails its particles from where it is at each tick."""
+
+    def engine(self, where):
+        numbers = (0.75, 0.5, 1.5, 20, 10, 7, 0.5, 0.3, 0.8, 1.0, 1.7, 0x600080FF, 0x6020A0C0, 0x20802040, 0x20601020)
+        ship = particles.Trails(1, where, [[-2.0, 0, 0]], numbers, 288)
+        return particles.Particles([ship], lambda _kind: [7])
+
+    def test_a_ship_leaves_a_row_of_sparks(self):
+        engine = self.engine(lambda tick: (np.array([[tick * 0.5, 0, 0]]), np.eye(3)[None]))
+        engine.clock = 1000
+        engine.step(1, (500, 0, 0), AHEAD)
+        x = engine.frame(None, None)['particles']['position'][:, 2]   # the viewer's third axis is the game's first
+        self.assertGreater(len(x), 10)
+        self.assertAlmostEqual(x.max(), 1001 * 0.5 - 2, delta=0.5)
+        self.assertGreater(x.max() - x.min(), 5)
+
+    def test_a_ship_that_is_away_or_starts_anew_gives_nothing(self):
+        away = self.engine(lambda _tick: (np.full((1, 3), np.nan), np.eye(3)[None]))
+        away.step(5, (0, 0, 0), AHEAD)
+        self.assertEqual(len(away), 0)
+        jumping = self.engine(lambda tick: (np.array([[100.0 * (tick % 2), 0, 0]]), np.eye(3)[None]))
+        jumping.step(5, (0, 0, 0), AHEAD)
+        self.assertEqual(len(jumping), 0)
+
+    def test_hidden_classes_give_nothing(self):
+        steady = Steady([[0, 0, 0]])
+        steady.number = 1134
+        engine = particles.Particles([steady], lambda _kind: [7])
+        engine.hidden = engine.tied
+        engine.step(1, (0, 0, 0), AHEAD)
+        self.assertEqual(len(engine), 0)
+
+
 class LightTests(unittest.TestCase):
     def flicker(self, box=None):
         return lights.Flicker(np.zeros(3), np.array([[1.0, 0, 0], [0, 1.0, 0]]), (5, 9), 40.0, 15.0, 0.0, box, np.random.default_rng(1))
@@ -122,6 +156,17 @@ class DiscTests(unittest.TestCase):
             with self.subTest(level=number):
                 engine, = particles.made(self.level(number))
                 self.assertLessEqual(names, {type(emitter).__name__ for emitter in engine.emitters})
+
+    def test_ships_trail_once_they_move(self):
+        still = lambda count: lambda tick: (np.tile([100.0 + tick * 0.3, 100, 100], (count, 1)), np.tile(np.eye(3), (count, 1, 1)))
+        for number, counts in ((1, {660: 10}), (2, {1212: 6, 1213: 6}), (3, {116: 35}), (8, {438: 25}), (10, {1973: 5})):
+            with self.subTest(level=number):
+                level = self.level(number)
+                engine, = particles.made(level, {name: still(count) for name, count in counts.items()})
+                engine.emitters = [emitter for emitter in engine.emitters if isinstance(emitter, particles.Flying)]
+                self.assertEqual({emitter.number for emitter in engine.emitters}, set(counts))
+                engine.step(1, (100, 100, 100), AHEAD)
+                self.assertGreater(len(engine), 50)
 
     def test_orxon_runs_within_its_limits(self):
         engine, = particles.made(self.level(10))

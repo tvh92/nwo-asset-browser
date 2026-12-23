@@ -15,6 +15,7 @@ import math
 import numpy as np
 
 SURFACES, PARTICLES, LIGHTS, OBJECTS = "effects", "particles", "point_lights", "mobys_spawned"   # the zones that switch them
+PLACED = "mobys"   # the zone of the objects some particles belong to
 ZONES = (SURFACES, PARTICLES, LIGHTS, OBJECTS)
 SPAWNED = "#spawned"      # ends the path of a model drawn for the objects a level creates
 FRAME_RATE = 30.0         # frames recorded a second of the game
@@ -194,6 +195,9 @@ class Effects:
         surfaces, particles = [], []
         for effect in self.made:
             weather = getattr(effect, "weather", False)
+            if hasattr(effect, "tied"):
+                effect.clock = round(self.stepped * TICK_RATE) - ticks
+                effect.hidden = effect.tied if not view.show_actors or hidden(view, PLACED) else frozenset()
             if hasattr(effect, "lights"):   # it lights the level and draws nothing
                 effect.step(ticks, eye, forward)
             elif not hidden(view, PARTICLES if weather else SURFACES):

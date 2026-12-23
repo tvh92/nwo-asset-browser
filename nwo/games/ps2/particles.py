@@ -21,8 +21,9 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import effects, liquids, world
+from nwo.games.ps2 import anim, effects, liquids, moby, world
 from nwo.games.ps2.effects import TICK, _ORDER
+from nwo.games.ps2.mesh import AXES
 
 UNIT = 210000.0                # a particle's stored size for one unit
 LIMIT = 6000                   # living particles from which on the emitters furthest away stop; the game's pool holds 2048
@@ -164,6 +165,59 @@ def seeking(p, _e):
     p.position[:] += step
     p.colour[:] = colour
     return next_phase(p, first, second)
+
+
+def driven(p, e):
+    """Kind 6, update_colliding_effect_particle: what class 27 makes, by the settings of the object it came from. None on the disc
+    asks for the function's collisions (1) or for a pull that turns with the object (0x8000)."""
+    s, data = e.sources[p.i[:, 11]], p.b
+    flags = s.view('<u4')[:, 0x70 // 4]
+    has = lambda bit: flags & bit != 0
+    p.position[:] += p.f[:, 8:11]
+    shade, colour = has(2), 0
+    for k in range(3):
+        value = (data[:, 4 + k].astype(np.int32) << 8 | data[:, 0x38 + k]).astype(np.float32) / np.float32(65535)
+        value += np.where(data[:, 0x3B] & 0x10 << k, -1, 1) * s[:, 0x4C // 4 + k]
+        for bit, at, over in ((0x100, 0x64, np.greater), (0x10, 0x58, np.less)):
+            edge = s[:, at // 4 + k]
+            past = over(value, edge)
+            value = np.where(past, edge, value)
+            data[:, 0x3B] ^= np.where(shade & past & has(bit << k), 0x10 << k, 0).astype(np.uint8)
+        data[shade, 0x38 + k] = ((value * np.float32(65535)).astype(np.int32) & 255)[shade]
+        colour = colour | ((value * np.float32(255)).astype(np.int32) & 255) << 8 * k
+    fade = (p.f[:, 12] * np.float32(255)).astype(np.int32) & 255
+    whole = (colour | fade << 24).astype(np.uint32)
+    p.colour[:] = np.where(shade, whole, np.where(has(4), alpha(p.colour, fade), p.colour))
+    value = p.f[:, 12] + np.where(data[:, 0x3B] & 0x80, -1, 1) * s[:, 0x38 // 4]
+    for bit, at, over in ((0x800, 0x48, np.greater), (0x80, 0x44, np.less)):
+        edge = s[:, at // 4]
+        past = over(value, edge)
+        value = np.where(past, edge, value)
+        data[:, 0x3B] ^= np.where(has(4) & past & has(bit), 0x80, 0).astype(np.uint8)
+    p.f[:, 12] = np.where(has(4), value, p.f[:, 12])
+    p.spin[:] = (p.f[:, 13] * np.float32(255)).astype(np.int64) & 255
+    pulled = p.f[:, 8:11] + s[:, :3]
+    speed = np.linalg.norm(pulled, axis=1)
+    pulled = np.where((speed > s[:, 0x40 // 4])[:, None], along(pulled, s[:, 0x40 // 4]), pulled)
+    p.f[:, 8:11] = np.where(has(8)[:, None], pulled, p.f[:, 8:11])
+    p.size[:] = np.minimum(np.maximum(p.size + s[:, 0x30 // 4], s[:, 0x74 // 4]), s[:, 0x78 // 4])
+    p.f[:, 13] += s[:, 0x34 // 4]
+    out = ((p.position < s[:, 4:7]) | (p.position > s[:, 8:11])).any(axis=1)
+    return timer(p.life) | out | (p.f[:, 12] <= 0)
+
+
+def exhaust(p, _e):
+    """Kind 22, FUN_L00_00267b10, which Lombyte has as machine code only: smoke that grows and rises. Written from
+    what it makes of 3,000 records."""
+    over = timer(p.life)
+    left = p.life / np.maximum(p.i[:, 14], 1)
+    ends = (p.b[:, 0x33].astype(float) * left + p.b[:, 0x37] * (1 - left)) * np.minimum(p.life / 8, 1)   # the last eight ticks fade
+    p.colour[:] = alpha(tween(p.w[:, 13], p.w[:, 12], left), ends)
+    p.spin[:] += 1
+    p.size[:] += p.f[:, 15]
+    p.position[:] += p.f[:, 8:11]
+    p.f[:, 10] += p.f[:, 11]
+    return over
 
 
 def smoking(p, _e):
@@ -325,7 +379,7 @@ def blowing(p, _e):
     return timer(p.life)
 
 
-UPDATES = {1: splash, 2: spark, 15: shrinking, 16: debris, 23: smoking, 41: ageing, 45: rippling, 59: ageing, 60: drifting, 64: bursting, 71: seeking,
+UPDATES = {1: splash, 2: spark, 6: driven, 15: shrinking, 16: debris, 22: exhaust, 23: smoking, 41: ageing, 45: rippling, 59: ageing, 60: drifting, 64: bursting, 71: seeking,
            73: snowflake, 77: blowing}
 
 
@@ -335,11 +389,16 @@ class Particles:
     """All particles of a level. ``emitters``: what gives them off; ``pictures(kind)``: the particle textures of a kind."""
 
     weather = True   # drawn with the particles
+    tied = frozenset({18, 750, 1005, 1016, 1120, 1134, 1290, 1354, 1388, 1428})   # classes to pick up, no parts of the level
 
     def __init__(self, emitters, pictures, seed=1):
         self.random, self.tick, self.pictures = np.random.default_rng(seed), 0, pictures
         self.emitters, self.living, self.new = emitters, {}, {}
-        self.eye, self.share = None, 1.0
+        self.eye, self.share, self.sources = None, 1.0, np.zeros((0, 32), np.float32)
+        self.now, self.clock = 0, 0   # the tick of the level's time that is made, and that of the last step's end
+        self.hidden = frozenset()     # the classes that give nothing now: the viewer puts ``tied`` here when it hides the objects
+        for emitter in emitters:
+            emitter.start(self)
 
     def __len__(self):
         return sum(map(len, self.living.values()))
@@ -359,7 +418,7 @@ class Particles:
         self.tick += 1
         self.forward = np.asarray(forward, np.float64)
         for emitter in self.emitters:
-            on = emitter.near(self.eye, self.share)
+            on = emitter.near(self.eye, self.share) if emitter.number not in self.hidden else ()
             if len(on):
                 emitter.tick(self, on)
         new, self.new, room = self.new, {}, MOST - len(self)
@@ -382,10 +441,11 @@ class Particles:
 
     def step(self, ticks, eye, forward):
         eye = np.asarray(eye, np.float64)
+        self.clock += ticks
         if self.eye is None or np.linalg.norm(eye - self.eye) > JUMP:
             ticks = max(ticks, WARM_UP)
         self.eye = eye
-        for _ in range(ticks):
+        for self.now in range(self.clock - ticks + 1, self.clock + 1):
             self._move(forward)
 
     def frame(self, _eye, _forward):
@@ -401,7 +461,10 @@ class Particles:
 class Emitter:
     """The objects of one class with one set of numbers. ``tick`` gets the numbers of those near enough to the camera."""
 
-    reach = 128.0
+    reach, number = 128.0, None   # ``number``: the class
+
+    def start(self, engine):
+        pass
 
     def __init__(self, places, rotations=None):
         self.places = np.asarray(places, np.float64).reshape(-1, 3)
@@ -424,14 +487,14 @@ class Emitter:
 SPARK, SPARK_LIST = 2, 23
 
 
-def sparks(e, places, first, second, colours, times, options=-1):
+def sparks(e, places, first, second, colours, times, options=-1, far=128, near=1.0):
     """spawn_spark: ``first`` and ``second`` (n, 4) are a velocity and a size, before and after; ``colours`` two of (n,) numbers;
     ``times`` three of (n,) ticks: coming in, going over, going out. ``options``: a kind whose first texture to take, 0x10000 with
     blending."""
     count = len(places)
     size = [(v[:, 3] * 210).astype(np.int64) for v in (first, second)]
     picture = e.pictures(SPARK_LIST if options == -1 else options & 0xFFFF)[0]
-    p = e.make(SPARK, count, colour=colours[0], life=times[0], size=0, position=places, far=128,
+    p = e.make(SPARK, count, colour=colours[0], life=times[0], size=0, position=places, far=far, near=near,
                blend=BLENDED if options != -1 and options & 0x10000 else ADDED, texture=picture, spin=e.random.integers(0, 255, count))
     p.w[:, 8], p.w[:, 9], p.w[:, 10], p.w[:, 11] = pack(first[:, :3]), pack(second[:, :3]), *colours
     p.h[:, 24], p.h[:, 25], p.h[:, 26], p.h[:, 27], p.h[:, 28] = *times, *size
@@ -730,6 +793,154 @@ class Targets(Emitter):
             glints(e, self.places[on] + way, way * (-2 / 30), 0x60408080, 30, 1.25)
 
 
+# -- what flies: its places come from outside ------------------------------------------------------------------------------
+
+FULL = 0xD8   # bytes of class 27's settings
+
+
+class Flying(Emitter):
+    """What objects that move trail behind them. ``where(tick)``: the places (n, 3) and matrix rows (n, 3, 3) with the scale, as
+    ``turned`` gives them, of all objects of the class in the gameplay file's order at a tick of the level's time; a place of an
+    object that is not there is not a number. ``spots`` (k, 3): from where on an object, in its own units."""
+
+    def __init__(self, count, where, spots):
+        super().__init__(np.full((count, 3), np.nan))
+        self.where, self.spots, self.when = where, np.reshape(spots, (-1, 3)), None
+
+    def tick(self, e, on):
+        """``near`` has no time, so whose turn it is is settled here."""
+        places, axes = self.where(e.now)
+        old = self.places if self.when == e.now - 1 else self.where(e.now - 1)[0]
+        self.places, self.when = np.asarray(places, np.float64), e.now
+        self.moved = self.places - old
+        far = np.linalg.norm(self.places - e.eye, axis=1)
+        on = np.flatnonzero((far < self.reach * e.share + MARGIN) & (np.linalg.norm(self.moved, axis=1) < 8))   # not one that starts anew
+        if len(on):
+            self.give(e, on, self.places[on, None] + np.einsum('kj,njl->nkl', self.spots, np.asarray(axes)[on]))
+
+    def near(self, _eye, _share):
+        return self.places
+
+
+class Trails(Flying):
+    """The sparks behind ships, one a tick from each spot: l08/mobys/path_following_moby.c, class 438, and
+    shared/vehicles/background_ship_1.c and _2.c, classes 1212, 1213 and 1973, whose 15 numbers have one layout. ``size``: a
+    divisor of theirs."""
+
+    def __init__(self, count, where, spots, numbers, reach, size=1.0):
+        super().__init__(count, where, spots)
+        self.shares, self.stray, self.span, self.numbers, self.size = numbers[:2], numbers[2], numbers[3:6], numbers[6:], size
+        self.reach = self.far = reach
+
+    def give(self, e, on, places):
+        moved, r = np.repeat(self.moved[on], len(self.spots), 0), e.random
+        count, slack, sizes, colours = len(moved), self.numbers[0], self.numbers[1:5], self.numbers[5:]
+        first, second = (np.concatenate([moved * share, np.zeros((count, 1))], 1) for share in self.shares)
+        second[:, :3] += strays(e, count, *sorted((0, self.stray * TICK)))
+        first[:, 3], second[:, 3] = some(r, sizes[:2], count) / self.size, some(r, sizes[2:], count) / self.size
+        longer = lambda ticks: (ticks * r.uniform(1 - slack, 1 + slack, count)).astype(np.int64)
+        sparks(e, places.reshape(-1, 3), first, second, [tween(*colours[:2], r.random(count)), tween(*colours[2:], r.random(count))],
+               [(self.span[0] * r.random(count) + 1).astype(np.int64), longer(self.span[1]), longer(self.span[2])], far=self.far, near=2.0)
+
+
+class Puffing(Flying):
+    """l03/mobys/red_ship_1.c, update_moby_emitter_effects: the smoke of Metropolis' traffic. ``every``: None for each tick, else
+    the ticks between two bursts of those slower than 40 units a second. ``share`` of the ship's speed goes along."""
+
+    FORMS = {116: (2, 1, None, 84.0, 0.15, 0.35, 20, 84000, 0x8040C0F0),   # joints, a joint, ticks, reach, stray, share, life, size, colour
+             118: (1, 15, (7, 20), 90.0, 1.2, 0.5, 45, 168000, 0x80808080),
+             **dict.fromkeys((115, 117, 120, 132), (1, 10, (7, 20), 75.0, 0.6, 0.7, 35, 105000, 0x80808080))}
+
+    def __init__(self, count, where, spots, form):
+        super().__init__(count, where, spots)
+        _joints, self.many, self.every, self.reach, self.stray, self.share, self.life, self.size, self.colour = form
+
+    def give(self, e, on, places):
+        if self.every:
+            out = np.isin(on, self.due(on))
+            self.wait[on[out]] = e.random.integers(self.every[0], self.every[1] + 1, out.sum())
+            out &= (np.linalg.norm(self.moved[on], axis=1) < 40 * TICK) & (np.linalg.norm(self.places[on] - e.eye, axis=1) < self.reach)
+            on, places = on[out], places[out]
+        spots = np.repeat(places.reshape(-1, 3), self.many, 0)
+        if len(spots):
+            p = e.make(22, len(spots), colour=self.colour, life=self.life, size=self.size * 0.2, position=spots, far=224,
+                       spin=e.random.integers(0, 256, len(spots)))
+            p.f[:, 8:11] = strays(e, len(spots), self.stray * TICK, self.stray * TICK) + np.repeat(self.moved[on] * self.share,
+                                                                                                     self.many * len(self.spots), 0)
+            p.f[:, 11], p.f[:, 15] = 1.24 * TICK * TICK, self.size * 0.8 / self.life
+            p.w[:, 12], p.w[:, 13], p.i[:, 14] = self.colour, 0x808080, self.life
+
+
+class Driven(Emitter):
+    """l01/mobys/spark_particle_emitter.c, class 27: particles described by the settings of their emitter alone."""
+
+    def __init__(self, things):
+        super().__init__([t['position'] for t in things], [t['rotation'] for t in things])
+        self.rotations = np.array([t['rotation'] for t in things])
+        self.raw = np.array([np.frombuffer(t['settings'][:FULL], '<f4') for t in things])
+        self.words = self.raw.view('<u4')
+        self.bytes = self.words[:, 0xC4 // 4:0xC4 // 4 + 1].copy().view(np.uint8)
+        self.reach = max(reach(kind >> 5 << 4) for kind in self.bytes[:, 2].tolist())
+
+    def start(self, engine):
+        self.first = len(engine.sources)
+        engine.sources = np.concatenate([engine.sources, self.raw[:, :32]])
+        self.pictures = [engine.pictures(k)[0] for k in self.bytes[:, 3].tolist()]
+
+    def tick(self, e, on):
+        idle = self.wait[on] > 0
+        self.wait[on[idle]] -= 1
+        for k in on[~idle].tolist():
+            self.wait[k] = self.bytes[k, 1]
+            self.give(e, k, int(self.bytes[k, 0]))
+
+    def give(self, e, k, count):
+        s, r = self.raw[k], e.random
+        flags, spread, ranges = int(self.words[k, 0x70 // 4]), np.abs(s[0xCC // 4:0xD8 // 4]), s[0x90 // 4:0x9C // 4]
+        velocity = s[0x80 // 4:0x8C // 4]
+        # The second is between -spread y and spread z in the game too.
+        away = r.uniform([-spread[0], -spread[1], -spread[2]], [spread[0], spread[2], spread[2]], (count, 3))
+        if flags & 0x2000:
+            away = away @ self.axes[k]
+        if flags & 0x1000:
+            angles = np.radians(r.uniform(-1, 1, (count, 3)) * ranges)
+            if flags & 0x4000:   # the last two go on from the first, as the game's do
+                turn = angles[:, 0] + self.rotations[k, 0]
+                angles = np.stack([turn, turn + self.rotations[k, 1], turn + self.rotations[k, 2]], -1)
+            speed = np.einsum('k,nkj->nj', velocity, turned(angles))
+        else:
+            speed = velocity + (ranges - velocity) * r.random((count, 3))
+            if flags & 0x4000:
+                speed = speed @ self.axes[k]
+        size = r.uniform(s[0xA8 // 4], s[0xAC // 4], count)
+        spin = r.uniform(s[0xA0 // 4], s[0xA4 // 4], count)
+        red, green, blue, fade = s[0xB0 // 4:0xC0 // 4].tolist()
+        kind = int(self.bytes[k, 2])
+        colour = sum((int(v * 255) & 255) << shift for v, shift in ((red, 0), (green, 8), (blue, 16), (fade, 24)))
+        p = e.make(6, count, colour=colour, life=int(self.words[k, 0xC0 // 4]), size=size, position=self.places[k] + away,
+                   far=(kind >> 5) * 32, blend=BLENDED if kind & 1 else ADDED, texture=self.pictures[k], spin=(spin * 255).astype(np.int64) & 255)
+        p.f[:, 8:11], p.i[:, 11], p.f[:, 12], p.f[:, 13] = speed, self.first + k, fade, spin
+        for n, v in enumerate((red, green, blue)):
+            p.b[:, 0x38 + n] = int(v * 65535) & 255
+
+
+class Jets(Flying):
+    """shared/vehicles/gunship.c: a jet of class 660 takes its class 27 along at its first joint and turns its flow away from its
+    middle. ``driven``: the ``Driven`` with those of each jet in turn."""
+
+    def __init__(self, count, where, spots, driven):
+        super().__init__(count, where, spots)
+        self.driven, self.reach = driven, driven.reach
+
+    def start(self, engine):
+        self.driven.start(engine)
+
+    def give(self, e, on, places):
+        self.driven.places[on], self.driven.raw[on, 0x80 // 4:0x8C // 4] = places[:, 0], along(places[:, 0] - self.places[on], 1.0)
+        self.driven.words[on, 0x70 // 4] |= 0x1000
+        self.driven.tick(e, on)
+
+
 # -- others --------------------------------------------------------------------------------------------------------------
 
 class Drops(Emitter):
@@ -830,7 +1041,7 @@ class Veils(Emitter):
         first, second = (along(turn(np.stack([np.zeros(count), *r.uniform(-5, 5, (2, count))], -1)), 1 / 30) for _ in range(2))
         colour = 0x60006000 + (r.integers(0, 16, count) + 0x20 << 16) + (r.integers(0, 32, count) << 8) + r.integers(0, 32, count) + 0x60
         p = e.make(71, count, colour=colour, life=7, size=0.125 * UNIT, position=self.places[on] + turn(away), far=128,
-                   spin=r.integers(0, 255, count))
+                   texture=e.pictures(0x35)[0], spin=r.integers(0, 255, count))
         p.w[:, 8], p.w[:, 9], p.w[:, 10], p.w[:, 11] = pack(first), pack(second), colour, 0x60808080
         p.h[:, 24], p.h[:, 25], p.h[:, 26] = 7, 15, 7
 
@@ -968,6 +1179,38 @@ def smoke(r, things):
     return [Smoke(found, np.array(boxes, np.float64), r.program.words(0x1619B4, '2f3iI'))]
 
 
+def jets(r, where):
+    """Those of class 660 whose class 27 is among the objects; a jet names it by its number."""
+    flying = [t for t in r.placed if t['number'] == 660]
+    held = [r.placed[struct.unpack_from('<i', t['settings'], 0x140)[0]] for t in flying]
+    if any(t['number'] != 27 for t in held):
+        raise ValueError('a jet names no emitter')
+    return Jets(len(flying), where, r.joints(660, 1), Driven(held))
+
+
+def trails(number, at, spots, reach, size=1.0, other=None):
+    """``at``: where the 15 numbers are; ``other``: where the speeds and colours are, where a level has its own."""
+    def make(r, where):
+        w = r.program.words(at, '3f3i5f4I')
+        if other:
+            v = r.program.words(other, '3f4I')
+            w = (*v[:3], *w[3:11], *v[3:])
+        return Trails(sum(t['number'] == number for t in r.placed), where, spots if isinstance(spots, tuple) else r.joints(number, spots), w, reach, size)
+    return make
+
+
+def puffing(number):
+    form = Puffing.FORMS[number]
+    return lambda r, where: Puffing(sum(t['number'] == number for t in r.placed), where, r.joints(number, form[0]), form)
+
+
+# What the ships of a level trail, once something tells where they are: {level: {class: its maker}}.
+FLYING = {1: {660: jets}, 2: {1212: trails(1212, 0x161F84, 3, 192), 1213: trails(1213, 0x161FD8, 2, 192)},
+          3: {number: puffing(number) for number in Puffing.FORMS}, 8: {438: trails(438, 0x161A48, (-2.3, 0, 0.3), 288)},
+          9: {1212: trails(1212, 0x161CF0, 3, 192), 1213: trails(1213, 0x161D44, 2, 192)},
+          10: {1973: trails(1973, 0x162074, 2, 192, 1.5, 0x1620B0)}}
+
+
 def standing(kind):
     return lambda _r, things: [kind([t['position'] for t in things], [t['rotation'] for t in things])]
 
@@ -1000,6 +1243,22 @@ class Reader:
             self.ground = effects.Collision(self.level.block(struct.unpack_from('<i', self.level.index, 0x14)[0]))
         return self.ground
 
+    def joints(self, number, count):
+        """(count, 3) places on a class of the points the game's moby_point_position numbers, in the first frame of its first
+        sequence and in the game's axes. The table that the class's word at 0x1C leads to has a chain of joints for each: how
+        many, a half unread here, the joints from the root; the last is the point's."""
+        blob = self.level.block(next(start for own, start, *_ in self.level.classes('moby') if own == number))
+        table, offsets = struct.unpack_from('<i', blob, 0x1C)[0], dict(anim.sequence_offsets(blob))
+        if table <= 0 or struct.unpack_from('<i', blob, table)[0] < count:
+            raise ValueError(f'class {number} has no {count} points')
+        chains = struct.unpack_from(f'<{count}i', blob, table + 4)
+        picked = [blob[at + 3 + struct.unpack_from('<H', blob, at)[0]] for at in chains]
+        skeleton = moby.skeleton(blob, 'rac1')
+        keys = anim.read(blob, offsets[min(offsets)], len(skeleton['joints']), 'rac1', skeleton['inherits'])
+        rig = anim.rig(skeleton, anim.own_joints(keys, skeleton['joints']))
+        _fps, q, t, s = anim.pose(keys, rig)
+        return anim.worlds(q[:1], t[:1], s[:1], [j['parent'] for j in rig['joints']])[0, picked, :3, 3][:, np.argsort(AXES)]
+
     def height(self, spot):
         """The height of the ground under a place, 0 where there is none, as the game has it."""
         found = self.collision().highest(spot[0], spot[1], spot[2] + 0.5, 0.01)
@@ -1017,13 +1276,18 @@ MADE = {0: (0x272F68, 0x26D000), 1: (0x288410, 0x3089F0), 2: (0x2E0450, 0x2EF020
         0x26E978, 0x2E3A30), 18: (0x2E19D8, 0x274FD8, 0x2ED990)}
 
 
+# The same for what ships trail. It is left out for ships that stand as well: the recording has them somewhere on their way.
+TRAILED = {1: (0x2BD100,), 2: (0x2ECA30, 0x2ED420), 3: (0x29CAA8,), 8: (0x2DEC90,), 9: (0x306338, 0x306D28), 10: (0x2EC348,)}
+
+
 def drawn(level):
     """Where a level's program makes the particles that are made here."""
-    return MADE.get(level.number, ()) if liquids.drawn_here(level) else ()
+    return (*MADE.get(level.number, ()), *TRAILED.get(level.number, ())) if liquids.drawn_here(level) else ()
 
 
-def made(level):
-    """[the particles of a level], or []."""
+def made(level, moving=None):
+    """[the particles of a level], or []. ``moving``: {class: ``where`` of ``Flying``} for the ships that move, which then trail
+    what they do in the game; without it they trail nothing."""
     if not liquids.supported(level):
         return []
     r, found = Reader(level), []
@@ -1034,4 +1298,9 @@ def made(level):
                 if len(emitter.places):
                     emitter.number = number
                     found.append(emitter)
+    for number, maker in FLYING.get(level.number, {}).items():
+        if number in (moving or {}) and any(t['number'] == number for t in r.placed):
+            emitter = maker(r, moving[number])
+            emitter.number = number
+            found.append(emitter)
     return [Particles(found, r.pictures)] if found else []
