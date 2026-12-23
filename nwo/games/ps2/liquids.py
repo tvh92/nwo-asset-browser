@@ -18,10 +18,11 @@ import zlib
 
 import numpy as np
 
-from nwo.games.ps2 import gs, world
+from nwo.games.ps2 import effects, gs, world
 
 # {level: the CRC-32 of its program} on the disc of Ratchet & Clank (USA), SCUS-971.99.
-BUILDS = {1: 0x52C1916A, 5: 0xFC6103B6, 7: 0x481229D5, 8: 0x15FBA582, 11: 0xEC566235, 12: 0x4DD2876F, 13: 0x6BF0BEB8, 14: 0x07362F9E}
+BUILDS = {1: 0x52C1916A, 5: 0xFC6103B6, 7: 0x481229D5, 8: 0x15FBA582, 11: 0xEC566235, 12: 0x4DD2876F, 13: 0x6BF0BEB8,
+          14: 0x07362F9E, 16: 0x9D461233}
 EFFECT_TABLE, EFFECT_BANK = 0x58, 0x68   # core index: the effect textures and where their pictures start in the core
 PARTICLE_LISTS, HEIGHT_MAP = 0x6C, 0xA4  # core index: the pictures each kind of particle takes; the height map for the weather
 PVARS, PVAR_DATA, PVAR_INDEX = 0x54, 0x58, 0x58          # the gameplay file's object settings, and which of them an object has
@@ -252,6 +253,138 @@ def pools(program, placed, pictures, sun):
     return dict(tiles=tiles, scale=REFLECTION, clock=CLOCK, light=[sun[0] / along * SUN, sun[1] / along * SUN, -SUN])
 
 
+# -- strips, falls and an ocean --------------------------------------------------------------------------------
+
+# Novalis' running water: (its strips' records, how many, whether they swell), of classes 676, 678, 761 and 1225.
+# l01/scroll_layers.c and l01/scroll_layer.h, FUN_L01_00262618 for what happens to a vertex.
+STRIPS = (0x1E2FC0, 8, False), (0x1E3380, 2, False), (0x1FBC80, 4, True), (0x202D80, 3, True)
+STRIP, RAISED = 0x60, 0x1FBC80    # a record's size; the strips whose second heights the code makes when they are first drawn
+
+
+def strips(program, pictures):
+    """``effects.Strips``'s settings of Novalis, or None."""
+    if program.level.number != 1:
+        return None
+    found = []
+    for at, count, swell in STRIPS:
+        for i in range(count):
+            where = at + i * STRIP
+            vertices, uvs, _bounds, size = program.words(where, '4I')
+            first, second, sway, turn, *moves = program.words(where + 0x10, '3fi4f')
+            colour, one, two, *fixed = program.words(where + 0x30, '4s2I2B')
+            vertices = program.array(vertices, '<f4', size * 4).reshape(-1, 4).copy()
+            if at == RAISED:
+                lift = np.where((np.arange(size) // 2 + np.arange(size) + i) % 2, 0.05, -0.05)
+                vertices[:, 2], vertices[:, 3] = vertices[:, 2] - 0.45 + lift, vertices[:, 2] - 0.45 - lift
+            found.append(dict(vertices=vertices, uvs=program.array(uvs, '<f4', size * 2).reshape(-1, 2), colour=tuple(colour), sway=sway,
+                              turn=turn, swell=swell, moves=[[m * first for m in moves[:2]], [m * second for m in moves[2:]]],
+                              passes=[(pictures(n), 0x64 | f << 8) for n, f in zip((one, two), fixed)]))
+    return found
+
+
+# Falls and running water: shared/rendering/effects/draw_scrolled_mesh_batch.c with l08/mobys/layered_mesh_effect.c (class 600) and
+# batalia_textured_effect.c (1649), l11/mobys/layered_scroll_effect.c and distance_faded_scroll_effect.c, and
+# l12/mobys/scrolling_texture_layers.c (1901). Per effect: (its place, (near, far)) of what fades, or None, and its sheets: how many
+# strips, the tables of their sizes, vertices, uvs and colours, what the colours are scaled by, and the passes over them: (texture,
+# blend, where its fixed factor is, where its speed is, or None for the one that swings, where v starts, whether it fades).
+SHEETS = {
+    8: ((0x161DC0, (20.0, 84.0), (
+        (13, (0x1E2858, 0x1E8268, 0x1E82A0, 0x1E8310), (0.5, 0.5, 0.65, 0.5),
+         ((0x3A, 0x44, 0x161DD0, 0x1DB500, 0.0, False), (0x3B, 0x62, 0x161DD4, None, 0.0, True), (0x3B, 0x68, 0x161DD8, 0x1DB510, 0.0, True))),
+        (11, (0x1DDF40, 0x1E2798, 0x1E27C8, 0x1E2828), (0.25, 0.25, 0.25, 1.0),
+         ((0x3C, 0x48, 0x161DF0, 0x161DE0, 0.0, False), (0x3C, 0x48, 0x161DF4, 0x161DE8, 0.4, False))),
+        (8, (0x1DB518, 0x1DDEC0, 0x1DDEE0, 0x1DDF20), (0.5, 0.5, 0.5, 1.0), ((0x3D, 0x48, 0x161E00, 0x161DF8, 0.0, False),)))),
+        (0x162380, (20.0, 84.0), (
+            (8, (0x1F4C60, 0x1F84C8, 0x1F84E8, 0x1F8528), (0.5, 0.5, 0.65, 0.5),
+             ((0x3A, 0x64, 0x162390, 0x1EF790, 0.0, False), (0x3B, 0x62, 0x162394, None, 0.0, True),
+              (0x3B, 0x68, 0x162398, 0x1EF7A0, 0.0, True))),
+            (6, (0x1F01C8, 0x1F4C00, 0x1F4C18, 0x1F4C48), (0.25, 0.25, 0.25, 1.0),
+             ((0x3C, 0x48, 0x1623B0, 0x1623A0, 0.0, False), (0x3C, 0x48, 0x1623B4, 0x1623A8, 0.4, False))),
+            (2, (0x1623C8, 0x1623D0, 0x1623D8, 0x1623E8), (0.5, 0.5, 0.5, 1.0), ((0x3D, 0x48, 0x1623C0, 0x1623B8, 0.0, False),))))),
+    11: ((0x1624E8, (15.0, 35.0), (
+        (4, (0x162530, 0x162540, 0x162550, 0x162570), (0.7, 1.0, 0.9, 0.5),
+         ((0x2C, 0x44, 0x1624F8, 0x1F14D0, 0.0, False), (0x29, 0x68, 0x1624FC, None, 0.0, True), (0x29, 0x62, 0x1624FC, 0x1F14E0, 0.0, True))),
+        (8, (0x1F9A78, 0x1FF6D0, 0x1FF6F0, 0x1FF730), (0.25, 0.25, 0.25, 0.7),
+         ((0x2A, 0x48, 0x162518, 0x162508, 0.0, False), (0x2A, 0x48, 0x16251C, 0x162510, 0.4, False))),
+        (11, (0x1F4978, 0x1F99B8, 0x1F99E8, 0x1F9A48), (0.5, 0.5, 0.5, 1.0), ((0x2B, 0x48, 0x162528, 0x162520, 0.0, False),)))),
+        (0x1625B8, (80.0, 100.0), (
+            (17, (0x207900, 0x215148, 0x215190, 0x215220), (0.7, 1.0, 0.9, 0.5),
+             ((0x2C, 0x44, 0x1625C8, 0x200710, 0.0, False), (0x29, 0x68, 0x1625CC, None, 0.0, True),
+              (0x29, 0x62, 0x1625CC, 0x200720, 0.0, True))),
+            (9, (0x200728, 0x207860, 0x207888, 0x2078D8), (0.25, 0.25, 0.25, 0.7),
+             ((0x2A, 0x48, 0x1625E8, 0x1625D8, 0.0, False), (0x2A, 0x48, 0x1625EC, 0x1625E0, 0.4, False))),
+            (5, (0x215268, 0x2176F8, 0x217710, 0x217740), (0.5, 0.5, 0.5, 1.0), ((0x2B, 0x48, 0x1625F8, 0x1625F0, 0.0, False),))))),
+    12: ((None, None, (
+        (10, (0x1FBD10, 0x2059E0, 0x205A08, 0x205A58), (0.1, 0.6, 0.4, 0.5), ((0x2C, 0x64, 0x7F, 0x1620D8, 0.0, False),)),
+        (5, (0x205A80, 0x208A98, 0x208AB0, 0x208AE0), (0.1, 0.5, 0.4, 0.5),
+         ((0x2F, 0x64, 0x7F, 0x1620E0, 0.0, False), (0x30, 0x68, 0x1620D4, 0x1620E8, 0.0, False))))),),
+}
+SWING = 0.52, 0.62, 0.06    # shared: how the pass without a speed of its own goes to and fro
+
+
+def sheets(program, pictures):
+    """``effects.Sheets``'s settings of a level, or None."""
+    found = []
+    for middle, reach, parts in SHEETS.get(program.level.number, ()):
+        fade = (program.words(middle, '3f'), *reach) if reach else None
+        for count, tables, scale, passes in parts:
+            counts, *places = (program.array(at, '<u4', count).tolist() for at in tables)
+            vertices, uvs, colours = (np.concatenate([program.array(at, kind, n * width).reshape(-1, width) for at, n in zip(table, counts)])
+                                      for table, (kind, width) in zip(places, (('<f4', 3), ('<f4', 2), ('u1', 4))))
+            shown = np.empty_like(colours)
+            shown[:, :3], shown[:, 3] = [int(s * 255) for s in scale[:3]], colours[:, 3] * np.float32(scale[3])
+            layers = []
+            for texture, blend, fixed, speed, start, fades in passes:
+                fixed = program.words(fixed, 'i')[0] if fixed > 0xFF else fixed
+                layer = dict(texture=pictures(texture), blend=blend | (fixed & 0xFF) << 8, start=(0.0, start), fades=fades,
+                             keep=0 if program.level.number == 12 else effects.NO_DEPTH)
+                layer.update(dict(swing=SWING) if speed is None else dict(rate=program.words(speed, '2f')))
+                layers.append(layer)
+            found.append(dict(vertices=vertices, uvs=uvs, colours=shown, counts=counts, passes=layers, fade=fade))
+    return found or None
+
+
+RESERVOIR, SURFACE, CURVE = 384, 0x1F5B20, 0x161A24         # l12/mobys/water_reservoir.c: its class, a slice's corners, its top's bend
+
+
+def reservoirs(program, placed, pictures):
+    """``effects.Reservoirs``'s settings of Hoven, or None: they stand full, as they do until a switch empties them."""
+    things = [thing for thing in placed if thing['number'] == RESERVOIR] if program.level.number == 12 else []
+    if not things:
+        return None
+    corners, bend = program.array(SURFACE, '<f4', 16).reshape(4, 4)[:, :3], program.words(CURVE, 'f')[0]
+    slices = []
+    for i in range(8):
+        a, b = -0.4 + i * 0.1, -0.3 + i * 0.1
+        part = corners.astype(np.float64)
+        part[:, 1] = a, b, a, b
+        part[:2, 2] = math.cos(a * bend), math.cos(b * bend)
+        slices.append(part)
+    slices, places = np.concatenate(slices), []
+    for thing in things:
+        turned = world.euler_columns(np.array([thing['position']]), np.array([thing['rotation']]), np.ones(1))[0]
+        places.append(slices @ turned[:3, :3] + thing['position'] + (0, 0, 3.0))
+    return dict(texture=pictures(0x10), blend=0x8044, colours=[tuple(c) for c in program.words(0x161A1C, '4s4s')],
+                turn=math.radians(program.words(0x1619CC, 'f')[0]) / 60, places=places)
+
+
+OCEAN = 1111                                                # shared/props/ocean_pokitaru.c
+WAVES = {11: (0x161DF8, 0x1D9AF0), 16: (0x161C50, 0x1D8A10)}  # where its waves' scales and speeds are
+
+
+def ocean(program, placed, pictures):
+    """``effects.Ocean``'s settings of a level, or None."""
+    thing = next((t for t in placed if t['number'] == OCEAN and len(t['settings']) >= 0x30), None)
+    if program.level.number not in WAVES or thing is None:
+        return None
+    near, middle, sky, inner, outer, level, cell, kind, under, rise, ahead, high = struct.unpack_from('<4s4s4s4s4s2fi4f', thing['settings'])
+    speeds, drifts = WAVES[program.level.number]
+    speeds, drifts = program.words(speeds, '2f'), program.array(drifts, '<f4', 4).reshape(2, 2).tolist()
+    return dict(level=level, under=under, near=tuple(near), middle=tuple(middle), sky=tuple(sky), inner=tuple(inner), outer=tuple(outer),
+                cell=cell, rise=rise, ahead=ahead, high=high, flat=pictures(0x16),
+                waves=[(pictures(kind + 0x28 + k), speeds[k], drifts[k]) for k in range(2)])
+
+
 # -- rain --------------------------------------------------------------------------------------------------
 
 RAIN, SNOWS = 1400, (12,)     # the class that makes the weather, and the level where it makes snow
@@ -283,12 +416,26 @@ def rain(level, placed):
 
 # -- a level -----------------------------------------------------------------------------------------------
 
+# {level: the drawing functions of what ``settings`` gives besides pools and rain}: a recording leaves them out.
+DRAWN = {1: (0x2F60F8, 0x2F6150, 0x2FEB28, 0x309BF8), 8: (0x2F0DC8, 0x309030), 11: (0x30A908, 0x31DB50, 0x31E930), 12: (0x2ECAC0, 0x30BE68),
+         16: (0x2DE3C0,)}
+
+
+def drawn(level):
+    """Where a level's program draws what is drawn from the disc instead."""
+    if not supported(level) or zlib.crc32(level.section('overlay')) != BUILDS[level.number]:
+        return ()
+    return DRAWN.get(level.number, ())
+
+
 def supported(level):
     return level.game == 'rac1' and level.number in BUILDS
 
 
 def settings(level, sun):
-    """({'water': ..., 'rain': ...}, {name: RGBA picture}) for ``effects.made``."""
+    """({'water': ..., 'rain': ..., one of ``effects.SURFACES``: ...}, {name: RGBA picture}) for ``effects.made``."""
     program, pictures = Program(level), Pictures(level)
     placed = objects(level.gameplay())
-    return dict(water=pools(program, placed, pictures, sun), rain=rain(level, placed)), pictures.named
+    return dict(water=pools(program, placed, pictures, sun), rain=rain(level, placed), strips=strips(program, pictures),
+                sheets=sheets(program, pictures), reservoirs=reservoirs(program, placed, pictures),
+                ocean=ocean(program, placed, pictures)), pictures.named

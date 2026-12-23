@@ -141,7 +141,7 @@ class _Loader:
         self.world = world.World(source.level(number))
         self.game, self.sets = source.game, self.world.sets
         self.models, self.materials, self.cache, self.points = 0, set(), {}, []
-        self.pools, self.rain = 0, False   # triangles of the computed pools; whether it rains
+        self.liquid, self.rain = 0, False   # triangles of the computed liquids; whether it rains
         self.entries = {}   # (kind, class table row) -> (model entry, the reference of this level's copy)
         self.by_number = {}
         for row in source.index['models']:
@@ -310,7 +310,7 @@ class _Loader:
 
     def show_made(self, made, pictures):
         from nwo.games.ps2 import runtime
-        self.pools = sum(len(m.vertices) // 3 for m in made if isinstance(m, effects.Water))
+        self.liquid = sum(len(m.frame((0, 0, 1000), (1, 0, 0))['positions']) // 3 for m in made)
         self.rain = any(isinstance(m, effects.Rain) for m in made)
         if self.rain:
             self.out.put(('effects', ('particle_textures', runtime.particle_pictures(self.world.level))))
@@ -343,7 +343,7 @@ class _Loader:
                 self.out.put(('note', 'effects', note))
             drawn = self.spawned(frames)
             most = lambda count: max(map(count, frames), default=0)
-            text('effects', f"{most(lambda f: len(f['positions']) // 3) + self.pools:,} triangles")
+            text('effects', f"{most(lambda f: len(f['positions']) // 3) + self.liquid:,} triangles")
             text('particles', f"up to {most(lambda f: 0 if f['particles'] is None else len(f['particles']['kind'])):,}{', and rain' * self.rain}")
             text('point_lights', f"up to {most(lambda f: len(f['lights']))}")
             text('mobys_spawned', f'up to {drawn:,} drawn')
