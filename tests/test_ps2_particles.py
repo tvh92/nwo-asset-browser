@@ -151,11 +151,17 @@ class DiscTests(unittest.TestCase):
         return level.Level(disc.Disc(ISO), number)
 
     def test_the_emitters_of_some_levels(self):
-        for number, names in ((0, {'Smoke'}), (2, {'Vents', 'Rays'}), (6, {'Cables', 'Gas', 'Rays'}), (10, {'Directed', 'Points', 'Drops', 'Scanners', 'Rays'}),
+        for number, names in ((0, {'Smoke'}), (2, {'Vents', 'Rays'}), (6, {'Cables', 'Gas', 'Rays'}), (8, {'Burning', 'Foam', 'Directed'}), (14, {'Beams'}), (10, {'Torches', 'Directed', 'Points', 'Drops', 'Scanners', 'Rays'}),
                               (12, {'Snow', 'Rays'})):
             with self.subTest(level=number):
                 engine, = particles.made(self.level(number))
                 self.assertLessEqual(names, {type(emitter).__name__ for emitter in engine.emitters})
+
+    def test_a_recording_drops_what_a_drawing_function_made(self):
+        records = np.zeros((3, 16), '<u4')
+        records[:, 0], records[:, 10] = (2, 2, 43), (0x10806080, 1, 0x10806080)
+        level = self.level(14)
+        self.assertEqual(particles.known(level, records.view(np.uint8)).tolist(), [True, False, False])
 
     def test_ships_trail_once_they_move(self):
         still = lambda count: lambda tick: (np.tile([100.0 + tick * 0.3, 100, 100], (count, 1)), np.tile(np.eye(3), (count, 1, 1)))

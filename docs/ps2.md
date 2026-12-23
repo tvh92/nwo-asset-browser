@@ -187,10 +187,13 @@ Pools and rain were checked against the game's code in the emulator. The setting
 
 `particles.py` gives particles off without a loop, from the objects in the gameplay file and the numbers in the level's program:
 
-- **Smoke and steam:** Veldin's fires (class 760, the smoke only), Aridia's vents (1479), the smoke columns of Batalia and Orxon (648) and Nebula G34's gas (911).
-- **Sparks:** Nebula G34's broken cables (1512).
+- **Smoke and fire:** Veldin's fires (class 760, the smoke only), the embers and smoke of Batalia's screens of fire (671), Orxon's flames that blow by turns (702), Aridia's vents (1479), the smoke columns of Batalia and Orxon (648) and Nebula G34's gas (911).
+- **Sparks:** Nebula G34's broken cables (1512) and Oltanis' beams (1224). The beams are drawn with other random numbers, so their sparks start near them, not on them.
+- **Ships' trails:** the smoke of Novalis' jets (660 with 27), the sparks of the ships over Batalia (438), Aridia, Gaspar (1212 and 1213) and Orxon (1973), and the smoke of Kerwan's traffic (115 to 118, 120 and 132). `made` takes a function for each class that tells where its ships are at a tick. Without it they trail nothing, and the recording leaves them out as well.
 - **Water and weather:** the foam below Batalia's falls (1641), Orxon's bubbles (1544) and drops (1240), and Hoven's snow (1400).
 - **Glows made of particles:** the rays around gold bolts (1134, with sparks), infobots that stand (750), energy balls (1038) and the gadgets and items that lie in the levels (470, 18, 1005, 1016, 1120, 1290, 1354, 1388 and 1428); Orxon's scanners (1301), the targets of class 803 and the veils of class 78.
+
+The glows of things to pick up are hidden with the objects (`Particles.tied`).
 
 The game makes them near the camera and Ratchet only. Here an object starts when the camera is within the distance at which its particles have faded out, plus 16 units, whichever way the camera looks. After a jump of the camera, 150 ticks run at once so that the air is not empty. From 6,000 living particles on, the objects furthest away stop, and 8,000 is the most; the game's pool holds 2,048. The levels stay below 2,000.
 
@@ -199,9 +202,9 @@ The game makes them near the camera and Ratchet only. Here an object starts when
 What is not the game's, or is missing:
 
 - The flashes over electric water never pause: the length of the pause is nought in the program, and the first wait of 200 ticks is left out. They show from inside the object's volume, as in the game, but for the camera instead of Ratchet.
+- Orxon's flames go through walls; the game stops them there.
 - The rays stay at the place in the gameplay file. The game lifts and rocks some of these objects.
-- The jets over Novalis trail smoke along their flight (class 27). The viewer keeps them parked, so they have none.
-- What only a fight, Ratchet or a switch starts is left out. So are, for now: the splitting flames of class 702 and the glowing balls on the wires (947) in Orxon, the sparks of Oltanis' beams (1224), the bubbles of class 1524 in Pokitaru, the puffs of class 671 in Batalia, and those of the platforms of class 240 in Hoven. The recording still shows those of them that it caught.
+- What only a fight, Ratchet or a switch starts is left out. So are, for now: the glowing balls on the wires (947) in Orxon, the bubbles of class 1524 in Pokitaru, the sparks of Kerwan's traffic of classes 75 and 119, which are objects of their own, and those of the platforms of class 240 in Hoven. The recording still shows those of them that it caught.
 
 The update rules were compared with the game's own functions in the emulator, from equal records: every kind but the one of the targets and one that no emitter uses ends at the same tick, with places and sizes equal up to rounding and colours within one step. The targets' places stay within 0.0005 unit. Random numbers differ, so for the emitters the rates and ranges were compared, and they agree where the game's pool is not full. Nebula G34's light has the game's colours, place and radius.
 

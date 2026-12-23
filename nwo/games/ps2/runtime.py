@@ -639,6 +639,7 @@ class Program:
             return None
         raw = np.frombuffer(self.ee.ram, np.uint8, count * PARTICLE, pool).reshape(count, PARTICLE)
         raw = raw[(raw[:, 1] & 0x80 == 0) & raw[:, 0:16].any(axis=1)].copy()
+        raw = raw[~particles.known(self.level, raw)]
         if not len(raw):
             return None
         floats = raw.view('<f4')
