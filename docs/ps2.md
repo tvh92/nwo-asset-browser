@@ -163,7 +163,7 @@ Water, most effects, particles, point lights and many objects are in no file: th
 - `ee.py` translates the Emotion Engine's and VU0's instructions to Python, a block at a time. The console's devices are left out.
 - `runtime.py` loads the level as the game does, runs its ticks and reads what they leave in memory: the draw callbacks' quads and strips, the particle pool, the eight point lights and the mobys past the placed ones. Each level is a separate build, so functions are found by a hash of their instructions (`SIGNATURES`).
 - `live.py` records about 3.5 seconds (30 frames a second) in a separate process and closes them to a loop. This takes one to two and a half minutes the first time a level is opened, while the level itself is already usable. The loop is then kept in `.cache/ps2_rac1/level_effects/`.
-- `effects.py`, `particles.py`, `lights.py`, `glows.py`, `spawned.py` and `attacks.py` hold what is written out by hand instead of recorded (below).
+- `effects.py`, `particles.py`, `lights.py`, `glows.py`, `nearby.py`, `spawned.py` and `attacks.py` hold what is written out by hand instead of recorded (below).
 - `nwo/levels/live_effects.py` draws both with the console's blending, under **Game vertex light** only. **Animate** holds them.
 
 **Drawing order.** The game's frame draws terrain, ties, shrubs, mobys and particles, and runs four lists of draw callbacks: after the ties, after the shrubs, after the mobys and after the particles (Lombyte's `rendering/debug/draw_debug_profiler.c`). The seas of Aridia, Rilgar and Umbris, Gaspar's lava and Hoven's falls are in the first list, so `vertex_lit.draw_level` draws them before the shrubs and objects, whose see-through texels write no depth (`effects.FIRST`). Everything else made here is drawn after the objects, as is all of the recording, although some of it belongs to the other lists.
@@ -195,6 +195,15 @@ Pools and rain were checked against the game's code in the emulator. The setting
 - **Lamps and fires**: breakable and swinging lamps, flames and their beds, Batalia's screens of fire, lightning.
 - **Rilgar's ships** (79): the three glows of each, which go from red to green and back, and the three bands behind it, where a function tells where the ships are. The places follow the running level.
 - **Vendors and nanotech**: a vendor's four lights with the ring that opens above it, the balls in the nanotech crates, and the light over the locks that Gadgetbots open (1302, in Nebula G34 and Orxon). The last shows wherever the camera is within 32 units and closes beyond 36. The number of bots that a lock wants hangs in its light while Clank is played, so in Orxon, which starts with him, and not in Nebula G34 (`particles.Numbers`).
+- **What a level shows only near the camera** (`nearby.py`). The game makes these when the camera or Ratchet is near, or only while it draws the object. A level run from its start does neither, so its recording has none of them:
+  - the pulsing glow of the red lamps (1060) in Veldin, Aridia, Rilgar and the Veldin finale;
+  - the lights that flash once a second on the ships of Aridia and Gaspar (1212 and 1213), where a function tells where the ships are;
+  - the beams of the gates in Rilgar's maze (838), the shaking beams across three doors in Hoven (1345), and the violet strands between the posts of Hoven that slide to and fro (1259);
+  - the lightning across two passages of Nebula G34 (1123); the two barriers that wait for another one are left out;
+  - the turning rings in the grind rail barriers of Kalebo III (1443) and the Veldin finale (1890);
+  - the arc over the electric water (655) of Quartu and Veldin Orbit, from within the object's box; its light and the sparks at its ends are at the same place;
+  - the glass of the three ships in Umbris (529);
+  - the fans of light under water in Veldin Orbit (669) with the sparks along their edges.
 
 **What a level creates** (`spawned.py`). `Group.at` gives the places of the objects of one class at any time; `live_effects.Effects.refresh` asks for them each frame, all at one time. The recording's objects of those classes are not shown.
 
@@ -227,6 +236,7 @@ Inferred: an object that takes Ratchet's light and colour in the game takes its 
 - **Sparks:** Nebula G34's broken cables (1512), and Oltanis' beams (1224) and the lightning (684) where it meets the ground, of the same arc as `glows.Lightning`. `glows.Strikes` tells when and where a beam strikes, from its number and the time alone, so the beam and its sparks are of the same strike.
 - **Ships' trails:** the smoke of Novalis' jets (660 with 27), the sparks of the ships over Batalia (438), Aridia, Gaspar (1212 and 1213) and Orxon (1973), the smoke of Kerwan's traffic (115 to 118, 120 and 132), and the haze behind the traffic of Kalebo III (1667, 1669 and 1671; 1668 and 1670 leave none). `made` takes a function for each class that tells where its ships are at a tick. Without it they trail nothing, and the recording leaves them out as well.
 - **Water and weather:** the foam below Batalia's falls (1641), what drips from Pokitaru's tankers (1524: its sparks, splashes, rings and bubbles), Orxon's bubbles (1544) and drops (1240), and Hoven's snow (1400).
+- **Rain curtains:** a ring of long drops around one place in Batalia and one in Oltanis (1629), while the camera is within 18 or 35 units. `effects.Rain` makes them with the rest of the rain.
 - **Foam** at the foot of the fall beside Novalis' bridge (751), from within the box of that pool; it was missing from the recording, which is made at the level's start.
 - **Glows made of particles:** the jets of the hoverboards that wait in Rilgar and Kalebo III (439), the tops of Oltanis Orbit's forcefield towers (170), the rays around gold bolts (1134, with sparks), infobots that stand (750), energy balls (1038) and the gadgets and items that lie in the levels (470, 18, 1005, 1016, 1120, 1290, 1354, 1388 and 1428); Orxon's scanners (1301), the glows around the balls on its wires (947), the targets of class 803 and the veils of class 78.
 
@@ -239,6 +249,7 @@ The game makes them near the camera and Ratchet only. Here an object starts when
 What is not the game's, or is missing:
 
 - The flashes over electric water never pause: the length of the pause is nought in the program, and the first wait of 200 ticks is left out. They show from inside the object's volume, as in the game, but for the camera instead of Ratchet.
+- Of `nearby.py` the distances at which the game stops are left out, and the camera stands for Ratchet. The rain curtains, the arc and the fans keep their limits. The game shows the fans only while Ratchet swims; here they show while the camera is in the water's boxes. The beams of Hoven's doors go out in the game once a linked object reaches one of its states, which is not followed.
 - Orxon's flames stop at the walls of the collision grid, as in the game, but go through placed objects, which the game's stop at.
 - Of Hoven's platforms (240) only the one that waits for another object gives something off, as in the game. The others do so in no state they reach without Ratchet.
 - The rays stay at the place in the gameplay file. The game lifts and rocks some of these objects.

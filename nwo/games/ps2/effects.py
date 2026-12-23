@@ -555,7 +555,9 @@ FILL = 90                  # ticks until as many drops fall as will
 
 class Rain:
     """Rain around the camera. ``settings``: ``stride``, ``low``, ``high`` and ``rows`` of the height map, ``streaks`` and
-    ``splashes``: the numbers of their particle textures."""
+    ``splashes``: the numbers of their particle textures; ``curtains``: rings of long drops, each (x, y, z, how near the camera must
+    be, the outer and inner radius, how near the camera none fall, how many a tick, their speed, how far they fall, their spread)
+    of shared/rendering/effects/radial_particle_emitter.c."""
 
     weather = True   # drawn with the particles
 
@@ -563,9 +565,9 @@ class Rain:
         self.random, self.collision = np.random.default_rng(seed), collision
         self.ground = Ground(*(settings[k] for k in ('stride', 'low', 'high', 'rows')))
         self.streaks, self.pictures = (np.array(settings[k], np.uint8) for k in ('streaks', 'splashes'))
-        self.eye, self.wait = None, 0.0
+        self.eye, self.wait, self.curtains = None, 0.0, settings.get('curtains', ())
         self.drops = dict(position=np.zeros((0, 3)), end=np.zeros((0, 3)), speed=np.zeros((0, 3)), ground=np.zeros(0),
-                          far=np.zeros(0, bool))
+                          far=np.zeros(0, np.int64))        # ``far``: 0 a short drop, 1 a wide one, 2 a curtain's
         self.splashes = dict(position=np.zeros((0, 3)), life=np.zeros(0, np.int64), alpha=np.zeros(0, np.int64))
 
     def _weather(self):
@@ -591,7 +593,20 @@ class Rain:
         speed[:, 2] = -fall * TICK
         size = np.where(far, self.random.uniform(1.0, 5.0, len(far)), self.random.uniform(0.01, 1.0, len(far)))
         end = places + speed * (size / np.linalg.norm(speed, axis=1))[:, None]
-        new = dict(position=places, end=end, speed=speed, ground=np.maximum(ground, eye[2] - BELOW), far=far)
+        new = dict(position=places, end=end, speed=speed, ground=np.maximum(ground, eye[2] - BELOW), far=far.astype(np.int64))
+        self.drops = {k: np.concatenate([v, new[k]]) for k, v in self.drops.items()}
+
+    def _curtain(self, eye, x, y, z, reach, outer, inner, clear, count, fall, depth, spread):
+        if math.hypot(eye[0] - x, eye[1] - y) >= reach:
+            return
+        r = self.random
+        turns, sizes = r.uniform(-math.pi, math.pi, count), r.uniform(inner, outer, count)
+        places = np.stack([x + np.cos(turns) * sizes, y + np.sin(turns) * sizes, np.full(count, z)], 1)
+        places = places[np.hypot(places[:, 0] - eye[0], places[:, 1] - eye[1]) > clear]
+        count = len(places)
+        speed = np.concatenate([self.wind + r.uniform(-spread, spread, (count, 2)) * TICK, np.full((count, 1), -fall * TICK)], 1)
+        end = places + speed * (r.uniform(20.0, 30.0, count) / np.linalg.norm(speed, axis=1))[:, None]
+        new = dict(position=places, end=end, speed=speed, ground=np.full(count, z - depth), far=np.full(count, 2))
         self.drops = {k: np.concatenate([v, new[k]]) for k, v in self.drops.items()}
 
     def _splashes(self, eye, places):
@@ -616,7 +631,7 @@ class Rain:
         cell = d['end'][:, :2].astype(np.int64)
         step = d['speed'] + drift
         d['end'], d['position'] = d['end'] + step, d['position'] + step
-        moved = (cell != d['end'][:, :2].astype(np.int64)).any(axis=1)
+        moved = (cell != d['end'][:, :2].astype(np.int64)).any(axis=1) & (d['far'] < 2)         # a curtain's fall as far as they do
         d['ground'][moved] = np.maximum(self.ground(d['end'][moved]), eye[2] - BELOW)
         d['speed'][:, 2] -= GRAVITY
         alive = ~moved | (d['end'][:, 2] >= d['ground'])
@@ -641,6 +656,8 @@ class Rain:
         self._drops(eye, self._around(eye, forward, 0, 8, more), np.full(more, FALL), np.zeros(more, bool))
         self._splashes(eye, self._around(eye, forward, 30, 30, more))
         self._splashes(eye, self._around(eye, forward, 4, 8, more // 2))
+        for curtain in self.curtains:
+            self._curtain(eye, *curtain)
         self._fall(eye, drift)
 
     def step(self, ticks, eye, forward):
@@ -658,16 +675,16 @@ class Rain:
         both = lambda a, b, kind: np.concatenate([np.broadcast_to(np.asarray(a, kind), (drops, *np.shape(a)[1:])),
                                                   np.broadcast_to(np.asarray(b, kind), (splashes, *np.shape(b)[1:]))])
         each = lambda a, b, kind=np.float32: both(np.reshape(a, (-1, 1))[:, 0], np.reshape(b, (-1, 1))[:, 0], kind)
-        alpha = np.where(d['far'], 0xD, 0x14)
+        alpha = np.where(d['far'] > 0, 0xD, 0x14)
         colour, colour_end = np.empty((drops + splashes, 4), np.uint8), np.zeros((drops + splashes, 4), np.uint8)
         colour[:drops, :3], colour[:drops, 3] = 0x60, alpha >> 2
         colour_end[:drops, :3], colour_end[:drops, 3] = (0x70, 0x70, 0x90), alpha
         colour[drops:, :3], colour[drops:, 3] = (0x70, 0x70, 0x90), s['life'] * s['alpha'] // LIFE
         picture = np.minimum((LIFE - s['life']) * 9 // LIFE, len(self.pictures) - 1)
-        particles = dict(kind=each(3, 0, np.uint8), texture=each(self.streaks[d['far'].astype(int)], self.pictures[picture], np.uint8),
+        particles = dict(kind=each(3, 0, np.uint8), texture=each(self.streaks[np.minimum(d['far'], 1)], self.pictures[picture], np.uint8),
                          blend=each(0x44, 0x48, np.uint8), colour=colour, turn=each(0, 0xA0 / 256), near=each(1.0, 0.5),
                          far=each(192.0, 128.0), size=each(0, SPLASH_SIZE), colour_end=colour_end,
-                         position=both(d['position'], s['position'], np.float32)[:, _ORDER], width=each(np.where(d['far'], 0.5, 0.015), 0),
+                         position=both(d['position'], s['position'], np.float32)[:, _ORDER], width=each(np.array([0.015, 0.5, 1.0])[d['far']], 0),
                          end=both(d['end'], s['position'], np.float32)[:, _ORDER], width_end=each(1.0, 0))
         return dict(positions=np.zeros((0, 3), np.float32), uvs=np.zeros((0, 2), np.float32), colours=np.zeros((0, 4), np.uint8),
                     runs=[], particles=particles)

@@ -868,6 +868,12 @@ class Lightning(Part):
 
 # -- what the parts are made of, read from the disc ----------------------------------------------------------
 
+def boxes(gameplay, indices):
+    """The (4, 3) matrices of the gameplay file's boxes of these numbers; a negative one names none."""
+    table = world._table(gameplay, liquids.BOXES, 0x80)
+    return [np.frombuffer(table[k].tobytes(), '<f4', 16).reshape(4, 4)[:, :3].astype(float) for k in indices if 0 <= k < len(table)]
+
+
 class Reader:
     """A level's program, its placed objects and its pictures."""
 
@@ -884,8 +890,7 @@ class Reader:
 
     def boxes(self, indices):
         """The (4, 3) matrices of the gameplay file's boxes of these numbers; a negative one names none."""
-        table = world._table(self.gameplay, liquids.BOXES, 0x80)
-        return [np.frombuffer(table[k].tobytes(), '<f4', 16).reshape(4, 4)[:, :3].astype(float) for k in indices if 0 <= k < len(table)]
+        return boxes(self.gameplay, indices)
 
     def vectors(self, at, count, width=4):
         return self.array(at, '<f4', count * width).reshape(-1, width)[:, :3].astype(np.float64)
@@ -1320,7 +1325,8 @@ MAKERS = (mirrors, ripples, panes, lifts, fields, containers, beams, bolts, spar
 def parts(level, pictures):
     """({function: the parts drawn instead of it}, notes) of a level."""
     r, found, notes = Reader(level, pictures), {}, []
-    for make in MAKERS:
+    from nwo.games.ps2 import nearby
+    for make in (*MAKERS, *nearby.MAKERS):
         try:
             found.update(make(r))
         except (ValueError, IndexError, KeyError, StopIteration, struct.error) as error:

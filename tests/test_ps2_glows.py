@@ -11,7 +11,7 @@ from unittest import mock
 
 import numpy as np
 
-from nwo.games.ps2 import effects, glows, liquids, particles, spawned
+from nwo.games.ps2 import effects, glows, lights, liquids, nearby, particles, spawned
 from nwo.levels import live_effects
 
 ISO = os.environ.get('RAC1_ISO', '')
@@ -125,6 +125,82 @@ class DiscTests(unittest.TestCase):
         self.assertLess(abs(found[5][0][:, 0].min() - (100 + (120 - 17) * 0.5 - 1.5)), 0.01)
         self.assertEqual(list(ships.batches(np.array([50.0, 0, 0]), AHEAD)), [])
         self.assertTrue({0x2D6F48, 0x2D7920} <= set(glows.drawn(own)))
+
+    def drawn(self, number, make, eye=(0.0, 0, 0), ticks=0):
+        """The batches of the parts that a maker of ``nearby`` gives a level, and the parts."""
+        own = level(number) if isinstance(number, int) else number
+        found = [part for parts in make(glows.Reader(own, lambda index: index)).values() for part in parts]
+        for part in found if ticks else ():
+            part.clock = ticks / 60
+            part.step(ticks, np.array(eye, float), AHEAD)
+        return [batch for part in found for batch in part.batches(np.array(eye, float), AHEAD)], found
+
+    def test_what_is_made_only_near_the_camera_is_drawn(self):
+        for make, number, vertices, middle, reach in (
+                (nearby.orbs, 5, 25 * 6, (283.1, 197.1, 147.7), 2), (nearby.orbs, 18, 201 * 6, (410.2, 513.9, 102.7), 2),
+                (nearby.gates, 5, None, (335.2, 296.6, 72.0), 6), (nearby.fences, 12, None, (207.0, 308.9, 42.3), 4),
+                (nearby.links, 12, None, (198.2, 332.4, 47.1), 2), (nearby.chain, 6, None, (262.5, 318.4, 142.0), 6),
+                (nearby.rings, 16, None, (154.9, 99.6, 81.8), 6), (nearby.rings, 18, None, (494.5, 785.7, 95.0), 6),
+                (nearby.glass, 7, 30 * 6 * 3, (178.1, 449.1, 34.5), 4)):
+            with self.subTest(make=make.__name__, level=number):
+                batches, _parts = self.drawn(number, make, middle, 30)
+                places = np.concatenate([batch[0] for batch in batches])
+                self.assertTrue(np.isfinite(places).all())
+                self.assertLess(np.linalg.norm(places - middle, axis=1).min(), reach)
+                if vertices:
+                    self.assertEqual(len(places), vertices)
+        self.assertEqual([make(glows.Reader(level(1), None)) for make in nearby.MAKERS], [{}] * len(nearby.MAKERS))
+        self.assertTrue({0x3199C8, 0x30DE90} <= set(glows.drawn(level(5))))
+
+    def test_the_lights_of_ships_need_to_know_where_they_are(self):
+        own = level(2)
+        flashers = [part for parts in nearby.flashers(glows.Reader(own, lambda index: index)).values() for part in parts]
+        self.assertEqual({part.number: len(part.phases) for part in flashers}, {1212: 6, 1213: 6})
+        for part in flashers:
+            part.ways.clear()
+        self.assertEqual([list(part.batches(EYE, AHEAD)) for part in flashers], [[], []])
+        still = lambda _tick: (np.tile((50.0, 60, 70), (6, 1)), np.tile(np.eye(3), (6, 1, 1)))
+        particles.made(own, {1212: still, 1213: still})
+        seen = np.zeros(2, int)
+        for tick in range(60):
+            for k, part in enumerate(flashers):
+                part.clock = tick / 60
+                for batch in part.batches(EYE, AHEAD):
+                    seen[k] += 1
+                    self.assertLess(np.linalg.norm(batch[0] - (50, 60, 70), axis=1).max(), 12)
+        self.assertTrue(((seen > 0) & (seen < 60)).all(), seen)           # they go out in between
+
+    def test_the_links_of_hoven_follow_their_posts(self):
+        _batches, (links,) = self.drawn(12, nearby.links, ticks=30)
+        before = np.concatenate([batch[0] for batch in links.batches(EYE, AHEAD)])
+        places = links.places + (0, 0, 5)
+        links.ways[1259] = lambda _tick: (places, np.tile(np.eye(3), (len(places), 1, 1)))
+        after = np.concatenate([batch[0] for batch in links.batches(EYE, AHEAD)])
+        links.ways.clear()
+        self.assertEqual(before.shape, after.shape)
+        self.assertGreater(after[:, 2].mean() - before[:, 2].mean(), 3)
+
+    def test_an_arc_its_light_and_its_sparks_are_in_one_place(self):
+        for number, inside in ((15, (219.0, 137.3, 41.0)), (17, (499.5, 557.9, 139.0))):
+            with self.subTest(level=number):
+                own, inside = level(number), np.array(inside)
+                shocks, = nearby.shocks(own, own.gameplay(), glows.Reader(own, None).placed)
+                self.assertIs(self.drawn(own, nearby.arcs)[1][0].shocks, shocks)
+                self.assertTrue(any(getattr(light, 'shocks', None) is shocks for light in lights.made(own)[0].sources))
+                self.assertGreater(len(self.drawn(own, nearby.arcs, inside, 30)[0]), 0)
+                self.assertEqual(self.drawn(own, nearby.arcs, (0, 0, 0), 30)[0], [])
+
+    def test_the_fans_of_the_fleet_turn_and_give_sparks_in_the_water(self):
+        inside = np.array([508.6, 515.8, 130.0])
+        batches, (fans,) = self.drawn(17, nearby.swept, inside, 30)
+        self.assertEqual([len(batch[0]) for batch in batches], [15 * 3 * 6] * 2)
+        self.assertEqual(list(fans.batches(np.zeros(3), AHEAD)), [])
+        self.assertFalse(np.allclose(fans.matrix(3, 0), fans.matrix(3, 30)))
+        reader = particles.Reader(level(17))
+        own = particles.Particles(particles.sweeping(reader, None), reader.pictures)
+        own.level_time = 1.0
+        own.step(30, inside, AHEAD)
+        self.assertGreater(len(own.living[60]), 100)
 
     def test_the_light_of_a_lock_opens_near_the_camera(self):
         locks, = glows.locks(glows.Reader(level(10), lambda number: number))[0x2E7520]

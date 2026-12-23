@@ -1623,6 +1623,59 @@ class Crackles(Emitter):
                     p.b[:, 0x2B], p.f[:, 11:14], p.f[:, 14] = 0x7F, way, fall
 
 
+class Shocking(Emitter):
+    """shared/props/electric_water.c, class 655: what flares up at both ends of ``nearby.Arcs`` each tick."""
+
+    def __init__(self, shocks):
+        super().__init__([(0, 0, 0)])
+        self.shocks = shocks
+
+    def near(self, _eye, _share):
+        return np.zeros(1, np.int64)
+
+    def tick(self, e, _on):
+        found, r = self.shocks.at(e.now, e.eye), e.random
+        if found is None:
+            return
+        ahead = found[1] - found[0]
+        # A tenth of a unit a tick along the arc, out of its way by what the game's two turns add.
+        turn, rise = math.atan2(ahead[1], ahead[0]) + r.uniform(math.radians(30), math.radians(60)) * r.choice((-1, 1)), r.uniform(-math.radians(20), math.radians(70))
+        way = np.array([math.cos(turn) * math.cos(rise), math.sin(turn) * math.cos(rise), math.sin(rise)]) * self.SPEED
+        one, two = r.uniform(0.2, 0.6), r.uniform(0.15, 3.0)
+        spin = lambda: int(r.integers(1, 9) * r.choice((-1, 1)))
+        side = spin()
+        for place, colour, life, first, last, turns, speed in ((found[0], 0x7F7F2020, 15, one * 0.3, one, side, way),
+                                                               (found[0], 0x307F7F7F, 15, one * 0.15, one * 0.5, -side, way),
+                                                               (found[1], 0x7F7F2020, 12, two * 0.1, two, spin(), way * 0)):
+            p = e.make(53, 1, colour=colour, life=life, size=first * UNIT, position=place, far=224, blend=ADDED)
+            p.f[:, 8], p.f[:, 9], p.h[:, 20], p.b[:, 0x2A] = first * UNIT, last * UNIT, life, turns & 255
+            p.b[:, 0x2B], p.f[:, 11:14], p.f[:, 14] = colour >> 24, speed, 0
+
+    SPEED = 0.09
+
+
+class Sweeping(Emitter):
+    """l17/mobys/fleet_rotating_radial_effect.c, class 669: sparks along the edges of ``nearby.Fans``."""
+
+    reach, MANY, LIFE = 48.0, 8, 4
+
+    def __init__(self, fans, colour, size):
+        super().__init__([thing['position'] for thing in fans.things])
+        self.fans, self.colour, self.size = fans, colour, size
+        self.ends = fans.blades[:, 1:3].reshape(-1, 3)
+
+    def tick(self, e, on):
+        if not len(on) or not self.fans.near(e.eye):
+            return
+        for k in on:
+            out = np.repeat(self.ends @ self.fans.matrix(k, e.now)[:3, :3], self.MANY, 0)
+            r, count = e.random, len(out)
+            life, inward = np.maximum(r.uniform(self.LIFE * 0.5, self.LIFE, count).astype(np.int64), 1), r.integers(0, 2, count) == 0
+            way = np.where(inward[:, None], -out, out)
+            places = self.places[k] + np.where(inward[:, None], out, 0) + way * r.uniform(0, 0.9, (count, 1))
+            glints(e, places, along(way, r.uniform(10 * TICK, self.fans.radius / (life * 4))), self.colour, life, self.size)
+
+
 class Drippings(Emitter):
     """l11/mobys/bubble.c, class 1524: the sparks of what drips from the tankers, its splash in the sea and the bubbles as it
     dissolves. ``spawned.Drips`` tells of each."""
@@ -2054,12 +2107,20 @@ def trails(number, at, spots, reach, size=1.0, other=None):
     return make
 
 
-def told(number):
-    """For a class whose glows and trails ``glows`` draws: it is told where they are."""
-    def make(r, where):
-        spawned.shared(r.level, 'ways', dict)[number] = where
-        return []
-    return make
+def shocking(r, _things):
+    from nwo.games.ps2 import nearby
+    return [Shocking(own) for own in nearby.shocks(r.level, r.gameplay, r.placed)]
+
+
+def sweeping(r, _things):
+    from nwo.games.ps2 import nearby
+    found = nearby.fans(r.level)
+    return [Sweeping(found, r.program.words(0x161B94, 'I')[0], r.program.words(0x161B8C, 'f')[0])] if found else []
+
+
+def told(_r, _where):
+    """For a class whose effects ``glows`` draws: ``made`` tells it where they are."""
+    return []
 
 
 def traffic(number):
@@ -2090,9 +2151,9 @@ def rockets(r, _things):
 
 # What the ships of a level trail, once something tells where they are: {level: {class: its maker}}.
 FLYING = {1: {660: jets, 688: bombing}, 2: {1212: trails(1212, 0x161F84, 3, 192), 1213: trails(1213, 0x161FD8, 2, 192)},
-          3: {number: puffing(number) for number in Puffing.FORMS}, 5: {79: told(79)}, 8: {438: trails(438, 0x161A48, (-2.3, 0, 0.3), 288)},
+          3: {number: puffing(number) for number in Puffing.FORMS}, 5: {79: told}, 8: {438: trails(438, 0x161A48, (-2.3, 0, 0.3), 288)},
           9: {1212: trails(1212, 0x161CF0, 3, 192), 1213: trails(1213, 0x161D44, 2, 192)},
-          10: {1973: trails(1973, 0x162074, 2, 192, 1.5, 0x1620B0)}, 16: {number: traffic(number) for number in (1667, 1669, 1671)}}
+          10: {1973: trails(1973, 0x162074, 2, 192, 1.5, 0x1620B0)}, 12: {1259: told}, 16: {number: traffic(number) for number in (1667, 1669, 1671)}}
 
 ALONE = {688}            # those whose way is known here as well
 
@@ -2153,7 +2214,7 @@ GIVERS = {0: {760: smoke}, 1: {751: pooling}, 2: {1479: vents}, 6: {1512: cables
           8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)], 435: rockets},
           9: {265: impacts},
           10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda r, t: [Torches(t, r.collision())], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners), 1302: lambda _r, t: [Numbers([x for x in t if struct.unpack_from('<i', x['settings'])[0] != -1])]},
-          11: {1264: drippings}, 12: {240: platforms}, 13: {170: towers}, 14: {1224: beams, 684: crackles}, 15: {1394: bursts},
+          11: {1264: drippings}, 12: {240: platforms}, 13: {170: towers}, 14: {1224: beams, 684: crackles}, 15: {1394: bursts, 655: shocking}, 17: {655: shocking, 669: sweeping},
           16: {439: boards}}
 
 
@@ -2231,6 +2292,8 @@ def made(level, moving=None):
                     found.append(emitter)
     for number, maker in FLYING.get(level.number, {}).items():
         where = (moving or {}).get(number)
+        if where:
+            spawned.shared(level, 'ways', dict)[number] = where
         if (where or number in ALONE) and any(t['number'] == number for t in r.placed):
             given = maker(r, where)
             for emitter in given if isinstance(given, list) else [given]:

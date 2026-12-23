@@ -491,7 +491,7 @@ def seas(program, gameplay, placed, pictures):
 
 # -- rain --------------------------------------------------------------------------------------------------
 
-RAIN, SNOWS = 1400, (12,)     # the class that makes the weather, and the level where it makes snow
+RAIN, CURTAIN, SNOWS = 1400, 1629, (12,)     # the classes that make the weather and more of it round a place, and the level where it makes snow
 STREAK, SPLASH = 0, 1         # kinds of particle
 
 
@@ -522,7 +522,11 @@ def rain(level, placed):
     ground = height_map(level) if any(thing['number'] == RAIN for thing in placed) else None
     if level.number in SNOWS or ground is None:
         return None
-    return dict(ground, streaks=particle_textures(level, STREAK, 2), splashes=particle_textures(level, SPLASH, 10))
+    curtains = []
+    for thing in (thing for thing in placed if thing['number'] == CURTAIN):
+        reach, outer, inner, clear, count, fall, _slowest, depth, spread = struct.unpack_from('<4fi4f', thing['settings'], 4)
+        curtains.append((*thing['position'], reach, outer, inner, clear, count, fall, depth, spread))
+    return dict(ground, streaks=particle_textures(level, STREAK, 2), splashes=particle_textures(level, SPLASH, 10), curtains=curtains)
 
 
 PUFFS, PUFF, PUFF_SPEED = 1425, 0x22, 0x162198   # l15/mobys/puff_emitter.c: its class, its kind of particle, where their speed is
@@ -540,8 +544,8 @@ def puffs(program, placed):
 
 # {level: the functions that draw, or make the particles of, what ``settings`` gives besides pools and rain}: a recording leaves them out.
 DRAWN = {1: (0x2F60F8, 0x2F6150, 0x2FEB28, 0x309BF8), 2: (0x2EA048,), 3: (0x2DC990,), 5: (0x316070,), 7: (0x2F8038, 0x30D420),
-         8: (0x2DA0D0, 0x2F0DC8, 0x309030), 9: (0x2EF750,), 11: (0x30A908, 0x31DB50, 0x31E930), 12: (0x2ECAC0, 0x30BE68),
-         14: (0x303350,), 15: (0x2EB928,), 16: (0x2DE3C0,)}
+         8: (0x2DA0D0, 0x2F0DC8, 0x309030, 0x3085F0), 9: (0x2EF750,), 11: (0x30A908, 0x31DB50, 0x31E930), 12: (0x2ECAC0, 0x30BE68),
+         14: (0x303350, 0x3088B0), 15: (0x2EB928,), 16: (0x2DE3C0,)}
 
 
 def drawn_here(level):
