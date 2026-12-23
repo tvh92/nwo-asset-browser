@@ -543,6 +543,45 @@ class Rings(Group):
         return found, alphas
 
 
+class Vessels(Group):
+    """l15/mobys/poison_vessel_spawner.c, poison_vessel.c, conveyor_belt.c: what falls on the two belts. The game's own code brings a
+    vessel no further than the gap before the next belt, where it stands until the one behind it touches it and it bursts."""
+
+    moves = True
+    TOP, HALF, PACE, TOUCH, EACH = 0.5, 2.0, 2.5, 60, 2     # a belt's height and half its length; how long after the next one comes
+
+    def __init__(self, r, makers, belts):
+        every, falls = (float(r.array(at, '<f4', 1)[0]) for at in (0x16207C, 0x161FBC))
+        self.every, self.lanes, self.firsts = every * 60, [], []
+        places, count = np.array([belt['position'] for belt in belts]), np.arange(1, 121)
+        for maker in makers:
+            start = np.array(maker['position'], np.float64)
+            under = int(np.linalg.norm(places - start, axis=1).argmin())
+            turn = belts[under]['rotation'][2] + math.pi / 2
+            way = np.array([math.cos(turn), math.sin(turn), 0.0])
+            ahead = (places - places[under]) @ way
+            beside = np.linalg.norm(places - places[under] - ahead[:, None] * way, axis=1)
+            room = min(ahead[(ahead > 1) & (beside < 1)], default=2 * self.HALF) - self.HALF - (start - places[under]) @ way
+            drop = np.minimum(falls / 3600 * count * (count + 1) / 2, start[2] - places[under][2] - self.TOP)
+            landed = int((drop < drop[-1]).sum()) + 1
+            self.lanes.append((start, np.concatenate([[0.0], drop]), landed, way, room))
+            self.firsts.append(max(struct.unpack_from('<f', maker['settings'], 4)[0] * 60 - 2, -1.0))
+        super().__init__(1257, np.zeros((len(makers) * self.EACH, 4, 3)))
+
+    def at(self, clock, _eye):
+        found, alphas = np.zeros((len(self.lanes) * self.EACH, 4, 3)), np.zeros(len(self.lanes) * self.EACH)
+        for k, ((start, drop, landed, way, room), first) in enumerate(zip(self.lanes, self.firsts)):
+            newest = math.floor((clock * 60 - first) / self.every)
+            for born in range(max(newest - 1, 0), newest + 1):
+                age = clock * 60 - first - born * self.every
+                if age < self.every + self.TOUCH:
+                    down = np.interp(age, np.arange(len(drop)), drop)
+                    row = k * self.EACH + born % self.EACH
+                    found[row] = matrix(start + way * min(max(age - landed, 0.0) * self.PACE / 60, room) - (0, 0, down), (0, 0, 0))
+                    alphas[row] = 1.0
+        return found, alphas
+
+
 class Tankers(Group):
     """l11/mobys/oil_tanker_front.c: the eight parts that each flying tanker draws along its path. ``front`` is where the tanker itself
     is, an object that the gameplay file places."""
@@ -975,6 +1014,23 @@ def movers(r):
     return [Movers(898, [path(r.gameplay, struct.unpack_from('<i', thing['settings'])[0]) for thing in things], things)] if things else []
 
 
+def rails(r):
+    """l02/mobys/transport_pod.c: the pod's two rails, drawn in below the stop where it waits."""
+    if r.number != 2:
+        return []
+    turn = math.radians(float(r.array(0x161C3C, '<f4', 1)[0]))        # a rail turns as it rises
+
+    def place(thing):
+        stop = r.boxes([struct.unpack_from('<i', thing['settings'], 0x64)[0]])[0][3]
+        return matrix(stop - (0, 0, 6.0 + 1.0), (0, 0, thing['rotation'][2] - turn))
+    return still(1057, r.objects(713), place) + still(1058, r.objects(713), place)
+
+
+def vessels(r):
+    things = r.objects(1394) if r.number == 15 else []
+    return [Vessels(r, things, r.objects(1250))] if things else []
+
+
 def gunships(r):
     ships = [Gunship(r, thing) for thing in r.objects(*Gunship.LINKS)] if r.number == 8 else []
     return [Parts(number, ships) for number in sorted({ship.number for ship in ships} | {link[0] for ship in ships for link in ship.links.values()})]
@@ -1018,7 +1074,7 @@ def replaced(level):
 
 
 MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
-          gunships, cannon, swarms, asteroids, tankers)
+          gunships, cannon, rails, vessels, swarms, asteroids, tankers)
 
 
 def made(level, reader):
