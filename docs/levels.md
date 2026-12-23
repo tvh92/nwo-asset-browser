@@ -435,7 +435,12 @@ Zone list: one checkbox per zone with its placed-instance count, grouped by name
 
 ### Screenshots
 
-**F12** in the view, or the **Screenshot** button under it, saves the view at its current size as `<Level Name> screen <n>.png` in the output folder (`nwo/levels/screenshots.py`). The number is one past the highest the folder already holds for that level, read at every screenshot, so it starts at 1 and nothing is overwritten. The name comes from the level's path: `levels/novalis/novalis.level` gives `Novalis`, `levels/06_Nebula_G34` gives `Nebula G34`. The outline of a picked model is left out, and materials still waiting for upload are uploaded first. The line under the status shows the saved path. Games that share an output folder and a level name share the numbering.
+**F12** in the view, or the **Screenshot** button under it, saves the view as `<Level Name> screen <n>.png` in the output folder (`nwo/levels/screenshots.py`; needs Pillow).
+
+- **Size:** always 3840 x 2160, whatever the window's size: `LevelViewport.capture_image` draws the frame off-screen. The vertical field of view is the window's, so a window that is not 16:9 shows less or more at the sides. Ambient occlusion and shadows are drawn at once, materials still waiting for upload are uploaded first (right after loading a large level that can hold the window for up to half a minute; later a picture takes under a second), and the outline of a picked model is left out.
+- **File:** below 10 MB (10,000,000 bytes) without loss: a PNG at the highest compression; where that is larger (detailed ground-level views of the 2016 levels are 11 to 14 MB), a lossless WebP with the same pixels, about a quarter smaller. Only a picture that is too large even then is scaled down until it fits. Compressing takes some seconds on a worker thread, and the line under the status then shows the path, size in pixels and file size.
+- **Number:** one past the highest the folder already holds for that level (PNG or WebP), read at every screenshot, so it starts at 1 and nothing is overwritten. Games that share an output folder and a level name share the numbering.
+- **Name:** from the level's path: `levels/novalis/novalis.level` gives `Novalis`, `levels/06_Nebula_G34` gives `Nebula G34`.
 
 ### Click to identify
 

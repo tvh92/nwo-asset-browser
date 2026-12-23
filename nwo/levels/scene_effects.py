@@ -166,7 +166,8 @@ class SceneEffects:
         self.bind(0x8D40,0);self.sh.glActiveTexture(0x84C0)
     def prepare(self,view,draw_geometry):
         import numpy as np
-        gl=self.gl;w,h=max(1,view.winfo_width()),max(1,view.winfo_height());self.resize(w,h)
+        gl=self.gl;w,h=view.frame_size();frame=C.c_int();gl.glGetIntegerv(0x8CA6,C.byref(frame));frame=frame.value   # the window (0) or an off-screen picture
+        self.resize(w,h);self.bind(0x8D40,frame)
         projection=(C.c_float*16)();modelview=(C.c_float*16)();gl.glGetFloatv(0x0BA7,projection);gl.glGetFloatv(0x0BA6,modelview)
         vm=np.array(modelview,dtype=float).reshape(4,4).T;self.view_to_native=np.linalg.inv(vm);gl.glPushAttrib(0x00004000|0x00000100|0x00000800|0x00002000|0x00080000)
         try:
@@ -183,7 +184,7 @@ class SceneEffects:
                 if key!=self.ao_key:self.ao_valid=False
                 if key!=self.ao_key and self._ao_due(view,time.perf_counter()):
                     self.bind(0x8D40,self.geometry_fbo);self.draw_buffers(2,(C.c_uint*2)(0x8CE0,0x8CE1))
-                    gl.glViewport(0,0,w,h);gl.glClearColor(0.,0.,0.,0.);gl.glClear(0x00004000|0x00000100);draw_geometry(shadow=False);self.bind(0x8D40,0)
+                    gl.glViewport(0,0,w,h);gl.glClearColor(0.,0.,0.,0.);gl.glClear(0x00004000|0x00000100);draw_geometry(shadow=False);self.bind(0x8D40,frame)
                     if self.ao is None:
                         from nwo.levels.scene_ao import SceneAO
                         self.ao=SceneAO(gl,self.sh)
@@ -192,7 +193,7 @@ class SceneEffects:
             if self.cascade_fit is None:self.view_shadow=None
             else:basis=np.eye(4);basis[:3,:3]=self.cascade_fit['basis'];self.view_shadow=basis@self.view_to_native
         finally:
-            self.bind(0x8D40,0);gl.glPopAttrib();gl.glMatrixMode(0x1701);gl.glLoadMatrixf(projection);gl.glMatrixMode(0x1700);gl.glLoadMatrixf(modelview);self.sh.glActiveTexture(0x84C0)
+            self.bind(0x8D40,frame);gl.glPopAttrib();gl.glMatrixMode(0x1701);gl.glLoadMatrixf(projection);gl.glMatrixMode(0x1700);gl.glLoadMatrixf(modelview);self.sh.glActiveTexture(0x84C0)
     def _prepare_shadow(self,view,draw_geometry,projection,modelview,direction):
         """Refit the cascades to the camera and redraw the tiles whose snapped fit changed (all of them for a new
         light direction or scene content). Without depth clamp the near planes move up to the scene's top in light space."""

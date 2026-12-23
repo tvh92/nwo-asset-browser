@@ -8,7 +8,7 @@ The features below are for R&C 2016, which is now in maintenance only; active de
 - **Grid view:** the model list as a thumbnail grid of a folder or search result (rendered by a separate process and cached in the app's `.cache` folder); click a tile to open the model.
 - **Layout:** every viewer can be arranged with the viewport beside its controls (Vertical) or above them (Horizontal); the dividers are draggable.
 - **Textures:** every texture a model uses, or all ~19,000 in the archive, with channel preview, the models that use it, and export to the original `.texture`, DDS or PNG.
-- **Levels:** loads a `.level` and shows its zones' model instances in a 3D level view; click a model to identify it and open it in the model view. F12 saves a numbered screenshot in the output folder. It also runs as a standalone level viewer.
+- **Levels:** loads a `.level` and shows its zones' model instances in a 3D level view; click a model to identify it and open it in the model view. F12 saves a numbered 4K screenshot in the output folder. It also runs as a standalone level viewer.
 - **Flash UI:** renders the game's Scaleform menus and in-game planet maps, and exports them as PNG.
 - **Export:** glTF/GLB (skeleton and clips included) and OBJ with no extra software. FBX, USD and `.blend` need Blender. An optional research pipeline builds validated Blender scenes using the game's deferred BRDF.
 

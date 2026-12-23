@@ -1376,7 +1376,7 @@ class LevelViewport(ModelViewport):
         else:
             # A reused shadow map leaves the instance buffers at the preceding
             # camera's compacted set. AO needs this frame's camera-visible rows.
-            self._cull_frame(max(1, self.winfo_width()), max(1, self.winfo_height()))
+            self._cull_frame(*self.frame_size())
         # Each pass has a different modelview, including the shadow light view.
         self._frame_lighting = None
         self._scene_geometry=True
@@ -1386,13 +1386,19 @@ class LevelViewport(ModelViewport):
             self._scene_geometry=False
             self._frame_lighting = None
 
+    _capture_size = None   # (width, height) while capture_image draws off-screen
+
+    def frame_size(self):
+        """(width, height) of the frame being drawn: the window's, or the off-screen picture's."""
+        return self._capture_size or (max(1, self.winfo_width()), max(1, self.winfo_height()))
+
     def _draw(self):
         if not self._make_current():
             return
         started = self._last_draw_at = time.perf_counter()
         self._time_used = False
         gl = self._gl
-        width, height = max(1, self.winfo_width()), max(1, self.winfo_height())
+        width, height = self.frame_size()
         gl.glViewport(0, 0, width, height)
         surroundings = self.world if self.show_sky and self._mode in ("Shaded", "Textured") else None
         background = (surroundings or {}).get("background")
@@ -1471,6 +1477,8 @@ class LevelViewport(ModelViewport):
                 self._models = {}
         self.last_draw_ms = (time.perf_counter() - started) * 1000.0
         self.last_phase_ms = dict(scene=scene_ms, level=level_ms)   # CPU time issuing each phase
+        if self._capture_size:   # an off-screen picture: nothing to present
+            return
         self._gdi32.SwapBuffers(self._hdc)
         self._emit_stats()
         self._arm_time_tick()
@@ -2225,6 +2233,45 @@ class LevelViewport(ModelViewport):
         with open(path, "wb") as handle:
             handle.write(png_bytes(width, height, bytes(pixels)))
         return True
+
+    def capture_image(self, width, height):
+        """The current view drawn off-screen at ``width`` x ``height``, whatever the window's size: RGB bytes, bottom row first.
+        The vertical field of view stays, so another aspect ratio shows more or less at the sides."""
+        from nwo.app.thumbnails import load_fbo_functions
+        self.flush_materials()
+        if not self._make_current():
+            raise RuntimeError("the 3D view is not available")
+        gl, fn = self._gl, load_fbo_functions(self._gl)
+        gl.glGetIntegerv.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        alpha = ctypes.c_int(0)
+        gl.glGetIntegerv(0x0D55, ctypes.byref(alpha))   # GL_ALPHA_BITS: the picture blends as the window does
+        frame, buffers = ctypes.c_uint(), (ctypes.c_uint * 2)()
+        fn["GenFramebuffers"](1, ctypes.byref(frame))
+        fn["GenRenderbuffers"](2, buffers)
+        camera, moved = self.__dict__.get("_last_camera"), self.__dict__.get("_camera_changed_at", float("-inf"))
+        try:
+            fn["BindFramebuffer"](0x8D40, frame.value)
+            for name, storage, place in zip(buffers, (0x8058 if alpha.value else 0x8051, 0x81A6), (0x8CE0, 0x8D00)):   # RGBA8 or RGB8, DEPTH24
+                fn["BindRenderbuffer"](0x8D41, name)
+                fn["RenderbufferStorage"](0x8D41, storage, width, height)
+                fn["FramebufferRenderbuffer"](0x8D40, place, 0x8D41, name)
+            if fn["CheckFramebufferStatus"](0x8D40) != 0x8CD5:
+                raise RuntimeError(f"the driver refuses a {width} x {height} picture")
+            self._capture_size = (width, height)
+            # The camera counts as at rest, so ambient occlusion and shadows are drawn now, not once it has settled.
+            self._last_camera, self._camera_changed_at = (tuple(self._eye), self._yaw, self._pitch, width, height), float("-inf")
+            self._draw()
+            fn["BindFramebuffer"](0x8D40, frame.value)
+            pixels = (ctypes.c_ubyte * (width * height * 3))()
+            gl.glPixelStorei(0x0D05, 1)   # GL_PACK_ALIGNMENT
+            gl.glReadPixels(0, 0, width, height, 0x1907, self.GL_UNSIGNED_BYTE, pixels)   # GL_RGB
+            return bytes(pixels)
+        finally:
+            self._capture_size, self._last_camera, self._camera_changed_at = None, camera, moved
+            fn["BindFramebuffer"](0x8D40, 0)
+            fn["DeleteFramebuffers"](1, ctypes.byref(frame))
+            fn["DeleteRenderbuffers"](2, buffers)
+            self._schedule_draw()
 
     # Camera --------------------------------------------------------------------------------
     def set_camera(self, eye, yaw, pitch, speed=None):

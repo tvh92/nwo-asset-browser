@@ -344,7 +344,7 @@ class Effects:
         from nwo.levels.vertex_lit import _pixels
         from nwo.levels.viewport import FOV_DEGREES, look_vectors
         native = lambda v: (v[0], v[2], -v[1])   # the presentation basis undone
-        height = max(1, view.winfo_height())
+        height = view.frame_size()[1]
         found = particle_quads(particles, self.places, native(view._eye), *map(native, look_vectors(view._yaw, view._pitch)),
                                pixel=2 * math.tan(math.radians(FOV_DEGREES) / 2) / height)
         if found is None:

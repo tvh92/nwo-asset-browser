@@ -17,8 +17,7 @@ import time
 from nwo.app.layout import Splitter, regrid
 from nwo.app.theme import track
 from nwo.common import remember_var
-from nwo.levels import scene as level_scene
-from nwo.levels.screenshots import next_screenshot
+from nwo.levels import scene as level_scene, screenshots
 from nwo.levels.viewport import BOOST_RANGE, LevelViewport
 from nwo.viewer.viewport import GL_TEXTURE_ROLES, MIPMAP_ROLES
 
@@ -547,6 +546,7 @@ class LevelPanel:
         ``output_root``: a callable returning the folder the screenshots go to."""
         self.tk, self.ttk, self.source_root = tk, ttk, source_root
         self.probe_position, self.output_root = probe_position, output_root
+        self.screenshots_pending, self.screenshot_worker = set(), ThreadPoolExecutor(1, "screenshots")
         self.zone_filter, self.on_done, self.on_open_model = zone_filter, on_done, on_open_model
         self.archive, self.archive_root, self.archive_lock = None, None, threading.Lock()
         self.events, self.cancel, self.generation = queue.Queue(), threading.Event(), 0
@@ -815,7 +815,8 @@ class LevelPanel:
             self.open_button.grid(row=0, column=1, padx=4, pady=(0, 3))
         self.screenshot_button = ttk.Button(picked, text="Screenshot", command=self.screenshot)
         self.screenshot_button.grid(row=0, column=2, padx=4, pady=(0, 3))
-        _Tooltip(tk, self.screenshot_button, "Save the view as \"<Level Name> screen <n>.png\" in the output folder, numbered on from "
+        _Tooltip(tk, self.screenshot_button, "Save the view as \"<Level Name> screen <n>.png\" in the output folder: 3840 x 2160, lossless, below 10 MB "
+                                             "(a lossless WebP where a PNG would be larger). Numbered on from "
                                              "the screenshots already there. Without the outline of a picked model. F12 in the view.")
         self.frame.after(50, self._poll)
         if layout is not None and list_parent is not None:
@@ -1120,7 +1121,8 @@ class LevelPanel:
         self.view.focus_set()
 
     def screenshot(self):
-        """Save the view as the level's next numbered picture in the output folder; its path, or None when none was saved."""
+        """Draw the view off-screen at 4K and save it as the level's next numbered picture in the output folder. Compressing
+        takes seconds, so a worker does it ('screenshot' event); the path the picture was given, or None when none is saved."""
         folder = str(self.output_root() or "").strip() if self.output_root else ""
         if not self.loaded_level or not self.progress.get("models"):
             self.picked_var.set("No screenshot: load a level first.")
@@ -1128,18 +1130,37 @@ class LevelPanel:
         if not folder:
             self.picked_var.set("No screenshot: set the output folder first.")
             return None
+        self.picked_var.set("Taking the screenshot… (right after loading, the remaining materials are finished first)")
+        self.frame.update_idletasks()   # shown before the view is busy
         selected, self.view.selected = self.view.selected, None   # the outline is the viewer's, not the level's
         try:
-            path = next_screenshot(folder, self.loaded_level)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            saved = self.view.capture_png(path)
-        except OSError as exc:
+            path = screenshots.next_screenshot(folder, self.loaded_level, self.screenshots_pending)
+            pixels = self.view.capture_image(*screenshots.SIZE)
+        except Exception as exc:
             self.picked_var.set(f"Screenshot failed: {exc}")
             return None
         finally:
             self.view.select(selected)
-        self.picked_var.set(f"Saved {path}" if saved else "Screenshot failed: the 3D view is not available.")
-        return path if saved else None
+        self.screenshots_pending.add(path)
+        self.picked_var.set(f"Saving {path.stem}…")
+
+        def work():
+            try:
+                self.events.put((None, ("screenshot", path, *screenshots.save(pixels, screenshots.SIZE, path), None)))
+            except Exception as exc:
+                self.events.put((None, ("screenshot", path, path, 0, None, f"{type(exc).__name__}: {exc}")))
+        self.screenshot_worker.submit(work)
+        return path
+
+    def _screenshot_saved(self, pending, path, size, shape, error):
+        self.screenshots_pending.discard(pending)
+        if error:
+            self.picked_var.set(f"Screenshot failed: {error}")
+            return
+        note = "" if path.suffix == ".png" else " · lossless WebP, a PNG would be over 10 MB"
+        if tuple(shape) != screenshots.SIZE:
+            note = " · lossless WebP, scaled down to stay below 10 MB"
+        self.picked_var.set(f"Saved {path} · {shape[0]} x {shape[1]} · {size / 1e6:.1f} MB{note}")
 
     def _set_all_zones(self, visible):
         for zone, var in self.zone_vars.items():
@@ -1178,6 +1199,9 @@ class LevelPanel:
             self._use_world(item[1])
             shells = len(((item[1] or {}).get("sky") or {}).get("shells", ()))
             p["sky"] = f"sky: {shells} shells" if shells else "no sky"
+        elif kind == "screenshot":
+            self._screenshot_saved(*item[1:])
+            return
         elif kind == "note":
             print("level viewer:", *item[1:], file=sys.stderr)
         elif kind == "levels":
@@ -1317,6 +1341,7 @@ class LevelPanel:
     def close(self):
         self.closed = True
         self.cancel.set()
+        self.screenshot_worker.shutdown(wait=False)   # pictures still being compressed are finished
 
 
 class _Relay:
