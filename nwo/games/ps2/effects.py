@@ -503,6 +503,11 @@ class Collision:
 def shares(starts, ways, triangles, owners):
     """Per line from ``starts`` along ``ways`` (n, 3) the share of the way at which it meets the first of its triangles, 1 where it
     meets none. ``owners``: the line each of the (m, 3, 3) ``triangles`` belongs to."""
+    return faces(starts, ways, triangles, owners)[0]
+
+
+def faces(starts, ways, triangles, owners):
+    """The same, and the (n, 3) direction out of the triangle, of length 1, nought where there is none."""
     a, u, v = triangles[:, 0], triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
     off, way, first = starts[owners] - a, ways[owners], np.ones(len(starts))
     normal, turned = np.cross(u, v), np.cross(off, way)
@@ -511,7 +516,10 @@ def shares(starts, ways, triangles, owners):
         share, s, t = -(normal * off).sum(1) / along, -(v * turned).sum(1) / along, (u * turned).sum(1) / along
         hit = (along > 0) & (s >= 0) & (t >= 0) & (s + t <= 1) & (share >= 0) & (share <= 1)
     np.minimum.at(first, owners[hit], share[hit])
-    return first
+    out, met = np.zeros((len(starts), 3)), np.flatnonzero(hit)
+    met = met[share[met] == first[owners[met]]]
+    out[owners[met]] = -normal[met] / np.linalg.norm(normal[met], axis=1, keepdims=True)
+    return first, out
 
 
 class Ground:

@@ -17,7 +17,7 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import liquids, particles, world
+from nwo.games.ps2 import glows, liquids, particles, spawned, world
 from nwo.games.ps2.effects import TICK, _ORDER
 
 
@@ -52,23 +52,37 @@ class Flicker:
 class Runner:
     """l10/mobys/path_spark_emitter.c, class 947: a spark that runs along a wire, and again two seconds later."""
 
-    RADIUS, COLOUR, SPEED, REST = 3.0, np.array([1.0, 1.0, 0.5]), 5 * TICK, 120
+    RADIUS, COLOUR = 3.0, np.array([1.0, 1.0, 0.5])
 
-    def __init__(self, path):
-        self.path, self.apart, self.at, self.wait = path, np.linalg.norm(path[1] - path[0]), 0.0, 1
+    def __init__(self, wire):
+        self.wire, self.now = wire, 0
 
     def tick(self, _eye):
-        if self.wait:
-            self.wait -= 1
-            self.at = 0.0
-            return None
-        self.at += self.SPEED
-        k, share = divmod(self.at / self.apart, 1)
-        k = int(k)
-        if k >= len(self.path) - 1:
-            self.wait = self.REST
-            return self.path[-1], self.RADIUS, self.COLOUR, 0.0
-        return self.path[k] + (self.path[k + 1] - self.path[k]) * share, self.RADIUS, self.COLOUR, 0.0
+        since = self.wire.run(self.now)[1]
+        return (self.wire.along(since * self.wire.SPEED), self.RADIUS, self.COLOUR, 0.0) if 1 <= since <= self.wire.ticks else None
+
+
+class Flashes:
+    """rendering/effects/explosion_light.c, class 639, as an explosion of ``spawned.Vessels`` sets it off: each colour rises to its most,
+    then falls. ``numbers``: per colour where it starts, its most and its least, and what it gains and loses a tick, in hundredths."""
+
+    RADIUS, LASTS = 7.0, 60
+
+    def __init__(self, vessels, lane, numbers, above):
+        self.vessels, self.lane, self.above, self.now = vessels, lane, above, 0
+        value, rising, self.colours = numbers[:, 0] / np.float32(100), np.ones(3, bool), []
+        most, least, gain, loss = numbers[:, 1:].T / np.float32(100)
+        for _ in range(self.LASTS):
+            self.colours.append(value.astype(float))
+            value = np.where(rising, value + gain, value - loss)
+            top = rising & (value >= most)
+            value, rising = np.maximum(np.where(top, most, value), least), rising & ~top
+
+    def tick(self, _eye):
+        for lane, _number, since, place in self.vessels.bursts(self.now):
+            if lane == self.lane and since < self.LASTS and self.colours[int(since)].any():
+                return place + self.above, self.RADIUS, self.colours[int(since)], 0.0
+        return None
 
 
 class Shocks:
@@ -92,10 +106,13 @@ class Lights:
     """The lights of a level as one effect of ``effects``' kind, which draws nothing."""
 
     def __init__(self, sources):
-        self.sources, self.lit = sources, []
+        self.sources, self.lit, self.level_time = sources, [], None     # the viewer's level time in seconds
 
     def step(self, ticks, eye, _forward):
-        for _ in range(ticks):
+        end = round((self.level_time or 0.0) / TICK)
+        for now in range(end - ticks + 1, end + 1):
+            for source in self.sources:
+                source.now = now
             self.lit = [light for light in (source.tick(eye) for source in self.sources) if light]
 
     def frame(self, _eye, _forward):
@@ -113,7 +130,7 @@ def made(level):
         return []
     liquids.Program(level)   # the classes are these in the known build only
     gameplay, random, found = level.gameplay(), np.random.default_rng(1), []
-    boxes, ways = None, None
+    boxes = None
 
     def box(number):
         nonlocal boxes
@@ -129,18 +146,21 @@ def made(level):
                 colours = np.frombuffer(own, '<f4', count * 4).reshape(-1, 4)[:, :3] / 256
                 found.append(Flicker(place, colours, struct.unpack_from('<2i', own, 0x50), *struct.unpack_from('<2f', own, 0x5C),
                                      struct.unpack_from('<f', own, 0x4C)[0], box(within) if within >= 0 else None, random))
-        elif number == 947 and level.number == 10:
-            ways = ways or particles.paths(gameplay)
-            path = struct.unpack_from('<i', own)[0]
-            if path >= 0:
-                found.append(Runner(ways[path][:, :3].astype(float)))
         elif number == 655:
             lines = [[box(k)[3] for k in line if k >= 0] for line in struct.iter_unpack('<8i', own[0x90:0xF0])]
             within = struct.unpack_from('<i', own, 0x124)[0]
             if any(len(line) > 1 for line in lines):
                 found.append(Shocks([line for line in lines if len(line) > 1], box(within) if within >= 0 else None, random))
+    found += [Runner(wire) for wire in spawned.wires(particles.Reader(level))]
+    if level.number == 15:
+        r = glows.Reader(level, None)
+        for vessels in spawned.vessels(r):
+            numbers = r.array(FLASH + 0x11, 'u1', 15).reshape(3, 5).astype(np.float32)
+            found += [Flashes(vessels, lane, numbers, r.array(FLASH, '<f4', 3).astype(float)) for lane in range(len(vessels.ends))]
     return [Lights(found)] if found else []
 
+
+FLASH = 0x1B0850          # default_explosion_flash_descriptor in Quartu's program
 
 # {level: the functions of these classes}: a recording leaves them out, class 655's aside, which draws its sparks as well.
 MADE = {1: (0x30B618,), 6: (0x308868,)}

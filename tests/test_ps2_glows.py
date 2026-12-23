@@ -62,6 +62,16 @@ class GroupTests(unittest.TestCase):
         self.assertTrue(np.allclose(one[1], -other[1]))
         self.assertAlmostEqual(np.linalg.det(one[:3]) * np.linalg.det(other[:3]), -1)
 
+    def test_rings_fall_behind_their_ship(self):
+        where = lambda tick: (np.array([[tick * 0.1, 0.0, 5.0], [tick * 0.9, 0.0, 5.0]]), np.tile(np.eye(3), (2, 1, 1)))   # the second is too fast
+        group = spawned.Hoops(75, 2, where, (-1.0, 0, 0))
+        found, alphas = group.at(5.0, np.array([30.0, 0, 0]))
+        rings = found[alphas > 0, 3]
+        self.assertTrue(3 <= len(rings) <= 4)
+        self.assertTrue(((rings[:, 0] < 29) & (rings[:, 0] > 26.9)).all())
+        self.assertTrue(np.allclose(rings[:, 1:], (0, 5)))
+        self.assertEqual((group.at(5.0, np.array([200.0, 0, 0]))[1] > 0).sum(), 0)
+
     def test_a_tanker_follows_its_path(self):
         way = np.array([(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)], float)
         place, turn = spawned.Tankers._pose(way, 0, 0.25)
@@ -101,6 +111,15 @@ class DiscTests(unittest.TestCase):
                 self.assertTrue(glows.drawn(own))
                 found = [owner for part in made.parts for owner in part.owners]
                 self.assertTrue(set(found) <= {501, spawned.GADGEBOT} if owners is None else set(found) == owners, found)
+
+    def test_the_screens_of_fire_are_arches(self):
+        made = glows.screens(glows.Reader(level(8), lambda number: number))[0x2F5E58][0]
+        positions, _uvs, colours, texture, *_state = next(made.batches(made.sheets[0][3], None))
+        self.assertEqual((len(made.sheets), texture, positions.shape), (3, 10, (24, 3)))
+        height = positions[:, 2] - made.sheets[0][3][2]
+        self.assertAlmostEqual(height.max(), 6, 1)
+        self.assertEqual(colours[height > 1, 3].max(), 0)               # it fades out toward the top
+        self.assertEqual(colours[:, 3].max(), 255)
 
     def test_another_build_gives_none(self):
         self.assertEqual(spawned.replaced(types.SimpleNamespace(game='rac2', number=11)), frozenset())
@@ -177,6 +196,20 @@ class DiscTests(unittest.TestCase):
         self.assertEqual(vessels.at(0.0, EYE)[1].sum(), 1)
         self.assertTrue(np.allclose(vessels.at(5.0, EYE)[0][0, 3], (224.213, 308.67, 48.96), atol=0.03))
         self.assertEqual(max(vessels.at(tick / 60, EYE)[1].sum() for tick in range(0, 900, 5)), 3)      # the belts run out of step
+
+    def test_a_vessel_of_quartu_bursts(self):
+        found = self.groups(15)
+        flashes, shards = found[112], found[122]
+        place, when = flashes.vessels.ends[1], 269 / 60
+        near = place + (10, 0, 0)
+        self.assertEqual((flashes.at(when - 0.05, near)[1] > 0).sum(), 0)
+        self.assertEqual((flashes.at(when + 0.05, near)[1] > 0).sum(), 4)
+        self.assertEqual((flashes.at(when + 0.05, place + (3, 0, 0))[1] > 0).sum(), 2)
+        self.assertEqual((flashes.at(when + 0.5, near)[1] > 0).sum(), 0)
+        self.assertEqual(shards.at(when + 0.02, near)[1].sum(), 1)
+        self.assertLess(np.linalg.norm(shards.at(when + 0.5, near)[0][1, 3] - near), 10)
+        shards.flights = {}
+        self.assertEqual(shards.at(when + 0.02, place + (20, 0, 0))[1].sum(), 0)
 
     def test_the_rails_of_aridia_are_drawn_in(self):
         found = self.groups(2)

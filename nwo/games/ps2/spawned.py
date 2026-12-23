@@ -12,6 +12,7 @@ characters a group belongs to, for leaving it out with them.
 """
 from __future__ import annotations
 
+import collections
 import math
 import struct
 
@@ -54,6 +55,14 @@ def whole(matrices):
 
 def own(thing, scale=1.0):
     return matrix(thing['position'], thing['rotation'], scale)
+
+
+def shared(level, name, make):
+    """What two makers of a level's effects ask for, made once, so that they go together."""
+    kept = level.__dict__.setdefault('shared', {})
+    if name not in kept:
+        kept[name] = make()
+    return kept[name]
 
 
 # -- joints ------------------------------------------------------------------------------------------------
@@ -305,6 +314,7 @@ class Fall:
         self.source, self.way = source, unit(aim - source)
         self.step, self.lava, end = self.way * pace, aim[2] == self.LAVA, np.linalg.norm(aim - source) / pace
         self.sinks, struck, rings = [], self._struck(random, collision, end) if collision else None, []
+        self.struck, self.aim = struck is not None, aim
         if struck is not None:
             tick = struck
         elif not self.lava:
@@ -567,6 +577,7 @@ class Vessels(Group):
             landed = int((drop < drop[-1]).sum()) + 1
             self.lanes.append((start, np.concatenate([[0.0], drop]), landed, way, room))
             self.firsts.append(max(struct.unpack_from('<f', maker['settings'], 4)[0] * 60 - 2, -1.0))
+        self.ends = np.array([start + way * room - (0, 0, drop[-1]) for start, drop, _landed, way, room in self.lanes])
         super().__init__(1257, np.zeros((len(makers) * self.EACH, 4, 3)))
 
     def at(self, clock, _eye):
@@ -580,6 +591,73 @@ class Vessels(Group):
                     row = k * self.EACH + born % self.EACH
                     found[row] = matrix(start + way * min(max(age - landed, 0.0) * self.PACE / 60, room) - (0, 0, down), (0, 0, 0))
                     alphas[row] = 1.0
+        return found, alphas
+
+
+    def bursts(self, tick):
+        """[(the belt, the number of its last burst, how many ticks ago that was, where)], none for a belt without one yet."""
+        found = []
+        for k, (first, end) in enumerate(zip(self.firsts, self.ends)):
+            number, since = divmod(tick - first - self.every - self.TOUCH, self.every)
+            if number >= 0:
+                found.append((k, int(number), since, end))
+        return found
+
+
+class Flashes(Group):
+    """rendering/effects/glow_particle.c, class 112: the glowing balls of an explosion of ``Vessels``, which open, turn and fade. Two of
+    them are left out where the camera is near."""
+
+    moves, NEAR = True, 4.0
+    BALLS = ((2.0, 16, (150, 150, 150), 0x20), (2.0, 22, (127, 127, 80), 0x20), (2.0, 30, (127, 127, 0), 0x30), (1.0, 27, (255, 255, 255), 0x20))
+
+    def __init__(self, vessels):
+        self.vessels, self.turns = vessels, np.random.default_rng(1).uniform(-math.pi, math.pi, (len(vessels.ends), 16, len(self.BALLS), 3))
+        super().__init__(112, np.zeros((len(vessels.ends) * len(self.BALLS), 4, 3)))
+        self.colours = [ball[2] for ball in self.BALLS] * len(vessels.ends)
+
+    def at(self, clock, eye):
+        found, alphas = np.zeros((len(self.matrices), 4, 3)), np.zeros(len(self.matrices))
+        for lane, number, since, place in self.vessels.bursts(clock * 60):
+            for k, (size, life, _colour, most) in enumerate(self.BALLS):
+                left = life - 4 - since                        # its first four ticks are skipped
+                if left > 0 and (k > 1 or np.linalg.norm(place - eye) > self.NEAR):
+                    row = lane * len(self.BALLS) + k
+                    found[row] = matrix(place, self.turns[lane, number % 16, k] + since * math.pi / 60, size * (since + 3) / life)
+                    alphas[row] = most * min(left / (life // 2), 1.0) / 128
+        return found, alphas
+
+
+class Shards(Group):
+    """rendering/effects/debris.c, class 122: the piece of an explosion of ``Vessels`` that flies past a camera within 14 units."""
+
+    moves, NEAR, FALLS, MOST = True, 14.0, 14.6 / 3600, 10 / 60
+
+    def __init__(self, vessels, seed=1):
+        self.vessels, self.random, self.flights = vessels, np.random.default_rng(seed), {}
+        super().__init__(122, np.zeros((len(vessels.ends), 4, 3)))
+        self.colours = [(0x7F,) * 3] * len(vessels.ends)
+
+    def _flight(self, place, eye):
+        """(speed, ticks, size, turns a tick), or None."""
+        r, away = self.random, np.linalg.norm(eye - place)
+        if away >= self.NEAR:
+            return None
+        speed = unit(r.uniform(-1, 1, 3)) * away / 5 / 60 + unit(eye - place + (0, 0, away / 2)) * away * 2 / 60
+        speed *= min(self.MOST / max(np.linalg.norm(speed), 1e-9), 1.0)
+        return speed, r.integers(60, 91), r.uniform(0.5, 0.75), r.uniform(math.tau, 2 * math.tau, 2) / 60
+
+    def at(self, clock, eye):
+        found, alphas = np.zeros((len(self.matrices), 4, 3)), np.zeros(len(self.matrices))
+        for lane, number, since, place in self.vessels.bursts(clock * 60):
+            if self.flights.get(lane, (None,))[0] != number:
+                self.flights[lane] = number, self._flight(place, np.asarray(eye, np.float64)) if since < 6 else None
+            flight = self.flights[lane][1]
+            if flight and since < flight[1]:
+                speed, life, size, turns = flight
+                spot = place + speed * since - (0, 0, self.FALLS * since * (since - 1) / 2)
+                found[lane] = matrix(spot, (*(turns * since), 0.0), size * min((life - since) / (life // 4), 1.0))
+                alphas[lane] = 1.0
         return found, alphas
 
 
@@ -664,16 +742,24 @@ class Drips(Group):
         self.falls, self.sinks, self.slows, self.enters = (float(v) for v in r.array(0x162400, '<f4', 4))
         self.places, self.going, self.turns = (np.zeros((self.MOST, 3)) for _ in range(3))
         self.sizes, self.wet = np.zeros(self.MOST), np.zeros(self.MOST, bool)      # a size of 0 is a free one
+        self.news = collections.deque(maxlen=256)       # ('falls', 'enters' or 'sinks', place, speed) for ``particles.Drippings``
+        self.sparks, self.ticks = int(r.array(0x162410, '<i4', 1)[0]), 0
         super().__init__(1524, self._matrices())
 
     def _matrices(self):
         return world.euler_columns(self.places, self.turns, self.sizes)[:, :, :3]
 
     def _tick(self, matrices, moved, eye):
-        second = self.TICKS
+        second, sinks = self.TICKS, self.wet & (self.sizes > 0)
+        high = np.flatnonzero((self.sizes > 0) & ~self.wet & (self.places[:, 2] > self.sea + 3))
+        self.ticks += 1
+        self.news += [('falls', self.places[k].copy(), self.going[k].copy()) for k in high if self.random.integers(0, self.sparks) == 0]
+        if self.ticks & 3 == 0:
+            self.news += [('sinks', self.places[k].copy(), None) for k in np.flatnonzero(sinks)]
         self.going[:, 2] -= np.where(self.wet, self.sinks, self.falls) / second ** 2
         enters = (self.sizes > 0) & ~self.wet & (self.places[:, 2] < self.sea)
         self.going[enters] *= self.enters
+        self.news += [('enters', self.places[k].copy(), None) for k in np.flatnonzero(enters)]
         self.sizes = np.where(self.wet, np.maximum(self.sizes - 1 / second, 0.0), self.sizes)
         self.wet |= enters
         self.places += self.going
@@ -702,6 +788,120 @@ class Drips(Group):
                 self._tick(matrices, moved, eye)
             self.last, self.clock = matrices[:, 3].copy(), self.clock + ticks / self.TICKS
         return self._matrices(), np.ones(self.MOST)
+
+
+class Wire:
+    """l10/mobys/path_spark_emitter.c, class 947: the runs of a spark along a wire and the rests between them, and the balls it leaves
+    (path_spark_effect.c, class 1090). All of it follows from the time, so that the light (``lights.Runner``), the balls and the glows
+    around them (``particles.Glowing``) go together. A tick or two that the game's spark waits at the end by chance is left out."""
+
+    SPEED, REST, LIFE = 5 / 60, 120, 119       # the game's 10 / (5 / 60) ticks come out just below 120
+
+    def __init__(self, points, number=0):
+        self.points, self.number, self.kept = points, number, {}
+        self.apart = np.linalg.norm(points[1] - points[0])
+        self.ticks = math.ceil((len(points) - 1) * self.apart / self.SPEED)
+
+    def along(self, distances):
+        """path_sample_at_distance: the places that far along, which counts every piece as long as the first."""
+        at = np.clip(np.asarray(distances) / self.apart, 0, len(self.points) - 1)
+        first = np.minimum(at.astype(int), len(self.points) - 2)
+        way = self.points[first + 1] - self.points[first]
+        over = (at - first)[..., None] * self.apart / np.maximum(np.linalg.norm(way, axis=-1, keepdims=True), 1e-9)
+        return self.points[first] + way * np.where(at[..., None] < len(self.points) - 1, over, 1.0)
+
+    def run(self, tick):
+        """(the number of the run, how many ticks it has gone on: more than ``ticks`` in the rest after it)."""
+        turn, since = divmod(tick - 2, self.ticks + self.REST)
+        return turn, since + 1
+
+    def births(self, turn):
+        """The balls of a run: (the ticks of it at which they start, what a tick leaves of their speed)."""
+        if turn not in self.kept:
+            random = np.random.default_rng((self.number, turn & 0xFFFFFFFF))
+            ticks, slows = np.arange(1, self.ticks + 1), random.uniform(0.97, 0.999, self.ticks)
+            odd = (turn * (self.ticks + self.REST) + 1 + ticks) % 2 == 1
+            shown = odd & (random.integers(0, 2, self.ticks) == 0)
+            self.kept = {turn: (ticks[shown], slows[shown])}
+        return self.kept[turn]
+
+
+def wires(r):
+    """The ``Wire``s of a level; ``r``: anything with its ``level``, ``placed`` and ``gameplay``."""
+    if r.level.number != 10:
+        return []
+    ways = [struct.unpack_from('<i', thing['settings'])[0] for thing in r.placed if thing['number'] == 947]
+    return [Wire(path(r.gameplay, way), k) for k, way in enumerate(ways) if way >= 0]
+
+
+class Balls(Group):
+    """l10/mobys/path_spark_effect.c, class 1090: they run on after the spark ever slower, grow, and shrink in their last second."""
+
+    moves, MOST, GROWN = True, 60, 0.5          # one of two ticks can start one, and it lives for 119
+
+    def __init__(self, wires):
+        self.wires = wires
+        super().__init__(1090, np.zeros((self.MOST * len(wires), 4, 3)))
+        self.colours = [(0x7F, 0x40, 0)] * len(self.matrices)
+
+    def at(self, clock, _eye):
+        tick = round(clock * 60)
+        found = np.zeros((len(self.wires), self.MOST, 4, 3))
+        for wire, rows in zip(self.wires, found):
+            turn, since = wire.run(tick)
+            starts, slows = wire.births(turn)
+            ages = since - starts + 1
+            living = (ages > 0) & (ages < wire.LIFE)
+            starts, slows, ages = starts[living], slows[living], ages[living]
+            places = wire.along(wire.SPEED * (starts + (1 - slows ** ages) / (1 - slows)))
+            half, quarter = wire.LIFE // 2, wire.LIFE // 4
+            sizes = self.GROWN * np.minimum(np.minimum(ages, wire.LIFE - quarter * 3 - 1) / quarter,
+                                            np.where(wire.LIFE - ages < half, (wire.LIFE - ages) / half, 9))
+            turns = np.random.default_rng(tick & 0xFFFFFFFF).uniform(-math.pi, math.pi, places.shape)
+            rows[:len(places)] = world.euler_columns(places, turns, sizes)[:, :, :3]
+        found = found.reshape(-1, 4, 3)
+        return found, np.full(len(found), 0.5)
+
+
+class Hoops(Group):
+    """l03/mobys/red_ship_1.c, shared/rendering/effects/parent_following_effect.c: what Metropolis' ships of classes 75 and 119 throw
+    behind them, one every 13 ticks when they are slower than 40 units a second and within 90 units of the camera. It keeps to its
+    ship, falls back, turns, grows and fades. ``where``: as ``particles.Flying`` has it; ``point``: from where on a ship,
+    in its own units. Its colour changes in steps here, once for each ring that follows."""
+
+    moves = True
+    LIFE, EVERY, FAST, NEAR, SCALE, GROWS, FALLS, TURNS = 50, 13, 40 / 60, 90.0, 0.15, 1.02, 2.5 / 60, math.radians(300) / 60
+    COLOURS = {75: ((0xA0, 0x30, 0), (0xA0, 0x90, 0)), 119: ((0x40, 0xA0, 0), (0x80, 0xA0, 0))}     # as it starts and as it ends
+
+    def __init__(self, number, count, where, point, seed=1):
+        self.where, self.point, self.many = where, np.asarray(point, np.float64), math.ceil(self.LIFE / self.EVERY)
+        self.turns = np.random.default_rng((seed, number)).uniform(-math.pi, math.pi, (count, 64))
+        super().__init__(235, np.zeros((count * self.many, 4, 3)))
+        first, last = np.array(self.COLOURS[number], float)
+        steps = [first + (last - first) * min(self.EVERY * (k + 0.5) / self.LIFE, 1) for k in range(self.many)]
+        self.colours = [tuple(int(v) for v in step) for step in steps] * count
+
+    def rings(self, places, axes, ages, turns):
+        """(matrices, alphas) of rings of these ages behind ships at ``places``, whose first axes are ``axes``."""
+        ahead = unit(axes)
+        behind = ahead * (1, 1, -1) * (self.FALLS * ages)[:, None]      # the game takes the ship's pitch the other way around here
+        rotations = np.stack([turns + self.TURNS * ages, -np.arcsin(np.clip(ahead[:, 2], -1, 1)), np.arctan2(ahead[:, 1], ahead[:, 0])], -1)
+        return (world.euler_columns(places - behind, rotations, self.SCALE * self.GROWS ** ages)[:, :, :3], 1 - ages / self.LIFE)
+
+    def at(self, clock, eye):
+        tick, count = round(clock * 60), len(self.turns)
+        places, axes = (np.asarray(v, np.float64) for v in self.where(tick))
+        paced = np.linalg.norm(places - self.where(tick - 1)[0], axis=1)
+        starts = np.arange(count) * 5 % self.EVERY                      # not all at one time
+        born, since = np.divmod((tick - starts)[:, None], self.EVERY)
+        born, ages = born - np.arange(self.many), (since + np.arange(self.many) * self.EVERY).ravel()
+        shown = (paced < self.FAST) & (np.linalg.norm(places - eye, axis=1) < self.NEAR)
+        shown = np.repeat(shown, self.many) & (ages > 0) & (ages < self.LIFE)
+        found, alphas = np.zeros((len(ages), 4, 3)), np.zeros(len(ages))
+        spots = np.repeat(places + np.einsum('j,njk->nk', self.point, axes), self.many, 0)[shown]
+        turns = self.turns[np.arange(count)[:, None], born % self.turns.shape[1]].ravel()
+        found[shown], alphas[shown] = self.rings(spots, np.repeat(axes[:, 0], self.many, 0)[shown], ages[shown], turns[shown])
+        return found, alphas
 
 
 class Flight:
@@ -965,11 +1165,13 @@ def bars(r):
 
 def shields(r):
     """l13/mobys/forcefield_tower.c, hit_proxy.c"""
+    return [Group(1632, [matrix(place, (0, 0, 0), 2.7) for place in places + (0, 0, 0.6)]) for places in tops(r)]
+
+
+def tops(r):
+    """[where the glows of the forcefield towers are, half a unit above their first points]"""
     things = r.objects(170) if r.number == 13 else []
-    if not things:
-        return []
-    places = Joints(r, things, 0)(0.0) + (0, 0, 1.1)
-    return [Group(1632, [matrix(place, (0, 0, 0), 2.7) for place in places])]
+    return [Joints(r, things, 0)(0.0) + (0, 0, 0.5)] if things else []
 
 
 def column(r):
@@ -1010,6 +1212,21 @@ def path(gameplay, index):
     return np.frombuffer(gameplay, '<f4', points * 4, at + 16).reshape(-1, 4)[:, :3].astype(np.float64)
 
 
+def balls(r):
+    found = wires(r)
+    return [Balls(found)] if found else []
+
+
+def hoops(r, moving):
+    """The ``Hoops`` of the ships that ``moving`` tells of: {class: ``where`` of ``particles.Flying``}."""
+    found = []
+    for number in Hoops.COLOURS if r.number == 3 else ():
+        things = r.objects(number)
+        if things and number in moving:
+            found.append(Hoops(number, len(things), moving[number], Joints(r, things[:1], 0).places[0]))
+    return found
+
+
 def movers(r):
     things = [thing for thing in r.objects(899) if struct.unpack_from('<i', thing['settings'])[0] >= 0] if r.number == 3 else []
     return [Movers(898, [path(r.gameplay, struct.unpack_from('<i', thing['settings'])[0]) for thing in things], things)] if things else []
@@ -1032,6 +1249,10 @@ def vessels(r):
     return [Vessels(r, things, r.objects(1250))] if things else []
 
 
+def explosions(r):
+    return [kind(found) for found in vessels(r) for kind in (Flashes, Shards)]
+
+
 def gunships(r):
     ships = [Gunship(r, thing) for thing in r.objects(*Gunship.LINKS)] if r.number == 8 else []
     return [Parts(number, ships) for number in sorted({ship.number for ship in ships} | {link[0] for ship in ships for link in ship.links.values()})]
@@ -1051,13 +1272,14 @@ def swarms(r):
     return [Swarms(r, things)] if things else []
 
 
-def asteroids(r):
-    """The first asteroid makes the others."""
+def rocks(r):
+    """[the ``Asteroids``]: the first asteroid makes the others."""
     things = [thing for thing in r.objects(265) if struct.unpack_from('<i', thing['settings'], 0x10)[0] >= 0] if r.number == 9 else []
-    if not things:
-        return []
-    rocks = Asteroids(r, things[0])
-    return [*(Rocks(rocks, kind) for kind in range(len(rocks.CLASSES))), Rings(rocks)]
+    return [Asteroids(r, things[0])] if things else []
+
+
+def asteroids(r):
+    return [group for found in rocks(r) for group in (*(Rocks(found, kind) for kind in range(len(found.CLASSES))), Rings(found))]
 
 
 def tankers(r):
@@ -1065,8 +1287,14 @@ def tankers(r):
     if not things:
         return []
     parts = Tankers(r, things)
-    sea = liquids.ocean(r.program, r.placed, r.picture)
-    return [parts, Fronts(parts, things), *([Drips(r, parts, sea['level'])] if sea else [])]
+    return [parts, Fronts(parts, things), *drips(r)]
+
+
+def drips(r):
+    """[the ``Drips``], one for the drops and their splashes."""
+    things = r.objects(1264) if r.number == 11 else []
+    sea = liquids.ocean(r.program, r.placed, lambda *_: None) if things else None
+    return [shared(r.level, 'drips', lambda: Drips(r, Tankers(r, things), sea['level']))] if sea else []
 
 
 def replaced(level):
@@ -1075,16 +1303,16 @@ def replaced(level):
 
 
 MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
-          gunships, cannon, rails, vessels, swarms, asteroids, tankers)
+          gunships, cannon, rails, vessels, explosions, swarms, asteroids, tankers, balls)
 
 
-def made(level, reader):
-    """([``Group``], notes) of a level; ``reader``: its ``glows.Reader``."""
+def made(level, reader, moving=None):
+    """([``Group``], notes) of a level; ``reader``: its ``glows.Reader``; ``moving``: as ``particles.made`` has it."""
     found, notes = [], []
     if liquids.supported(level):
-        for make in MAKERS:
+        for make in (*MAKERS, hoops):
             try:
-                found += make(reader)
+                found += make(reader, moving or {}) if make is hoops else make(reader)
             except (ValueError, IndexError, KeyError, StopIteration, struct.error) as error:
                 notes.append(f'{make.__name__} left out: {error}')
     return found, notes

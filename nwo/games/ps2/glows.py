@@ -286,6 +286,104 @@ class Beams(Part):
             yield quads(placed, np.tile(uvs, (4 * len(bars), 1, 1)), np.tile(colours, (len(bars), 1)), *self.state)
 
 
+class Strikes:
+    """When and where shared/props/electric_beam.c, class 1224, has its beams strike: for a time one after another, then none for a
+    time. Each strike comes from the beam's number and the time alone, so that the beam drawn here and the sparks of
+    ``particles.Beams`` are of the same one. ``things``: a beam's settings each; ``boxes``: along whose second axis they go."""
+
+    POINTS, STILL, MOVING, TURNS = 32, (3, 28), 23, 15        # points; the first and last that stray; those that move; ticks of the second colour
+
+    def __init__(self, things, boxes, numbers):
+        self.boxes = np.stack([boxes[struct.unpack_from('<i', own)[0]] for own in things])
+        self.on, self.off, self.first = np.array([struct.unpack_from('<2h4xi', own, 4) for own in things], int).T
+        self.low, self.high, self.stray, self.speed = numbers
+        self.lengths = np.linalg.norm(self.boxes[:, :3], axis=2)
+        self.kept = {}
+
+    @staticmethod
+    def _strays(random, shape, low, high):
+        """random_vector: vectors of a length between two, in any direction."""
+        turn, over = random.uniform(-math.pi, math.pi, (2, *shape))
+        ways = np.stack([np.cos(turn) * np.sin(over), np.sin(turn) * np.sin(over), np.cos(over)], -1)
+        return ways * random.uniform(low, high, (*shape, 1))
+
+    def _strike(self, random, k, ticks):
+        """start_electric_beam_pulse: (points and branches (48, 3), what a tick adds to them, the points the branches start at); of
+        the 48 the last 16 are the branches' four points each. In the games' axes."""
+        count, (first, last) = self.POINTS, self.STILL
+        path, moves = np.zeros((2, count, 3))
+        path[first:last + 1] = self._strays(random, (last + 1 - first,), 0, self.stray)
+        moves[first:last + 1] = self._strays(random, (last + 1 - first,), 0, self.speed * TICK)
+        path[:, 1] += (0.5 - np.arange(count) / (count - 1)) * 2 * self.lengths[k, 1]
+        for row in (path, moves):
+            row[1:-1] = (row[:-2] + row[1:-1] + row[2:]) * 0.333
+        starts = random.uniform(np.arange(4) * 6, np.arange(1, 5) * 6).astype(int) + 4
+        ways, steps = self._strays(random, (4,), self.stray, self.stray), self._strays(random, (4, 4), 0, self.speed * TICK)
+        apart = ways[:, None] + self._strays(random, (4, 4), 0, 0.1)
+        apart[:, 0], steps[:, 0] = 0, moves[starts]
+        moves[self.MOVING:] = 0
+        steps[:, 0] = moves[starts]
+        branches = path[starts][:, None] + np.cumsum(apart, 1)
+        turn = self.boxes[k, :3] / self.lengths[k, :, None]
+        found = np.concatenate([path, branches.reshape(-1, 3)]) @ turn + self.boxes[k, 3]
+        return dict(ticks=ticks, points=found, moves=np.concatenate([moves, steps.reshape(-1, 3)]) @ turn, starts=starts)
+
+    def at(self, k, tick):
+        """(a strike, how many ticks it has gone) of beam ``k``, or None between two."""
+        turn, since = divmod(tick - int(self.first[k]) - 1, int(self.on[k] + self.off[k]))
+        if self.kept.get(k, (None,))[0] != turn:
+            random, strikes, at = np.random.default_rng((k, turn & 0xFFFFFFFF)), [], 0
+            while at < self.on[k]:
+                strikes.append((at, self._strike(random, k, int(random.integers(self.low, self.high + 1)))))
+                at += strikes[-1][1]['ticks']
+            self.kept[k] = turn, strikes
+        for start, strike in self.kept[k][1]:
+            if 0 <= since - start < strike['ticks']:
+                return strike, since - start
+        return None
+
+
+def strikes(program, gameplay):
+    """The ``Strikes`` of Oltanis, and nothing for another level."""
+    things = [thing['settings'] for thing in liquids.objects(gameplay) if thing['number'] == 1224]
+    boxes = [np.frombuffer(box.tobytes(), '<f4', 16).reshape(4, 4)[:, :3].astype(float) for box in world._table(gameplay, liquids.BOXES, 0x80)]
+    return Strikes(things, boxes, (*program.words(0x1620BC, '2i'), *program.words(0x1620FC, '2f')))
+
+
+class Bolts(Part):
+    """shared/props/electric_beam.c, class 1224: the bands of ``Strikes``, each a line of quads that turn to the camera with four
+    short branches. The game draws them up to 52 units from its camera; here they show from afar as well."""
+
+    WIDE = 0.1
+
+    def __init__(self, strikes, colours, uvs, texture):
+        self.strikes, self.colours, self.texture = strikes, colours, texture
+        self.uvs = np.concatenate([uvs + (k % 4 * 0.25, 0) for k in (*range(31), *[0, 1, 2] * 4)]).reshape(-1, 4, 2)
+
+    def corners(self, points, eye):
+        """The quads (43, 4, 3) of a strike's 48 points."""
+        sides = np.zeros_like(points)
+        inner = np.r_[1:31, [k + n for k in range(32, 48, 4) for n in (1, 2)]]
+        sides[inner] = unit(np.cross(points[inner] - eye, points[inner + 1] - points[inner - 1])) * self.WIDE
+        ends = sides.copy()
+        ends[32::4] = sides[33::4]                 # a branch is as wide at its root as at the next point
+        first = np.r_[:31, [k + n for k in range(32, 48, 4) for n in range(3)]]
+        a, b, one, two = points[first], points[first + 1], ends[first], ends[first + 1]
+        return np.stack([a - one, a + one, b - two, b + two], 1)
+
+    def batches(self, eye, _forward):
+        tick, turns = round(self.clock / TICK), self.strikes.TURNS
+        for k in range(len(self.strikes.on)):
+            strike, gone = self.strikes.at(k, tick) or (None, 0)
+            left = strike['ticks'] - gone - 1 if strike else 0
+            if left <= 0:
+                continue
+            first, second, last = self.colours
+            colour = (effects.tween(second, first, [(left - turns) / (strike['ticks'] - turns)]) if left > turns else
+                      effects.tween(last, second, [left / turns]))[0]
+            yield quads(self.corners(strike['points'] + strike['moves'] * (gone + 1), eye), self.uvs, colour, self.texture, ADDED)
+
+
 class Sparks(Part):
     """shared/props/updraft_vent.c and linked_spark_emitter.c: six pairs of quads one behind the other, whose texture circles; they
     add to the picture and take from it in turn."""
@@ -587,6 +685,25 @@ class Fires(Part):
                 yield quads(points[faces], uvs[faces], shades[k][faces], fire['textures'][1], BLENDED, keep=none)
 
 
+class Screens(Part):
+    """l08/mobys/flickering_mesh_effect.c, class 671: Batalia's screens of fire, each an arch over which a texture climbs. Their embers
+    and smoke are made of particles. The game can also wave a sheet; the settings of these ask for none. ``sheets``: per screen its
+    quads (n, 4, 3), their uvs, their colours, its place, and what moves the uvs: a rate, a swing and that swing's pace for u and v."""
+
+    FAR, FADE = 255.0, 20.0         # units from the camera at which they are gone, and over which they go
+
+    def __init__(self, sheets, texture):
+        self.sheets, self.texture = sheets, texture
+
+    def batches(self, eye, _forward):
+        ticks = self.clock / TICK
+        for corners, uvs, colours, place, moves in self.sheets:
+            shown = min(max((self.FAR - np.linalg.norm(eye - place)) / self.FADE, 0.0), 1.0)
+            if shown > 0:
+                moved = [(rate * ticks + swing * math.sin(pace * ticks)) % 1.0 for rate, swing, pace in moves]
+                yield quads(corners, uvs + moved, (colours * (1, 1, 1, shown)).astype(np.uint8), self.texture, ADDED)
+
+
 class Lightning(Part):
     """l14/mobys/path_lightning_controller.c: every few seconds an arc with three branches from the sky to a point of a path that the
     camera sees."""
@@ -596,7 +713,7 @@ class Lightning(Part):
 
     def __init__(self, path, textures, colours, seed=1):
         self.random, self.path, self.textures, self.colours = np.random.default_rng(seed), path, textures, colours
-        self.left, self.wait = 0, 1
+        self.left, self.wait, self.hits = 0, 1, []      # ``hits``: where it met the ground, a tick each, for ``particles.Crackles``
 
     def _strike(self, eye, forward):
         random = self.random
@@ -644,6 +761,8 @@ class Lightning(Part):
                     flash = int(math.sin(self.pulse * math.pi / 10) * 128) & 0xFF
                     self.pulse += 1
                 self.fade = flash + int(255 - self.left / (self.life - self.GROW) * 255)
+                if self.fade < 50:
+                    self.hits = [*self.hits[-9:], self.end]
             if self.left == 0:
                 self.wait = self.WAIT
 
@@ -866,6 +985,14 @@ def beams(r):
                              [rgba(c) for c in r.words(0x161DF0, '2I')], r.picture(0xE), ADDED)]}
 
 
+def bolts(r):
+    """shared/props/electric_beam.c, class 1224."""
+    if r.number != 14 or not r.objects(1224):
+        return {}
+    colours, uvs = [rgba(c) for c in r.words(0x1620F0, '3I')], r.places(0x1E5FD0, 4)
+    return {0x301FA8: [Bolts(strikes(r.program, r.gameplay), colours, uvs, r.picture(r.words(0x1620DC, 'i')[0]))]}
+
+
 # shared/props/updraft_vent.c (class 1378) and linked_spark_emitter.c (class 78): (the class, which way its layers lie, the function,
 # its colours, divisors, cosines, uvs, first and second quad).
 SPARKS = {10: ((1378, 1, 0x2E91B8, 0x1DA250, 0x1DA270, 0x1DA2B0, 0x1DA2F0, 0x1DA350, 0x1DA310),),
@@ -1043,13 +1170,49 @@ def fires(r):
     return {function: [Fires(found, tables)]} if found else {}
 
 
+def screens(r):
+    """l08/mobys/flickering_mesh_effect.c, class 671."""
+    sheets, textures = [], set()
+    for thing in r.objects(671) if r.number == 8 else ():
+        own = thing['settings']
+        wide, high, nx, ny, flags, texture, frames = struct.unpack_from('<2f2BH2B', own)
+        waves, (left, right) = struct.unpack_from('<4f', own, 0x1C) + struct.unpack_from('<2f', own, 0x78), struct.unpack_from('<2f', own, 0x80)
+        if max(map(abs, waves)) > 1e-3 or left or right or frames > 1 or not flags & 1:
+            raise ValueError('a screen of fire waves or changes its picture')
+        across, down = np.meshgrid(np.linspace(0, 1, nx + 1), np.linspace(0, 1, ny + 1))
+        arch = np.sqrt(np.maximum(np.sin(across * math.pi), 0))
+        foot = np.array([(wide * (across - 0.5)).ravel(), np.zeros(across.size), ((0.01 + high * arch) * (1 - down)).ravel()]).T
+        by_u, by_v = struct.unpack_from('<2f', own, 0x158)
+        strength = (1 - by_u + by_u * arch ** 3) * (1 - by_v + by_v * down)
+        with np.errstate(divide='ignore'):
+            alphas = own[0x13] // np.clip(np.floor(1 / strength), 1, 1e6)
+        red, blue, green = own[0x10:0x13]
+        colours = np.concatenate([np.full((across.size, 3), (red, green, blue)), alphas.reshape(-1, 1)], 1)
+        counts, moves = struct.unpack_from('<2f', own, 0x70), struct.unpack_from('<6f', own, 0x40)
+        uvs = np.stack([across.ravel() / (counts[0] or 1), down.ravel() / (counts[1] or 1)], -1)
+        first = (np.arange(nx) + np.arange(ny)[:, None] * (nx + 1)).ravel()
+        faces, place = first[:, None] + (0, 1, nx + 1, nx + 2), np.array(thing['position'])
+        sheets.append((foot[faces] @ columns(thing)[:3, :3] + place, uvs[faces], colours[faces], place, (moves[:3], moves[3:])))
+        textures.add(texture)
+    return {0x2F5E58: [Screens(sheets, r.picture(textures.pop()))]} if sheets else {}
+
+
+def arcs(r):
+    """[the ``Lightning`` of a level], one for the arc and its sparks."""
+    things = r.objects(684) if r.number == 14 else []
+
+    def make():
+        path = spawned.path(r.gameplay, struct.unpack_from('<i', things[0]['settings'])[0])
+        return Lightning(path, (None, None), (rgba(0x7F7F7F), rgba(0x7F4040)))
+    return [spawned.shared(r.level, 'lightning', make)] if things else []
+
+
 def lightning(r):
     """l14/mobys/path_lightning_controller.c, class 684."""
-    things = r.objects(684) if r.number == 14 else []
-    if not things:
-        return {}
-    path = spawned.path(r.gameplay, struct.unpack_from('<i', things[0]['settings'])[0])
-    return {0x2EDC18: [Lightning(path, (r.picture(0x2D), r.picture(0x2C)), (rgba(0x7F7F7F), rgba(0x7F4040)))]}
+    found = arcs(r)
+    for arc in found:
+        arc.textures = r.picture(0x2D), r.picture(0x2C)         # of whoever draws it
+    return {0x2EDC18: found} if found else {}
 
 
 def ship(r):
@@ -1063,8 +1226,8 @@ def ship(r):
                              rgba(0x50807060))]}
 
 
-MAKERS = (mirrors, ripples, panes, lifts, fields, containers, beams, sparks, belts, ribbons, lasers, backdrop, vendors, balls, lamps,
-          searchlights, fires, lightning, ship)
+MAKERS = (mirrors, ripples, panes, lifts, fields, containers, beams, bolts, sparks, belts, ribbons, lasers, backdrop, vendors, balls, lamps,
+          searchlights, fires, screens, lightning, ship)
 
 
 def parts(level, pictures):
