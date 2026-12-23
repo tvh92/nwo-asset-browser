@@ -23,6 +23,7 @@ import numpy as np
 
 from nwo.games.ps2 import gs, wad
 from nwo.games.ps2.mesh import AXES, angle_normals, to_y_up
+from nwo.games.ps2.sky import animate
 from nwo.games.ps2.static import clamps
 
 UNITS = 1024.0
@@ -374,7 +375,8 @@ def settings(data):
 
 def sky(data, game):
     """dict(textures [``gs.Picture``], shells): the sky's shells in the order they are drawn, each blended over the last and
-    centred on the camera: dict(positions (V, 3) Y up, uvs, colours (V, 4) with 1 as full, faces {texture or None: tris})."""
+    centred on the camera: dict(positions (V, 3) Y up, uvs, colours (V, 4) with 1 as full, faces {texture or None: tris}), in the
+    later two games with ``spin`` (three start angles, what a tick adds to each; units in ``nwo.games.ps2.sky``)."""
     shells, textures = struct.unpack_from('<h', data, 6)[0], struct.unpack_from('<h', data, 0xC)[0]
     if not 0 <= shells <= SHELLS or not 0 <= textures <= SKY_TEXTURES:
         raise ValueError('unexpected sky header')
@@ -384,13 +386,17 @@ def sky(data, game):
         palette, pixels, width, height = struct.unpack_from('<4i', data, table + i * 16)
         pictures.append(gs.picture(width, height, data[base + pixels:base + pixels + max(width * height, 0)],
                                    data[base + palette:base + palette + gs.PALETTE_BYTES], game == 'rac4'))
-    return dict(textures=pictures, shells=[
-        _shell(data, struct.unpack_from('<i', data, 0x20 + i * 4)[0], textures, game in ('rac3', 'rac4')) for i in range(shells)])
+    offsets, later = struct.unpack_from(f'<{shells}i', data, 0x20), game in ('rac3', 'rac4')
+    found = [_shell(data, at, textures, later) for at in offsets]
+    for shell, at in zip(found, offsets if later else ()):
+        spin = struct.unpack_from('<6h', data, at + 4)
+        shell['spin'] = spin[:3], spin[3:]
+    return dict(textures=pictures, shells=found)
 
 
 def _shell(data, at, textures, short):
     """A shell of clusters. Bit 0 of its flags: coloured per vertex and untextured, else textured with an alpha a vertex.
-    The later two games store the counts as s16, then a turn and a turning speed, which are not applied."""
+    The later two games store the counts as s16."""
     clusters, flags = struct.unpack_from('<2h' if short else '<2i', data, at)
     if not 0 <= clusters <= 0x4000:
         raise ValueError('unexpected sky cluster count')
@@ -453,6 +459,6 @@ class World:
         return mobys(self.gameplay, self.game)
 
     def sky(self):
-        """The level's ``sky``, or None."""
+        """The level's ``sky`` with what moves in it (``nwo.games.ps2.sky.animate``), or None."""
         at = struct.unpack_from('<i', self.level.index, 0x10)[0]
-        return sky(self.level.block(at), self.game) if at > 0 else None
+        return animate(self.level, sky(self.level.block(at), self.game)) if at > 0 else None

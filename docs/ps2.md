@@ -84,8 +84,23 @@ Not shown:
 
 - What level code changes on the objects a level places: colours, positions, visibility and animation. Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
-- Water, particles, point lights and created objects of Going Commando, Up Your Arsenal and Deadlocked, and the turning of the sky shells.
+- Water, particles, point lights and created objects of Going Commando, Up Your Arsenal and Deadlocked.
+- The star sprites of one Going Commando level (2) and of some Deadlocked levels.
 - A blend of two light sets on a moby (its first set is used), and the second texture pass of ties.
+
+### The moving sky
+
+The sky is up to eight shells around the camera, drawn one over the other. `sky.py` turns them with the viewer's clock, so **Animate** holds them, and a sky where nothing moves does not redraw. The turning runs on where the clock wraps. No game code is run for it. A tick is one field: 60 a second, 50 on a PAL disc.
+
+| Game | Where the turning comes from |
+| --- | --- |
+| Ratchet & Clank | Constants in each level's code (a turn takes 25,000 to 262,144 counts), written out in `SPINS`. The angle starts at half a turn |
+| Going Commando | A table in the level's program on the disc: radians a frame for each shell, from 0. A frame is taken as one tick, the game's full speed. In a program without the expected code the sky stands still |
+| Up Your Arsenal, Deadlocked | Each shell's header: three start angles, then what a tick adds to each, in 65,536ths of a turn |
+
+- The angles turn about Z first, then Y, then X.
+- In Going Commando's two Aranos levels (0 and 14) the game multiplies the speed by how far the camera looks along the level's X axis. The viewer does the same with its own camera. In one camera state of level 0 the game takes the Y axis instead; that is not applied.
+- **Stars** (Ratchet & Clank levels 0, 2, 5, 6, 7, 13, 15 and 17): 128 or 256 sprites between two shells, added to the picture. Most stand still and flicker, 8 to 16 cross the sky, and six in level 6 glow in turn. Numbers, sizes, colours, paths and pictures are the game's. The places and the flicker are random in the game and depend on all that happened before, so here they are one possible sky, the same every time.
 
 ### What a running level makes
 
@@ -128,13 +143,14 @@ How it differs from play:
 python -m nwo.games.ps2.inspect --game <disc image> --output-root <folder> --summary --verify
 ```
 
-This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_live.py` and `tests/test_ps2_effects.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
+This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_sky.py`, `tests/test_ps2_live.py` and `tests/test_ps2_effects.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
 
 ## Credits
 
 - [Wrench](https://github.com/chaoticgd/wrench) by chaoticgd and contributors, GPL-3.0-or-later: the disc, level, class, texture and compression formats this reader is written from, and most of the names.
 - [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT, Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets, bangles, gadget banks, ships, scene classes and animation frames, and the terrain, light, fog and sky of levels. They credit ReRAC (ISC).
-- [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames, as its `port/uyafmt` describes them.
+- [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames, as its `port/uyafmt` describes them, and the turning of the sky shells.
 - [Replanetizer](https://github.com/RatchetModding/Replanetizer) by the RatchetModding contributors, GPL-3.0: further class names.
-- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's pools and rain, which `effects.py` follows.
+- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's pools and rain, which `effects.py` follows, and of its sky, which `sky.py` follows.
+- [rac-rs2](https://github.com/AsobiCodes/rac-rs2), GPL-3.0: the corners and blending of Ratchet & Clank's star sprites.
 - [Map-O-Matic](https://github.com/badger41/ratchet-map-o-matic): its documented findings on Deadlocked's light scales and 5-bit colours. No code of it is used.
