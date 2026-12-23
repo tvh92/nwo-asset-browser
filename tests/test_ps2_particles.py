@@ -2,6 +2,7 @@
 
 The real-disc tests read RAC1_ISO and skip without it.
 """
+import collections
 import math
 import os
 import types
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from nwo.games.ps2 import effects, glows, lights, liquids, particles, spawned
+from nwo.games.ps2 import attacks, effects, glows, lights, liquids, particles, spawned
 from nwo.levels import live_effects
 
 ISO = os.environ.get('RAC1_ISO', '')
@@ -195,7 +196,8 @@ class DiscTests(unittest.TestCase):
         return level.Level(disc.Disc(ISO), number)
 
     def test_the_emitters_of_some_levels(self):
-        for number, names in ((0, {'Smoke'}), (2, {'Vents', 'Rays'}), (6, {'Cables', 'Gas', 'Rays'}), (8, {'Burning', 'Foam', 'Directed'}), (14, {'Beams'}), (10, {'Torches', 'Directed', 'Points', 'Drops', 'Scanners', 'Rays'}),
+        for number, names in ((0, {'Smoke'}), (2, {'Vents', 'Rays'}), (6, {'Cables', 'Gas', 'Rays'}), (8, {'Burning', 'Foam', 'Directed'}), (14, {'Beams', 'Crackles'}),
+                              (5, {'Boards'}), (11, {'Drippings'}), (13, {'Towers'}), (16, {'Boards'}), (10, {'Torches', 'Directed', 'Points', 'Drops', 'Scanners', 'Rays'}),
                               (12, {'Snow', 'Rays', 'Exhausts'})):
             with self.subTest(level=number):
                 engine, = particles.made(self.level(number))
@@ -233,9 +235,135 @@ class DiscTests(unittest.TestCase):
             engine.new = {}
         self.assertEqual(times, [269, 388, 479, 598, 689])                       # the game's: 270, 388, 479, 599, 689
 
+    def test_the_lightning_and_its_sparks_are_one(self):
+        level = self.level(14)
+        sparks, = [emitter for emitter in particles.made(level)[0].emitters if isinstance(emitter, particles.Crackles)]
+        arc, = glows.lightning(glows.Reader(level, lambda number: number))[0x2EDC18]
+        self.assertIs(sparks.arc, arc)
+        self.assertEqual(arc.textures, (0x2D, 0x2C))
+        engine = self.engine_of(sparks)
+        eye, ends = arc.path[0] - (60, 0, 0), []
+        for _ in range(400):
+            arc.step(1, eye, AHEAD)
+            hits = list(arc.hits)
+            sparks.tick(engine, [0])
+            made = engine.new.pop(53, [])
+            self.assertEqual(sum(map(len, made)), 6 * len(hits))
+            for hit in hits:
+                ends.append(np.linalg.norm(np.concatenate([particles.Rows(rows).position for rows in made]) - hit, axis=1).max())
+        self.assertTrue(ends)
+        self.assertLess(max(ends), 1.0)
+
+    def test_what_drips_from_the_tankers_splashes(self):
+        level = self.level(11)
+        splashes, = [emitter for emitter in particles.made(level)[0].emitters if isinstance(emitter, particles.Drippings)]
+        drips, = spawned.drips(glows.Reader(level, lambda _number: 'a'))
+        self.assertIs(splashes.drips, drips)
+        engine, eye = self.engine_of(splashes), np.array([480.0, 690, 235])
+        for tick in range(600):
+            drips.at(tick / 60, eye)
+            splashes.tick(engine, [0])
+            self.assertFalse(drips.news)
+        self.assertLessEqual({2, 34, 35, 46}, set(engine.new))
+        rings = particles.Rows(np.concatenate(engine.new[46]))
+        self.assertLess(np.abs(rings.position[:, 2] - drips.sea - 0.05).max(), 0.001)
+
+    def test_the_bombs_of_novalis(self):
+        level = self.level(1)
+        reader = glows.Reader(level, lambda _number: 'a')
+        bombs, = attacks.bombs(reader)
+        (_n, first, aim), = bombs.shots(150)
+        self.assertLessEqual(abs(first.began - 141), 1)              # as in the running level, and there in 64 ticks
+        self.assertEqual(first.end - first.began, 64)
+        self.assertLess(np.abs(aim - (144.58, 337.82, 39.88)).max(), 0.01)
+        self.assertLess(np.abs(first.step - (-0.287, 2.615, -0.438)).max(), 0.02)
+        self.assertLess(np.linalg.norm(first.place + first.step * (first.end - first.began + 1) - aim), bombs.SPEED * 1.5)
+        self.assertEqual(bombs.shots(150 + bombs.course.lap)[0][0], 4)              # a lap later the same point again
+        flying, = [group for group in spawned.made(level, reader)[0] if group.number == 686]
+        self.assertEqual(flying.at(150 / 60, np.zeros(3))[1].sum(), 1)
+        self.assertEqual(flying.at((first.end + 5) / 60, np.zeros(3))[1].sum(), 0)
+        fire, = [emitter for emitter in particles.made(level)[0].emitters if isinstance(emitter, particles.Bombing)]
+        engine = self.engine_of(fire)
+        engine.eye = aim + (0, -60, 20)
+        for engine.now in range(first.began, first.end + 1):
+            fire.tick(engine, [0])
+        self.assertEqual({kind: sum(map(len, rows)) for kind, rows in engine.new.items()}, {4: 8 * 65, 59: 2 * 64, 11: 10, 8: 5, 15: 40})
+
+    def test_the_numbers_in_orxons_locks(self):
+        numbers, = [emitter for emitter in particles.made(self.level(10))[0].emitters if isinstance(emitter, particles.Numbers)]
+        self.assertEqual([[digit for digit, _aside in row] for row in numbers.digits], [[3], [6], [6], [6], [1, 0]])
+        engine = particles.Particles([numbers], lambda _kind: list(range(12)))
+        engine.eye, engine.new = numbers.places[4] + (0, 0, 10), {}
+        numbers.tick(engine, None)
+        made = particles.Rows(np.concatenate(engine.new[41]))
+        self.assertEqual(made.b[:, 2].tolist(), [3, 2])
+        self.assertLess(np.abs(made.position[:, :2] - ((269.974, 194.5), (269.424, 194.5))).max(), 0.001)      # as in the running level
+
+    def test_what_drips_into_the_pools_of_novalis(self):
+        level = self.level(1)
+        reader = glows.Reader(level, lambda _number: 'a')
+        pools, = spawned.pools(reader)
+        drop, ring = spawned.dripping(reader)
+        falls = spawned.shared(level, 'falls', None)
+        eye, sizes = pools.boxes[0][3], []
+        self.assertEqual(drop.at(0.0, eye)[1].sum(), 0)
+        for tick in range(1, 100):
+            drop.at(tick / 60, eye)
+            sizes.append(ring.at(tick / 60, eye)[1][0])
+        self.assertEqual(len(falls), 1)                              # one drop met the water and left a ring for 37 ticks
+        self.assertAlmostEqual(max(sizes), 0x70 / 128)
+        self.assertEqual(np.count_nonzero(sizes), 37)
+        pooling, = [emitter for emitter in particles.made(level)[0].emitters if isinstance(emitter, particles.Pooling)]
+        engine = self.engine_of(pooling)
+        engine.now = 100
+        pooling.tick(engine, [0])
+        self.assertEqual(sum(map(len, engine.new[35])), 16)
+        drop.at(100 / 60, pools.boxes[5][3])                         # the foam of the other pool shows from its own box
+        engine.eye = pooling.places[0] + (0, 0, 10)
+        for engine.now in range(101, 161):
+            pooling.tick(engine, [0])
+        self.assertEqual(len(engine.new[57]), 60)
+        self.assertIn(56, engine.new)
+
+    def test_the_rockets_of_batalia(self):
+        level = self.level(8)
+        reader = glows.Reader(level, lambda _number: 'a')
+        rockets, = attacks.rockets(reader)
+        found = {(lane, number): (tick - since, places) for tick in range(0, 3000, 100) for lane, number, since, places, _turns in rockets.flights(tick)}
+        self.assertEqual({lane for lane, _number in found}, {0, 1, 2, 3})
+        for (lane, number), (began, places) in found.items():
+            before = found[lane, number - 1][0] if number else 0
+            self.assertTrue(299 <= began - before <= 600)
+            self.assertLess(np.abs(np.linalg.norm(np.diff(places, axis=0), axis=1) - 1 / 3).max(), 1e-6)
+            self.assertTrue((places[-1] < 5).any() or (places[-1] > 500).any() or len(places) == rockets.MOST)
+        raid, = attacks.raids(reader)
+        self.assertEqual(raid.end, 123)                              # as in the running level, and the places at two ticks
+        for tick, place in ((15, (175.56, 159.54, 48.75)), (105, (173.1, 195.32, 39.26))):
+            self.assertLess(np.linalg.norm(raid.rocket(tick)[3] - place), 0.6)
+        self.assertIsNone(raid.rocket(130))
+        groups, _notes = spawned.made(level, reader)
+        pieces = [group for group in groups if group.number in (782, 783)]
+        for clock, count in ((1.0, 0), (2.2, 30), (5.0, 0)):
+            self.assertEqual(sum((group.at(clock, np.zeros(3))[1] > 0).sum() for group in pieces), count)
+
+    def test_the_ceilings_of_novalis_crumble_where_one_stands(self):
+        rubble, = attacks.rubble(glows.Reader(self.level(1), lambda _number: 'a'))
+        boxes, place = rubble.vents[3]
+        end = rubble.bombs.shots(150)[0][1].end
+        for eye, expected in ((place + (0, 0, 500), False), (boxes[0][3], True)):
+            rubble.tick, rubble.news = end - 1, collections.deque()
+            for tick in range(end, end + 60):
+                rubble.step(tick / 60, eye)
+            self.assertEqual(any(row[0] == 'dust' for row in rubble.news), expected)
+
+    def engine_of(self, *emitters):
+        engine = particles.Particles(list(emitters), lambda _kind: [7])
+        engine.eye, engine.new = np.zeros(3), {}
+        return engine
+
     def test_ships_trail_once_they_move(self):
         still = lambda count: lambda tick: (np.tile([100.0 + tick * 0.3, 100, 100], (count, 1)), np.tile(np.eye(3), (count, 1, 1)))
-        for number, counts in ((1, {660: 10}), (2, {1212: 6, 1213: 6}), (3, {116: 35}), (8, {438: 25}), (10, {1973: 5})):
+        for number, counts in ((1, {660: 10}), (2, {1212: 6, 1213: 6}), (3, {116: 35}), (8, {438: 25}), (10, {1973: 5}), (16, {1667: 18, 1669: 18, 1671: 18})):
             with self.subTest(level=number):
                 level = self.level(number)
                 engine, = particles.made(level, {name: still(count) for name, count in counts.items()})
@@ -254,7 +382,7 @@ class DiscTests(unittest.TestCase):
         self.assertLess(found['size'].max(), 100)
 
     def test_the_recording_leaves_them_out(self):
-        for number in (0, 1, 6, 10):
+        for number in (0, 1, 5, 6, 10, 11, 13, 14, 16):
             with self.subTest(level=number):
                 level = self.level(number)
                 self.assertTrue(liquids.drawn_here(level))
@@ -262,7 +390,7 @@ class DiscTests(unittest.TestCase):
         self.assertEqual(lights.drawn(self.level(6)), lights.MADE[6])
 
     def test_the_lights_of_the_levels(self):
-        for number, kinds in ((0, []), (1, ['Flicker']), (6, ['Flicker'] * 4), (10, ['Runner'] * 2), (15, ['Shocks', 'Flashes', 'Flashes']), (17, ['Shocks'])):
+        for number, kinds in ((0, []), (1, ['Flicker']), (8, ['Flashes'] * 6), (6, ['Flicker'] * 4), (10, ['Runner'] * 2), (15, ['Shocks', 'Flashes', 'Flashes']), (17, ['Shocks'])):
             with self.subTest(level=number):
                 made = lights.made(self.level(number))
                 self.assertEqual([type(source).__name__ for effect in made for source in effect.sources], kinds)

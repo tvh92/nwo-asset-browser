@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from nwo.games.ps2 import ambient, disc, glows, hidden, kinds, level, liquids, particles, spawned
+from nwo.games.ps2 import ambient, attacks, disc, glows, hidden, kinds, level, liquids, particles, spawned
 from nwo.levels import live_effects
 
 ISO = os.environ.get('RAC1_ISO', '')
@@ -115,6 +115,32 @@ class DiscTests(unittest.TestCase):
             rays = [e for made in particles.made(found, only=only) for e in made.emitters if e.number == 750]
             counts.append((sum(len(g.matrices) for g in spawned.teleporters(reader)), sum(len(e.places) for e in rays)))
         self.assertEqual(counts, [(30, 1), (3, 1), (27, 0)])
+
+    def test_what_flies_is_neither_dropped_nor_made_twice(self):
+        for number, kind in ((1, 'bombs'), (8, 'raids')):
+            found = level.Level(self.disc, number)
+            waits = hidden.placed(ambient.Room(found))
+            counts = []
+            for only in (None, lambda i: i not in waits):
+                reader = glows.Reader(found, liquids.Pictures(found))
+                reader.only = only
+                counts.append(len(getattr(attacks, kind)(reader)))
+            self.assertEqual(counts, [1, 1], number)
+            off = [e for made in particles.made(found, only=waits.__contains__) for e in made.emitters]
+            self.assertFalse([e for e in off if isinstance(e, (particles.Bombing, particles.Raiding, particles.Dust, particles.Explosions))])
+
+    def test_the_bombs_leave_from_the_jet_that_is_drawn(self):
+        found = level.Level(self.disc, 1)
+        moves, _notes = ambient.movements(found)
+        where = ambient.where(found, [688], moves)
+        reader = glows.Reader(found, liquids.Pictures(found))
+        bombs, = attacks.bombs(reader, where)
+        for lap in (0, 3):
+            for _number, shot, _aim in bombs.shots(150 + lap * bombs.course.lap):
+                places, axes = where[688](shot.began)
+                self.assertLess(np.linalg.norm(shot.place - places[0]), 7.0)          # its guns are that near
+                alone = bombs.course.at(shot.began - lap * bombs.course.lap)[0]
+                self.assertLess(np.linalg.norm(alone - places[0]), 0.5, lap)
 
 
 if __name__ == '__main__':

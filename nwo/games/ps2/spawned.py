@@ -12,6 +12,7 @@ characters a group belongs to, for leaving it out with them.
 """
 from __future__ import annotations
 
+import collections
 import math
 import struct
 
@@ -54,6 +55,14 @@ def whole(matrices):
 
 def own(thing, scale=1.0):
     return matrix(thing['position'], thing['rotation'], scale)
+
+
+def shared(level, name, make):
+    """What two makers of a level's effects ask for, made once, so that they go together."""
+    kept = level.__dict__.setdefault('shared', {})
+    if name not in kept:
+        kept[name] = make()
+    return kept[name]
 
 
 # -- joints ------------------------------------------------------------------------------------------------
@@ -596,24 +605,30 @@ class Vessels(Group):
 
 
 class Flashes(Group):
-    """rendering/effects/glow_particle.c, class 112: the glowing balls of an explosion of ``Vessels``, which open, turn and fade. Two of
-    them are left out where the camera is near."""
+    """rendering/effects/glow_particle.c, class 112: the glowing balls of an explosion, which open, turn and fade. ``vessels``: what
+    tells of the explosions, as ``Vessels`` does; ``balls``: (size, how long, colour, alpha, how far away the camera must be)."""
 
-    moves, NEAR = True, 4.0
-    BALLS = ((2.0, 16, (150, 150, 150), 0x20), (2.0, 22, (127, 127, 80), 0x20), (2.0, 30, (127, 127, 0), 0x30), (1.0, 27, (255, 255, 255), 0x20))
+    moves = True
 
-    def __init__(self, vessels):
-        self.vessels, self.turns = vessels, np.random.default_rng(1).uniform(-math.pi, math.pi, (len(vessels.ends), 16, len(self.BALLS), 3))
-        super().__init__(112, np.zeros((len(vessels.ends) * len(self.BALLS), 4, 3)))
-        self.colours = [ball[2] for ball in self.BALLS] * len(vessels.ends)
+    def __init__(self, vessels, balls=None):
+        self.vessels, self.balls = vessels, balls or self.sized(2.0, 1.0, 4.0)
+        self.turns = np.random.default_rng(1).uniform(-math.pi, math.pi, (len(vessels.ends), 16, len(self.balls), 3))
+        super().__init__(112, np.zeros((len(vessels.ends) * len(self.balls), 4, 3)))
+        self.colours = [ball[2] for ball in self.balls] * len(vessels.ends)
+
+    @staticmethod
+    def sized(size, small, near):
+        """The balls of rendering/effects/spawn_explosion.c."""
+        return ((size, 16, (150, 150, 150), 0x20, near), (size, 22, (127, 127, 80), 0x20, near), (size, 30, (127, 127, 0), 0x30, 0.0),
+                (small, 27, (255, 255, 255), 0x20, 0.0))
 
     def at(self, clock, eye):
         found, alphas = np.zeros((len(self.matrices), 4, 3)), np.zeros(len(self.matrices))
         for lane, number, since, place in self.vessels.bursts(clock * 60):
-            for k, (size, life, _colour, most) in enumerate(self.BALLS):
+            for k, (size, life, _colour, most, near) in enumerate(self.balls):
                 left = life - 4 - since                        # its first four ticks are skipped
-                if left > 0 and (k > 1 or np.linalg.norm(place - eye) > self.NEAR):
-                    row = lane * len(self.BALLS) + k
+                if left > 0 and np.linalg.norm(place - eye) >= near:
+                    row = lane * len(self.balls) + k
                     found[row] = matrix(place, self.turns[lane, number % 16, k] + since * math.pi / 60, size * (since + 3) / life)
                     alphas[row] = most * min(left / (life // 2), 1.0) / 128
         return found, alphas
@@ -733,16 +748,24 @@ class Drips(Group):
         self.falls, self.sinks, self.slows, self.enters = (float(v) for v in r.array(0x162400, '<f4', 4))
         self.places, self.going, self.turns = (np.zeros((self.MOST, 3)) for _ in range(3))
         self.sizes, self.wet = np.zeros(self.MOST), np.zeros(self.MOST, bool)      # a size of 0 is a free one
+        self.news = collections.deque(maxlen=256)       # ('falls', 'enters' or 'sinks', place, speed) for ``particles.Drippings``
+        self.sparks, self.ticks = int(r.array(0x162410, '<i4', 1)[0]), 0
         super().__init__(1524, self._matrices())
 
     def _matrices(self):
         return world.euler_columns(self.places, self.turns, self.sizes)[:, :, :3]
 
     def _tick(self, matrices, moved, eye):
-        second = self.TICKS
+        second, sinks = self.TICKS, self.wet & (self.sizes > 0)
+        high = np.flatnonzero((self.sizes > 0) & ~self.wet & (self.places[:, 2] > self.sea + 3))
+        self.ticks += 1
+        self.news += [('falls', self.places[k].copy(), self.going[k].copy()) for k in high if self.random.integers(0, self.sparks) == 0]
+        if self.ticks & 3 == 0:
+            self.news += [('sinks', self.places[k].copy(), None) for k in np.flatnonzero(sinks)]
         self.going[:, 2] -= np.where(self.wet, self.sinks, self.falls) / second ** 2
         enters = (self.sizes > 0) & ~self.wet & (self.places[:, 2] < self.sea)
         self.going[enters] *= self.enters
+        self.news += [('enters', self.places[k].copy(), None) for k in np.flatnonzero(enters)]
         self.sizes = np.where(self.wet, np.maximum(self.sizes - 1 / second, 0.0), self.sizes)
         self.wet |= enters
         self.places += self.going
@@ -771,6 +794,88 @@ class Drips(Group):
                 self._tick(matrices, moved, eye)
             self.last, self.clock = matrices[:, 3].copy(), self.clock + ticks / self.TICKS
         return self._matrices(), np.ones(self.MOST)
+
+
+class Pools:
+    """l01/mobys/pool_tiles_and_effects.c, class 751, but for its water: what drips from the cave's ceiling into the pools, one drop
+    every 5 to 20 seconds while the camera is in the first or last of the pools' boxes, and in which box the camera is.
+    falling_splash_moby.c, class 787, tells how a drop falls, sinks and dwindles; grow_and_fade_out.c, class 775, is its ring."""
+
+    SIZE, RING, FALLS, SINKS, LASTS, BEHIND = 0.2, 2.0, 15 / 3600, 0.8 / 3600, 120, 30
+
+    def __init__(self, r, thing, falls, seed=1):
+        self.random, self.falls, self.tick = np.random.default_rng(seed), falls, None
+        self.boxes = [r.boxes([box])[0] for box in struct.unpack_from('<7i', thing['settings'])]
+        self.sources = r.array(0x1FA650, '<f4', 20).reshape(5, 4)[:, :3].astype(float)
+        self.water = [r.collision.highest(*place, 0.0) for place in self.sources] if r.collision else []
+        self.wait, self.within, self.drop, self.ring = 0, -1, None, None
+        self.news = collections.deque(maxlen=16)                # where a drop met the water, for ``particles.Pooling``
+
+    def _tick(self):
+        r = self.random
+        if self.ring:
+            self.ring = (self.ring[0], self.ring[1] * 1.025, self.ring[2] - 3) if self.ring[2] >= 7 else None
+        if self.drop:
+            drop = self.drop
+            drop['speed'] -= drop['pull']
+            drop['turn'][0] += drop['spin']
+            low = drop['place'][2] + drop['speed']
+            if not drop['wet'] and low <= drop['water'] < drop['place'][2]:
+                where = np.array([*drop['place'][:2], drop['water']])
+                self.falls.append((where[:2], 0.5, -0.35))
+                self.news.append(where)
+                self.ring = matrix(where, (0, 0, r.uniform(-math.pi, math.pi))), self.RING, 0x70
+                drop.update(wet=True, spin=0.0, speed=-1.5 / 60, pull=self.SINKS, left=self.LASTS)
+            drop['place'][2] = low
+            drop['size'] *= 0.99 if drop['wet'] else 1.0
+            drop['left'] -= 1
+            if drop['left'] <= 0:
+                self.drop = None
+        if self.within in (0, 6) and self.water:
+            self.wait -= 1
+            if self.wait <= 0:
+                k, self.wait = int(r.integers(0, len(self.sources))), int(r.integers(300, 1201))
+                self.drop = dict(place=self.sources[k] + (*r.uniform(-0.15, 0.15, 2), 0), turn=np.array([0, 0, r.uniform(-math.pi, math.pi)]),
+                                 water=self.water[k] or -math.inf, speed=-1 / 60, pull=self.FALLS, spin=r.uniform(0.0031416, 0.0628319),
+                                 size=self.SIZE, left=self.LASTS, wet=False)
+
+    def step(self, clock, eye):
+        now, eye = int(clock * 60 + 1e-6), np.asarray(eye, np.float64)
+        self.within = max((k for k, box in enumerate(self.boxes) if np.abs(np.linalg.solve(box[:3].T, eye - box[3])).max() <= 1), default=-1)
+        if self.tick is None or not 0 <= now - self.tick <= self.BEHIND:
+            self.tick = now
+        while self.tick < now:
+            self.tick += 1
+            self._tick()
+
+
+class PoolDrop(Group):
+    moves = True
+
+    def __init__(self, pools):
+        self.pools = pools
+        super().__init__(787, np.zeros((1, 4, 3)))
+
+    def at(self, clock, eye):
+        self.pools.step(clock, eye)
+        drop = self.pools.drop
+        return (matrix(drop['place'], drop['turn'], drop['size'])[None], np.ones(1)) if drop else (self.matrices, np.zeros(1))
+
+
+class PoolRing(Group):
+    moves = True
+
+    def __init__(self, pools):
+        self.pools = pools
+        super().__init__(775, np.zeros((1, 4, 3)))
+        self.colours = [(0x28, 0x28, 0x46)]
+
+    def at(self, clock, eye):
+        self.pools.step(clock, eye)
+        if not self.pools.ring:
+            return self.matrices, np.zeros(1)
+        place, size, alpha = self.pools.ring
+        return np.concatenate([place[:3] * size, place[3:]])[None], np.array([alpha / 128])
 
 
 class Wire:
@@ -1148,11 +1253,13 @@ def bars(r):
 
 def shields(r):
     """l13/mobys/forcefield_tower.c, hit_proxy.c"""
+    return [Group(1632, [matrix(place, (0, 0, 0), 2.7) for place in places + (0, 0, 0.6)]) for places in tops(r)]
+
+
+def tops(r):
+    """[where the glows of the forcefield towers are, half a unit above their first points]"""
     things = r.objects(170) if r.number == 13 else []
-    if not things:
-        return []
-    places = Joints(r, things, 0)(0.0) + (0, 0, 1.1)
-    return [Group(1632, [matrix(place, (0, 0, 0), 2.7) for place in places])]
+    return [Joints(r, things, 0)(0.0) + (0, 0, 0.5)] if things else []
 
 
 def column(r):
@@ -1268,26 +1375,44 @@ def tankers(r):
     if not things:
         return []
     parts = Tankers(r, things)
-    sea = liquids.ocean(r.program, r.placed, r.picture)
-    return [parts, Fronts(parts, things), *([Drips(r, parts, sea['level'])] if sea else [])]
+    return [parts, Fronts(parts, things), *drips(r)]
+
+
+def drips(r):
+    """[the ``Drips``], one for the drops and their splashes."""
+    things = r.objects(1264) if r.number == 11 else []
+    sea = liquids.ocean(r.program, r.placed, lambda *_: None) if things else None
+    return [shared(r.level, 'drips', lambda: Drips(r, Tankers(r, things), sea['level']))] if sea else []
+
+
+def pools(r):
+    """[the ``Pools`` of a level]"""
+    def make(thing):
+        return Pools(r, thing, shared(r.level, 'falls', lambda: collections.deque(maxlen=64)))
+    return [shared(r.level, 'pools', lambda: make(thing)) for thing in (r.objects(751)[:1] if r.number == 1 else [])]
+
+
+def dripping(r):
+    return [group for own in pools(r) for group in (PoolDrop(own), PoolRing(own))]
 
 
 def replaced(level):
     """The classes of placed objects that a group here draws instead, where it takes them."""
-    return frozenset({8: Gunship.LINKS, 11: (1264,)}.get(level.number, ()) if liquids.supported(level) else ())
+    return frozenset({8: (*Gunship.LINKS, 435), 11: (1264,)}.get(level.number, ()) if liquids.supported(level) else ())
 
 
 MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
-          gunships, cannon, rails, vessels, explosions, swarms, asteroids, tankers, balls)
+          gunships, cannon, rails, vessels, explosions, swarms, asteroids, tankers, balls, dripping)
 
 
 def made(level, reader, moving=None):
     """([``Group``], notes) of a level; ``reader``: its ``glows.Reader``; ``moving``: as ``particles.made`` has it."""
+    from nwo.games.ps2 import attacks
     found, notes = [], []
     if liquids.supported(level):
-        for make in (*MAKERS, hoops):
+        for make in (*MAKERS, hoops, *attacks.MAKERS):
             try:
-                found += make(reader, moving or {}) if make is hoops else make(reader)
+                found += make(reader) if make in MAKERS else make(reader, moving or {})
             except (ValueError, IndexError, KeyError, StopIteration, struct.error) as error:
                 notes.append(f'{make.__name__} left out: {error}')
     return found, notes

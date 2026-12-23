@@ -112,6 +112,14 @@ class DiscTests(unittest.TestCase):
                 found = [owner for part in made.parts for owner in part.owners]
                 self.assertTrue(set(found) <= {501, spawned.GADGEBOT} if owners is None else set(found) == owners, found)
 
+    def test_the_light_of_a_lock_opens_near_the_camera(self):
+        locks, = glows.locks(glows.Reader(level(10), lambda number: number))[0x2E7520]
+        self.assertEqual(len(locks.places), 5)
+        for where, size in (((500, 500, 500), 0.0), (locks.places[2] + (0, 0, 20), 0.75)):
+            locks.step(60, np.array(where), AHEAD)
+            self.assertAlmostEqual(locks.size[2], size)
+        self.assertEqual(sum(len(batch[0]) for batch in locks.batches(EYE, AHEAD)), int((locks.size > 0).sum()) * 30)
+
     def test_the_screens_of_fire_are_arches(self):
         made = glows.screens(glows.Reader(level(8), lambda number: number))[0x2F5E58][0]
         positions, _uvs, colours, texture, *_state = next(made.batches(made.sheets[0][3], None))

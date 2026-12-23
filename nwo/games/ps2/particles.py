@@ -414,7 +414,7 @@ def puffing_up(p, e):
 
 
 def blazing(p, e):
-    """Kind 11, update_branching_and_fading_effect_particle, for those given no flags: a cloud of fire that opens and slows down, sets
+    """Kind 11, update_branching_and_fading_effect_particle, for those given no flags or ``SLOWLY``: a cloud of fire that opens and slows down, sets
     off five more when a sixth of its time is over, and so do these; then it goes over to its last colour and out, those that
     add to the picture after a quarter of that."""
     p.spin[:] += 1
@@ -428,7 +428,7 @@ def blazing(p, e):
         if len(out):
             out = np.repeat(out, 5)
             blazes(e, q.position[out], q.f[out, 8:11], q.w[out, 12], q.w[out, 13], (whole[out] * r.uniform(0.9, 1.1, len(out))).astype(np.int64),
-                   q.f[out, 15], q.f[out, 11] * r.uniform(0.85, 1.0, len(out)), q.b[out, 0x3A] + 1)
+                   q.f[out, 15], q.f[out, 11] * r.uniform(0.85, 1.0, len(out)), q.b[out, 0x3A] + 1, q.b[out, 0x39])
         x, left = q.f[:, 15], q.life.astype(np.float32)          # in single precision, whose rounding shows here
         by = (whole * 8 - whole * 3 * x) / (x * 8 * x + x * 8)
         square = (whole * 3 + by * 8 * x) / (x * -8)
@@ -438,9 +438,10 @@ def blazing(p, e):
         q.size[:] *= np.where(away < 10, away * 0.075 + 0.25, 1)
         q.colour[:] = tween(q.w[:, 13], q.w[:, 12], left / whole)
         done = timer(q.life)
-        life = r.integers(q.b[done, 0x3B].astype(np.int64) * 2, q.b[done, 0x3B].astype(np.int64) * 3 + 1) & 255
+        life = r.integers(q.b[done, 0x3B].astype(np.int64) * 2, q.b[done, 0x3B].astype(np.int64) * 3 + 1)
+        life = life * np.where(q.b[done, 0x39] & SLOWLY, 5, 1) & 255
         q.w[done, 12], q.w[done, 13] = q.w[done, 13], np.where(q.b[done, 3] == ADDED, 0, 0xF2F3F3F)
-        q.b[done, 0x39], q.b[done, 0x3B], q.life[done] = 1, life, life
+        q.b[done, 0x39], q.b[done, 0x3B], q.life[done] = q.b[done, 0x39] | 1, life, life
         p.w[opens] = q.w
     q = Rows(p.w[~opens])
     if len(q):
@@ -458,14 +459,17 @@ def blazing(p, e):
     return over
 
 
-def blazes(e, places, speeds, first, last, life, size, pace, turn=0):
+SLOWLY = 8                # a flag of kind 11: it goes out over a time five times as long, of which the game keeps the low byte
+
+
+def blazes(e, places, speeds, first, last, life, size, pace, turn=0, flags=0):
     """FUN_L00_0026a9f0: ``pace``: how fast each strays from its speed; ``turn``: how many it follows from."""
     count, r = len(places), e.random
     p = e.make(11, count, colour=first, life=life, size=0, position=places, far=320, spin=r.integers(0, 256, count),
                blend=np.where(r.integers(0, 100, count) < 20, BLENDED, ADDED))
     p.f[:, 8:11] = speeds + along(r.uniform(-1, 1, (count, 3)), np.broadcast_to(pace, count))
     p.f[:, 11], p.f[:, 15], p.w[:, 12], p.w[:, 13] = np.multiply(pace, 0.75), size, first, last
-    p.b[:, 0x3A], p.b[:, 0x3B] = turn, life
+    p.b[:, 0x39], p.b[:, 0x3A], p.b[:, 0x3B] = flags, turn, life
 
 
 # The colours of fire, as it starts and as it ends: burst_first_color_palette and burst_second_color_palette, the same in every level.
@@ -486,9 +490,15 @@ def explosion(e, place, embers, clouds, smokes, scale=1.0):
         pace, up = (r.uniform(8, 10, count) - max(7 - away, 0)) * TICK * scale, np.array([0, 0, 8 * TICK * scale])
         blazes(e, at(count), up, r.choice(HOT, count), r.choice(BURNT, count), r.integers(15, 21, count), 400000 * scale, pace)
         blazes(e, at(count), up, 0x7FFFFFFF, 0xFFFFFF, r.integers(5, 11, count), 400000 * scale, pace * 0.5)
-    life, first, last = r.integers(30, 46, smokes), r.choice(HOT, smokes), r.choice(BURNT, smokes)
-    p = e.make(8, smokes, colour=first, life=life, size=0, position=at(smokes), far=320, blend=ADDED)
-    p.f[:, 8:11] = along(r.uniform(-1, 1, (smokes, 3)), r.uniform(0, 3, smokes) * TICK * scale)
+    billows(e, at(smokes), r.integers(30, 46, smokes), scale)
+
+
+def billows(e, places, life, scale):
+    """The puffs of fire of an explosion, by spawn_particle_alt_9768."""
+    r, count = e.random, len(places)
+    first, last = r.choice(HOT, count), r.choice(BURNT, count)
+    p = e.make(8, count, colour=first, life=life, size=0, position=places, far=320, blend=ADDED)
+    p.f[:, 8:11] = along(r.uniform(-1, 1, (count, 3)), r.uniform(0, 3, count) * TICK * scale)
     p.w[:, 12], p.w[:, 13], p.i[:, 14], p.f[:, 15] = first, last, life, 200000 / life
 
 
@@ -607,8 +617,133 @@ def blowing(p, _e):
     return timer(p.life)
 
 
-UPDATES = {1: splash, 2: spark, 6: driven, 8: puffing_up, 11: blazing, 15: shrinking, 16: debris, 21: flaring, 22: exhaust, 23: smoking, 26: following,
-           40: flame, 43: glowing, 41: ageing, 45: rippling, 59: ageing, 60: drifting, 64: bursting, 71: seeking, 73: snowflake, 77: blowing}
+def trailing(p, _e):
+    """Kind 4, update_damped_effect_particle: grows, slows down and goes from one colour to another."""
+    whole, left = np.maximum(p.i[:, 15], 1), p.life.astype(np.int64)
+    p.size[:] = (p.h[:, 28].astype(np.int64) * (whole - left) // whole + p.h[:, 29]) * 1000.0
+    p.f[:, 8:11] *= np.float32(0.98)
+    p.position[:] += p.f[:, 8:11]
+    p.spin[:] += 1
+    p.colour[:] = tween(p.w[:, 13], p.w[:, 12], (left / whole).astype(np.float32))
+    return timer(p.life)
+
+
+def trails_of(e, places, speeds, first, last, life, size, growth, blend=ADDED):
+    """spawn_effect"""
+    count = len(places)
+    p = e.make(4, count, colour=first, life=life, size=0, position=places, far=320, blend=blend, spin=e.random.integers(0, 256, count))
+    p.f[:, 8:11], p.w[:, 12], p.w[:, 13], p.h[:, 28], p.h[:, 29], p.i[:, 15] = speeds, first, last, growth, size, life
+
+
+def swelling(p, _e):
+    """Kind 5, update_scalar_and_fade_effect_particle: grows, and fades in its last six ticks."""
+    over = timer(p.i[:, 8])
+    p.size[:] += p.f[:, 9]
+    left = p.i[:, 8].astype(np.int64)
+    p.colour[:] = np.where(left < 6, alpha(p.colour, left * 127 // 6), p.colour)
+    return over
+
+
+def crackling(p, _e):
+    """Kind 53, update_moving_size_alpha_tween_particle: it flares up in five ticks and goes out over the rest, falling."""
+    whole, left = p.h[:, 20].astype(np.float32), p.life.astype(np.float32)
+    first, last, most = p.f[:, 8], p.f[:, 9], p.b[:, 0x2B].astype(np.float32)
+    half, early = (first + last) * 0.5, whole - left < 6
+    p.spin[:] += p.b[:, 0x2A]
+    share = np.where(early, (whole - left) / 5, left / np.maximum(whole - 6, 1))
+    p.size[:] = np.where(early, last + (half - last) * share, first + (half - first) * share)
+    p.colour[:] = alpha(p.colour, np.where(early, most + (most // 2 - most) * share, most // 2 * share))
+    p.position[:] += p.f[:, 11:14]
+    p.f[:, 13] -= p.f[:, 14]
+    return ((p.position < 2) | (p.position > 1021)).any(axis=1) | timer(p.life)
+
+
+def spraying(p, e):
+    """Kind 35, update_ballistic_effect_particle_with_contact_spawns: a drop that flies up and falls; every other one looks for water,
+    and ends in a ring there. ``f[11]``, which the game leaves unused, has the water's height here."""
+    old = p.position[:, 2].copy()
+    p.position[:] += p.f[:, 8:11]
+    met_ = (p.i[:, 12] == 1) & (old >= p.f[:, 11]) & (p.position[:, 2] < p.f[:, 11])
+    if met_.any():
+        places = p.position[met_].astype(np.float64)
+        places[:, 2] = p.f[met_, 11]
+        rings(e, places, (e.random.integers(0x14, 0x1A, len(places)) << 24 | 0x808080).astype(np.uint32), 0.2, 5250)
+    p.f[:, 10] -= p.f[:, 15]
+    p.spin[:] += 2
+    p.i[:, 13] -= 1
+    fades = (p.i[:, 13] <= 0) | (p.position[:, 2] < p.f[:, 14])
+    p.b[fades, 7] -= 16                       # from 0x80 down, past nought
+    return met_ | fades & (p.b[:, 7] >= 0x80)
+
+
+def sprays(e, places, speeds, sea):
+    """FUN_L00_0026f548, as what drips into water asks for it."""
+    r, count = e.random, len(places)
+    p = e.make(35, count, colour=0x80808080, life=0, size=r.uniform(10500, 16800, count), position=places, far=32, near=0.5)
+    p.f[:, 8:11], p.f[:, 11], p.f[:, 14], p.f[:, 15] = speeds, sea, np.asarray(places)[:, 2], r.uniform(10.5, 18, count) * TICK * TICK
+    p.i[:, 12], p.i[:, 13] = r.integers(0, 2, count), r.integers(90, 121, count)
+
+
+def widening(p, _e):
+    """Kind 46, update_expanding_rotating_alpha_fade_particle: a ring on water that grows, turns ever slower and goes out."""
+    p.position[:] += p.f[:, 8:11]
+    p.size[:] += 5880
+    p.f[:, 13] *= np.float32(0.98)
+    p.f[:, 12] += p.f[:, 13]
+    p.spin[:] = p.f[:, 12].astype(np.int64) & 255
+    p.life[:] -= 1
+    out = p.life == 0
+    p.life[out] = 1
+    p.colour[out] -= np.uint32(0x1000000)
+    return p.colour >> np.uint32(24) == 0
+
+
+def foaming(p, _e):
+    """Kind 56, update_expanding_damped_rgb_fading_particle: foam that widens where it is and darkens away."""
+    p.f[:, 8:11] *= np.float32(0.975)
+    p.position[:] += p.f[:, 8:11]
+    p.size[:] += 6300
+    left = p.b[:, 4].astype(np.int64) - 4
+    over = left <= 0
+    p.b[:, 4:7], p.b[:, 7] = np.where(over, p.b[:, 4], left)[:, None], np.where(over, p.b[:, 7], 0x60)
+    return over
+
+
+def pulsing(p, _e):
+    """Kind 57, update_expanding_alpha_pulse_particle: foam that widens, turns ever slower, comes up and goes out."""
+    p.position[:] += p.f[:, 8:11]
+    p.size[:] += 5880
+    p.f[:, 13] *= np.float32(0.98)
+    p.f[:, 12] += p.f[:, 13]
+    p.spin[:] = p.f[:, 12].astype(np.int64) & 255
+    p.life[:] -= 1
+    left = p.life.astype(np.int64)
+    p.colour[:] = (np.where(left > 0x40, 0x80 - left, left) << 24 | 0x808080).astype(np.uint32)
+    return left <= 0
+
+
+def bubbling(p, e):
+    """Kind 34, update_swaying_and_fading_effect_particle: a bubble that sways, across the view, up to the surface."""
+    over, r, near = timer(p.life), e.random, 1.3 * 40 * TICK
+    above, close = p.position[:, 2] > p.f[:, 12], p.f[:, 12] < p.position[:, 2] + near
+    p.f[above, 10] = 0
+    ends = above | close & (r.integers(0, 20, len(p)) == 0)
+    p.life[ends] = np.minimum(p.life[ends], 12)
+    left = p.life.astype(np.int64)
+    p.colour[:] = np.where(left < 14, alpha(p.colour, (p.colour >> np.uint32(24)).astype(np.int64) * left // 14), p.colour)
+    p.size[:] = np.minimum(p.size + 840, p.f[:, 11])
+    p.f[:, 8:10] *= np.float32(0.97)
+    p.position[:] += p.f[:, 8:11]
+    p.f[:, 10] += np.clip(1.3 * TICK - p.f[:, 10], -5 * TICK * TICK, 5 * TICK * TICK)
+    p.f[:, 13] += p.f[:, 14]
+    across = np.array([-e.forward[1], e.forward[0]]) / max(math.hypot(*e.forward[:2]), 1e-6)
+    p.position[:, :2] += across * (np.sin(p.f[:, 13]) * p.f[:, 15])[:, None]
+    return over
+
+
+UPDATES = {1: splash, 2: spark, 4: trailing, 5: swelling, 6: driven, 8: puffing_up, 11: blazing, 15: shrinking, 16: debris, 21: flaring, 22: exhaust, 23: smoking, 26: following,
+           34: bubbling, 35: spraying, 40: flame, 43: glowing, 41: ageing, 45: rippling, 46: widening, 53: crackling, 56: foaming, 57: pulsing,
+           59: ageing, 60: drifting, 64: bursting, 71: seeking, 73: snowflake, 77: blowing}
 
 
 # -- the engine -----------------------------------------------------------------------------------------------------
@@ -1173,6 +1308,29 @@ class Jets(Flying):
         self.driven.tick(e, on)
 
 
+class Traffic(Flying):
+    """l16/mobys/path_walker.c, classes 1667, 1669 and 1671: the haze behind the ships around Kalebo III, from each every other tick.
+    ``turns``: 0 or 1 per ship, by its place among all objects."""
+
+    BEHIND, SPAN, LIFE = 0.5, 75.0, 35
+
+    def __init__(self, count, where, turns, words):
+        super().__init__(count, where, (0, 0, 0))
+        self.turns, self.reach = np.array(turns), self.SPAN
+        self.first, self.last, self.share, self.stray, self.size = words
+
+    def give(self, e, on, places):
+        own = (self.turns[on] == e.now % 2) & (np.linalg.norm(self.places[on] - e.eye, axis=1) < self.SPAN)
+        on, count = on[own], int(own.sum())
+        if not count:
+            return
+        ahead = along(np.asarray(self.where(e.now)[1])[on, 0], 1.0)
+        around, over = e.random.uniform(-math.pi, math.pi, (2, count))
+        aside = np.stack([np.cos(around) * np.cos(over), np.sin(around) * np.cos(over), np.sin(over)], -1) * self.stray * TICK
+        speeds = ahead * (np.linalg.norm(self.moved[on], axis=1) * self.share)[:, None] + aside
+        puffs(e, self.places[on] - ahead * self.BEHIND, speeds, self.first, self.last, self.LIFE, self.size * UNIT)
+
+
 # -- others --------------------------------------------------------------------------------------------------------------
 
 class Drops(Emitter):
@@ -1408,6 +1566,181 @@ class Glowing(Emitter):
                 p.f[:, 12], p.f[:, 13], p.f[:, 14] = since * wire.SPEED, wire.SPEED, slows[new]
 
 
+class Towers(Emitter):
+    """l13/mobys/forcefield_tower.c, class 170: glows that swell at the top of a tower that stands."""
+
+    reach = 320.0
+
+    def tick(self, e, on):
+        r = e.random
+        on = on[r.integers(0, 9, len(on)) == 0]
+        if len(on):
+            count, life = len(on), r.integers(40, 80, len(on))
+            red, green, blue = r.integers(0, 64, count), r.integers(0, 64, count), r.integers(0, 256, count) & 0x2F
+            p = e.make(5, count, colour=(0x7F000000 | blue << 16 | green << 8 | red).astype(np.uint32), life=0, size=0, position=self.places[on],
+                       far=320, blend=ADDED)
+            p.i[:, 8], p.f[:, 9] = life, r.uniform(900000, 1800000, count) / life
+
+
+class Boards(Emitter):
+    """shared/vehicles/hoverboard.c, class 439: a glow a tick at one of a board's two points in turn, as long as it stands."""
+
+    reach = 320.0
+
+    def __init__(self, places, colours):
+        super().__init__(places[:, 0])
+        self.points, self.colours = places, colours
+
+    def tick(self, e, on):
+        trails_of(e, self.points[on, e.tick & 1], 0, *self.colours, e.random.integers(10, 14, len(on)), 15, 15)
+
+
+class Crackles(Emitter):
+    """l14/mobys/path_lightning_controller.c, class 684: the sparks where the arc of ``glows.Lightning`` meets the ground."""
+
+    reach, PAIRS = 224.0, 3
+
+    def __init__(self, arc, numbers):
+        super().__init__([(0, 0, 0)])
+        self.arc, self.numbers = arc, numbers
+
+    def near(self, _eye, _share):
+        return np.zeros(1, np.int64)
+
+    def tick(self, e, _on):
+        slow, fast, fall, small, large = self.numbers
+        r, hits, self.arc.hits = e.random, self.arc.hits, []
+        for place in hits:
+            for _ in range(self.PAIRS):
+                size, side = r.uniform(small, large), int(r.choice((-1, 1)))
+                turn, rise = r.uniform(-math.pi, math.pi), r.uniform(math.radians(20), math.radians(88))
+                way = np.array([math.cos(turn) * math.cos(rise), math.sin(turn) * math.cos(rise), math.sin(rise)]) * r.uniform(slow, fast)
+                place += r.uniform(0, 0.15, 3) * r.choice((-1, 1), 3)      # the arc's own end, which strays with it
+                for colour, spin, first, last, turns in ((0x7F7F2020, 0, 0.1, 1.0, side), (0x7F7F7F7F, 0x20, 0.07, 0.7, -side)):
+                    p = e.make(53, 1, colour=colour, life=60, size=size * first * UNIT, position=place + (0, 0, 0.05), far=224, blend=ADDED,
+                               spin=spin)
+                    p.f[:, 8], p.f[:, 9], p.h[:, 20], p.b[:, 0x2A] = size * first * UNIT, size * last * UNIT, 60, turns & 255
+                    p.b[:, 0x2B], p.f[:, 11:14], p.f[:, 14] = 0x7F, way, fall
+
+
+class Drippings(Emitter):
+    """l11/mobys/bubble.c, class 1524: the sparks of what drips from the tankers, its splash in the sea and the bubbles as it
+    dissolves. ``spawned.Drips`` tells of each."""
+
+    def __init__(self, drips, r):
+        super().__init__([(0, 0, 0)])
+        self.drips, words = drips, r.program.words
+        self.bubble, *self.bubbles = words(0x162414, 'f2I')
+        self.rings, (self.stray, *self.lift) = words(0x162420, '2I'), words(0x162428, '3f')
+        self.sizes, self.first, self.second, self.times = words(0x162434, '2f'), words(0x16243C, '2I'), words(0x162444, '2I'), words(0x16244C, '3i')
+
+    def near(self, _eye, _share):
+        return np.zeros(1, np.int64)
+
+    def tick(self, e, _on):
+        r, news, sea = e.random, list(self.drips.news), self.drips.sea
+        self.drips.news.clear()
+        for what in ('falls', 'enters', 'sinks'):
+            rows = [row[1:] for row in news if row[0] == what]
+            if not rows:
+                continue
+            places, count = np.array([row[0] for row in rows]), len(rows)
+            if what == 'falls':
+                first, second = np.zeros((count, 4)), np.zeros((count, 4))
+                first[:, :3], first[:, 3] = strays(e, count, 0, self.stray * TICK) + [row[1] for row in rows], self.sizes[0]
+                second[:, 2], second[:, 3] = r.uniform(*self.lift, count) * TICK, self.sizes[1]
+                sparks(e, places, first, second, [tween(*pair, r.random(count)) for pair in (self.first, self.second)],
+                       [(n * r.uniform(0.8, 1.2, count)).astype(np.int64) for n in self.times], far=128)
+                continue
+            if what == 'enters':
+                turn, fast = r.uniform(-math.pi, math.pi, count * 8), r.uniform(0, 6, count * 8)
+                sprays(e, np.repeat(places, 8, 0), np.stack([np.cos(turn) * fast, np.sin(turn) * fast, r.uniform(3, 6.5, count * 8)], -1) * TICK, sea)
+            else:
+                rise = strays(e, count, 0, TICK)
+                rise[:, 2] = np.abs(rise[:, 2])
+                bubbles(e, places, rise, tween(*self.bubbles, r.random(count)), self.bubble, sea)
+            each = 4 if what == 'enters' else 1
+            spots = np.repeat(places, each, 0) + strays(e, count * each, 1, 1)
+            spots[:, 2] = sea + 0.05
+            p = e.make(46, len(spots), colour=tween(*self.rings, r.random(len(spots))), life=r.uniform(30, 90, len(spots)).astype(np.int64),
+                       size=r.uniform(3, 6, len(spots)) * UNIT, position=spots, far=128, blend=ADDED, draw=FLAT)
+            p.f[:, 12] = r.uniform(0, 256, len(spots))
+            p.f[:, 13] = np.where(np.arange(len(spots)) % each == 0, 1.0, -1.0)
+
+
+def bubbles(e, places, speeds, colours, size, sea):
+    """FUN_L00_0026f080"""
+    r, count = e.random, len(places)
+    p = e.make(34, count, colour=colours, life=r.integers(70, 141, count), size=5250, position=places, far=128,
+               spin=r.integers(-10, 11, count) + 128)
+    p.f[:, 8:11], p.f[:, 11], p.f[:, 12], p.f[:, 13] = speeds, r.uniform(0.75, 1.25, count) * size, sea, r.uniform(-math.pi, math.pi, count)
+    p.f[:, 14], p.f[:, 15] = np.radians(r.uniform(100, 400, count)) * TICK, r.uniform(0.5, 1.4, count) * TICK
+
+
+class Numbers(Emitter):
+    """shared/props/bot_door_lock.c, class 1302: how many Gadgetbots a lock wants, in its light (``glows.Locks``). Only while Clank
+    is the one who is played, as from the start of Orxon."""
+
+    reach, OPEN, SHUT, HIGH, SIZE, BOB, SWAYS, BEATS = 36.0, 32.0, 36.0, 2.75, 0.5, 0.025, 2.5, 2.0
+
+    def __init__(self, things, random=None):
+        super().__init__([thing['position'] for thing in things])
+        self.shown, self.phases = np.zeros(len(things), bool), (random or np.random.default_rng(1)).uniform(0, math.tau, (len(things), 2))
+        self.digits = []                       # per lock (the digit, how far it stands to the side)
+        for thing in things:
+            count, turn = struct.unpack_from('<i', thing['settings'], 0x10)[0], thing['rotation'][2] + math.pi / 2
+            aside = np.array([math.cos(turn), math.sin(turn), 0])
+            self.digits.append([(count, aside * 0)] if count < 10 else [(count // 10, aside * -0.4), (count % 10, aside * 0.15)])
+
+    def near(self, _eye, _share):
+        return np.arange(len(self.places))
+
+    def tick(self, e, on):
+        away = np.linalg.norm(self.places - e.eye, axis=1)
+        self.shown = np.where(self.shown, away <= self.SHUT, away < self.OPEN)
+        for k in np.flatnonzero(self.shown):
+            sways, beats = (math.cos(phase + math.tau * e.now * TICK / period) for phase, period in zip(self.phases[k], (self.SWAYS, self.BEATS)))
+            beat = int(36 * beats)
+            colour = 0x20000000 | (int(beat / 3) + 13) << 16 | (int(beat / 2) + 120) << 8 | (beat + 150)
+            for digit, aside in self.digits[k]:
+                e.make(41, 1, colour=colour, life=4, size=self.SIZE * UNIT, position=self.places[k] + aside + (0, 0, self.HIGH + self.BOB * sways),
+                       far=96, blend=ADDED, texture=e.pictures(41)[digit + 2], spin=0xA0)
+
+
+class Pooling(Emitter):
+    """l01/mobys/pool_tiles_and_effects.c, class 751: the splash of a drop in the pools, and the foam at the foot of a fall, from
+    within the box of its pool. ``spawned.Pools`` tells of both."""
+
+    FOOT, reach = (178.0, 176.0, 39.0), 64.0
+
+    def __init__(self, pools, r):
+        super().__init__([self.FOOT])
+        self.pools, self.waves = pools, r.program.array(0x1FA6A0, 'u1', 20) / 20
+
+    def near(self, _eye, _share):
+        return np.zeros(1, np.int64)
+
+    def tick(self, e, _on):
+        r = e.random
+        while self.pools.news:
+            place = self.pools.news.popleft()
+            turn, fast = r.uniform(-math.pi, math.pi, 16), r.uniform(0, 3, 16)
+            sprays(e, np.tile(place, (16, 1)), np.stack([np.cos(turn) * fast, np.sin(turn) * fast, r.uniform(3, 6.5, 16)], -1) * TICK, place[2])
+        if self.pools.within != 5 or np.linalg.norm(e.eye - self.places[0]) >= self.reach * e.share + MARGIN:
+            return
+        along_ = float(self.waves[e.now % 20])
+        p = e.make(57, 1, colour=int(r.integers(0, 16)) << 25 | 0x808080, life=0x80, size=UNIT, far=64, near=3, blend=ADDED, draw=FLAT,
+                   position=(177 + r.uniform(-0.6, 0.6), 176 - 11 * along_ + r.uniform(-0.1, 0.1), 39))
+        p.f[:, 8], p.f[:, 12], p.f[:, 13] = 0.02, r.uniform(0, 256), r.uniform(0.4, 0.5)
+        shares = np.flatnonzero(r.integers(0, 32, 20) == 0) * 0.05
+        count = len(shares)
+        if count:
+            grey = r.integers(0, 16, count) * 2 + 0x60
+            spots = np.stack([178 + r.uniform(-0.6, 0.6, count), 176 - 11 * shares + r.uniform(-0.1, 0.1, count), 39 - r.uniform(0, 0.2, count)], -1)
+            e.make(56, count, colour=(grey << 16 | grey << 8 | grey | 0x40000000).astype(np.uint32), life=0, size=r.uniform(4, 10, count),
+                   position=spots, far=64, blend=ADDED, spin=r.integers(0, 256, count))
+
+
 class Bursts(Emitter):
     """l15/mobys/poison_vessel.c, class 1257: a vessel that the next one touches bursts. ``spawned.Vessels`` tells when and where."""
 
@@ -1421,6 +1754,105 @@ class Bursts(Emitter):
         for lane, _number, since, place in self.vessels.bursts(e.now):
             if lane in on and 0 <= since < 1:
                 explosion(e, place, 3, 3, 5)
+
+
+class Everywhere(Emitter):
+    """What gives particles wherever ``source`` says at the time."""
+
+    reach = 320.0
+
+    def __init__(self, source):
+        super().__init__([(0, 0, 0)])
+        self.source = source
+
+    def near(self, _eye, _share):
+        return np.zeros(1, np.int64)
+
+    def seen(self, e, place):
+        return np.linalg.norm(place - e.eye) < self.reach * e.share + MARGIN
+
+
+class Bombing(Everywhere):
+    """shared/enemies/bomber_jet_projectile.c, class 686: the two glows of a bomb that falls, its trail of fire and smoke, and its burst.
+    ``attacks.Bombs`` tells of the bombs."""
+
+    GLOWS = ((0x2F4F7F7F, 420000), (0x4F6F7F7F, 210000))
+    TRAILS = ((0x6F00AFFF, 0xFF, (30, 45), (80, 140), ADDED), (0x1FFFFFFF, 0x4F4F4F, (60, 120), (200, 300), BLENDED))
+    SCALE, CLOUDS, SMOKES, SPARKS = 8, 5, 5, 40
+
+    def tick(self, e, _on):
+        r = e.random
+        for number, shot, aim in self.source.shots(e.now):
+            if e.now <= shot.end:
+                ways, place = np.repeat(shot.step[None], 4, 0), shot.place + shot.step * (e.now - shot.began + 1)
+                if self.seen(e, place):
+                    speeds = along(r.uniform(-1, 1, (4, 3)), r.uniform(0.5, 1, 4) * TICK) - along(ways, r.uniform(0.1, 1, 4) * TICK)
+                    for first, last, life, growth, blend in self.TRAILS:
+                        trails_of(e, place + ways * r.uniform(0, 1, (4, 1)), speeds, first, last, r.integers(life[0], life[1] + 1, 4) // 2, 80,
+                                  r.integers(growth[0], growth[1] + 1, 4) // 2, blend)
+                    if e.now < shot.end:
+                        for k, (colour, size) in enumerate(self.GLOWS):      # each for this tick alone
+                            e.make(59, 1, colour=colour, life=2, size=size, position=place, far=224, blend=ADDED, texture=e.pictures(26)[0],
+                                   spin=(number * 101 + k * 57) & 255)
+            if e.now == shot.end and self.seen(e, aim):
+                self.burst(e, aim, shot.step * -0.55)
+
+    def burst(self, e, place, step):
+        r, away, at = e.random, float(np.linalg.norm(e.eye - place)), lambda count: np.tile(place, (count, 1))
+        count = self.CLOUDS if away >= self.CLOUDS * 2 else int(away) // 2
+        if count:
+            pace, size = (r.uniform(8, 10, count) - max(7 - away, 0)) * TICK * self.SCALE, 400000 * self.SCALE
+            blazes(e, at(count), step, r.choice(HOT, count), r.choice(BURNT, count), r.integers(30, 41, count) // 2, size, pace, 0, SLOWLY)
+            blazes(e, at(count), step, 0x7FFFFFFF, 0xFFFFFF, r.integers(10, 21, count) // 2, size, pace * 0.5, 0, SLOWLY)
+        billows(e, at(self.SMOKES), r.integers(15, 21, self.SMOKES) // 2, self.SCALE)
+        ways = along(r.uniform(-1, 1, (self.SPARKS, 3)), r.uniform(10, 40, self.SPARKS) * TICK) + step
+        falling(e, at(self.SPARKS), ways, 0x4F007FFF, 0x1F00007F, r.integers(90, 151, self.SPARKS) // 2, 105000, 1)
+
+
+class Explosions(Everywhere):
+    """The explosions, ``parts`` of embers, clouds and smokes, that ``source`` tells of."""
+
+    def __init__(self, source, parts):
+        super().__init__(source)
+        self.parts = parts
+
+    def tick(self, e, _on):
+        for _lane, _number, since, place in self.source.bursts(e.now):
+            if since == 0 and self.seen(e, place):
+                explosion(e, place, *self.parts)
+
+
+class Raiding(Everywhere):
+    """l08/mobys/rocket.c, class 435: the fire and smoke behind the rocket of ``attacks.Raid``."""
+
+    def tick(self, e, _on):
+        raid, r = self.source, e.random
+        since = e.now - raid.WAIT
+        if 0 <= since < len(raid.places) and self.seen(e, raid.places[since]):
+            for first, last, life, growth, blend in ((0x6F00AFFF, 0xFF, (30, 46), (40, 71), ADDED), (0x1FFFFFFF, 0x4F4F4F, (60, 121), (100, 151), BLENDED)):
+                trails_of(e, raid.places[since:since + 1], along(r.uniform(-1, 1, (1, 3)), 2 * TICK), first, last, r.integers(*life, 1), 40,
+                          r.integers(*growth, 1), blend)
+
+
+class Dust(Everywhere):
+    """The dust of ``attacks.Rubble``: what comes from a ceiling, and what a stone that lies still falls to."""
+
+    def tick(self, e, _on):
+        r, news = e.random, list(self.source.news)
+        self.source.news.clear()
+        places = np.array([row[1] for row in news if row[0] == 'dust']).reshape(-1, 3)
+        count = len(places)
+        if count:
+            out, turn, forms = r.uniform(0, 0.25, count), r.uniform(-math.pi, math.pi, count), r.integers(0, 3, count)
+            speeds = np.stack([*r.uniform(-0.5, 0.5, (2, count)), r.uniform(0, 3, count) + out * 8], -1) * TICK
+            spots = places + np.stack([np.cos(turn) * out, np.sin(turn) * out, np.zeros(count)], -1)
+            for form in np.unique(forms).tolist():
+                own = forms == form
+                steams(e, spots[own], speeds[own], 0x0F081020, 0x00081020, r.uniform(70000, 140000, own.sum()), 180, form)
+        for _what, place, speed in (row for row in news if row[0] == 'ends'):
+            spots = place + along(r.uniform(-1, 1, (40, 3)), r.uniform(0, 0.5, 40))
+            puffs(e, spots, along(r.uniform(-1, 1, (40, 3)), r.uniform(0, 0.5, 40) * TICK) + speed, 0x1F0C1820, 0x81020, r.integers(20, 61, 40),
+                  r.uniform(70000, 140000, 40))
 
 
 class Impacts(Emitter):
@@ -1622,16 +2054,39 @@ def trails(number, at, spots, reach, size=1.0, other=None):
     return make
 
 
+def traffic(number):
+    def make(r, where):
+        turns = [index % 2 for index, thing in enumerate(r.placed) if thing['number'] == number]
+        return Traffic(len(turns), where, turns, r.program.words(0x161E98, '2I3f'))
+    return make
+
+
 def puffing(number):
     form = Puffing.FORMS[number]
     return lambda r, where: Puffing(sum(t['number'] == number for t in r.placed), where, r.joints(number, form[0]), form)
 
 
+def bombing(r, where):
+    from nwo.games.ps2 import attacks
+    reader, moving = glows.Reader(r.level, None), {688: where}
+    return [*(Bombing(own) for own in attacks.bombs(reader, moving)), *(Dust(own) for own in attacks.rubble(reader, moving))]
+
+
+def rockets(r, _things):
+    from nwo.games.ps2 import attacks
+    reader = glows.Reader(r.level, None)
+    raids = attacks.raids(reader)
+    return [*(Explosions(own, (15, 10, 10)) for own in attacks.rockets(reader)), *(Raiding(raid) for raid in raids),
+            *(Explosions(blast, blast.parts) for raid in raids for blast in raid.blasts)]
+
+
 # What the ships of a level trail, once something tells where they are: {level: {class: its maker}}.
-FLYING = {1: {660: jets}, 2: {1212: trails(1212, 0x161F84, 3, 192), 1213: trails(1213, 0x161FD8, 2, 192)},
+FLYING = {1: {660: jets, 688: bombing}, 2: {1212: trails(1212, 0x161F84, 3, 192), 1213: trails(1213, 0x161FD8, 2, 192)},
           3: {number: puffing(number) for number in Puffing.FORMS}, 8: {438: trails(438, 0x161A48, (-2.3, 0, 0.3), 288)},
           9: {1212: trails(1212, 0x161CF0, 3, 192), 1213: trails(1213, 0x161D44, 2, 192)},
-          10: {1973: trails(1973, 0x162074, 2, 192, 1.5, 0x1620B0)}}
+          10: {1973: trails(1973, 0x162074, 2, 192, 1.5, 0x1620B0)}, 16: {number: traffic(number) for number in (1667, 1669, 1671)}}
+
+ALONE = {688}            # those whose way is known here as well
 
 
 def beams(r, _things):
@@ -1652,6 +2107,28 @@ def impacts(r, _things):
     return [Impacts(rocks) for rocks in spawned.rocks(glows.Reader(r.level, None))]
 
 
+def towers(r, _things):
+    return [Towers(places) for places in spawned.tops(glows.Reader(r.level, None))]
+
+
+def boards(r, things):
+    points = r.joints(439, 2)
+    places = np.stack([points * t['scale'] @ turned(t['rotation'])[0] + t['position'] for t in things])
+    return [Boards(places, r.program.words({5: 0x16190C, 16: 0x161968}[r.level.number], '2I'))]
+
+
+def crackles(r, _things):
+    return [Crackles(arc, r.program.words(0x161CA0, '5f')) for arc in glows.arcs(glows.Reader(r.level, None))]
+
+
+def pooling(r, _things):
+    return [Pooling(pools, r) for pools in spawned.pools(glows.Reader(r.level, None))]
+
+
+def drippings(r, _things):
+    return [Drippings(drips, r) for drips in spawned.drips(glows.Reader(r.level, None))]
+
+
 def standing(kind):
     return lambda _r, things: [kind([t['position'] for t in things], [t['rotation'] for t in things])]
 
@@ -1663,11 +2140,13 @@ SHARED = {1134: rays(sparks=bolt_sparks), 750: waiting, 803: targets, 78: standi
           1120: rays(above=0.25), **dict.fromkeys((18, 1005, 1016, 1388, 1428), rays(above=0.5))}
 
 directed = lambda _r, things: [Directed(things)]
-GIVERS = {0: {760: smoke}, 2: {1479: vents}, 6: {1512: cables, 911: lambda r, t: [Gas(t, r.program.words(0x161CEC, '4f2I5i3f'))]},
-          8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)]},
+GIVERS = {0: {760: smoke}, 1: {751: pooling}, 2: {1479: vents}, 6: {1512: cables, 911: lambda r, t: [Gas(t, r.program.words(0x161CEC, '4f2I5i3f'))]},
+          5: {439: boards},
+          8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)], 435: rockets},
           9: {265: impacts},
-          10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda r, t: [Torches(t, r.collision())], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners)},
-          12: {240: platforms}, 14: {1224: beams}, 15: {1394: bursts}}
+          10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda r, t: [Torches(t, r.collision())], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners), 1302: lambda _r, t: [Numbers([x for x in t if struct.unpack_from('<i', x['settings'])[0] != -1])]},
+          11: {1264: drippings}, 12: {240: platforms}, 13: {170: towers}, 14: {1224: beams, 684: crackles}, 15: {1394: bursts},
+          16: {439: boards}}
 
 
 class Reader:
@@ -1711,12 +2190,12 @@ class Reader:
 
 # {level: the functions that give off what is made here}: a recording leaves them out. Where a class does more, that is only the
 # function that makes the particles.
-MADE = {0: (0x272F68, 0x26D000), 1: (0x288410, 0x3089F0), 2: (0x2E0450, 0x2EF020, 0x274530, 0x2EBA88), 3: (0x2D0BD8, 0x261458, 0x2DDED8),
-        4: (0x2D9A58, 0x265A30, 0x2E2C88), 5: (0x3098D8, 0x29D258, 0x31A9B0), 6: (0x2E6270, 0x2F3AD8, 0x308C68, 0x281DF8,
-        0x3060F8, 0x2F7628), 7: (0x302238, 0x29B3F8, 0x31C340), 8: (0x2F5830, 0x308C90, 0x27D448, 0x3040C0), 9: (0x2F8C70,
-        0x291A80, 0x303040, 0x2EB970), 10: (0x2C7A20, 0x2C74B8, 0x2C9590, 0x2E5BE0, 0x2BE858, 0x2EA1F0, 0x265FB0, 0x2DE630, 0x2D98F0, 0x2DD270), 11: (0x300010,
-        0x2983A0, 0x30C480), 12: (0x308BE0, 0x28B8A8, 0x300B00, 0x2E3948), 13: (0x2FA708, 0x27EB58, 0x3046A0), 14: (0x2F2CB8, 0x27ABF8,
-        0x300968, 0x3017F8), 15: (0x2DB100, 0x262888, 0x2E54C0, 0x2647F0, 0x2E7F68), 16: (0x2D6378, 0x26E3A8, 0x2DFF38), 17: (0x26CA50, 0x2E4D48,
+MADE = {0: (0x272F68, 0x26D000), 1: (0x288410, 0x3089F0, 0x2F68A0, 0x2FFCD0, 0x287B00, 0x287C80), 2: (0x2E0450, 0x2EF020, 0x274530, 0x2EBA88), 3: (0x2D0BD8, 0x261458, 0x2DDED8),
+        4: (0x2D9A58, 0x265A30, 0x2E2C88), 5: (0x3098D8, 0x29D258, 0x31A9B0, 0x2F87A8), 6: (0x2E6270, 0x2F3AD8, 0x308C68, 0x281DF8,
+        0x3060F8, 0x2F7628), 7: (0x302238, 0x29B3F8, 0x31C340), 8: (0x2F5830, 0x2DD3C0, 0x2DE3E0, 0x308C90, 0x27D448, 0x3040C0), 9: (0x2F8C70,
+        0x291A80, 0x303040, 0x2EB970), 10: (0x2C7A20, 0x2634E8, 0x2C74B8, 0x2C9590, 0x2E5BE0, 0x2BE858, 0x2EA1F0, 0x265FB0, 0x2DE630, 0x2D98F0, 0x2DD270), 11: (0x300010,
+        0x2983A0, 0x30C480, 0x31AE68, 0x31B098, 0x294450), 12: (0x308BE0, 0x28B8A8, 0x300B00, 0x2E3948), 13: (0x2FA708, 0x27EB58, 0x3046A0, 0x275578), 14: (0x2F2CB8, 0x27ABF8,
+        0x300968, 0x3017F8, 0x2EE6B0), 15: (0x2DB100, 0x262888, 0x2E54C0, 0x2647F0, 0x2E7F68), 16: (0x2E7A30, 0x2D6378, 0x26E3A8, 0x2DFF38, 0x2C7788), 17: (0x26CA50, 0x2E4D48,
         0x26E978, 0x2E3A30), 18: (0x2E19D8, 0x274FD8, 0x2ED990)}
 
 
@@ -1743,8 +2222,10 @@ def made(level, moving=None, only=None):
                     emitter.number = number
                     found.append(emitter)
     for number, maker in FLYING.get(level.number, {}).items():
-        if number in (moving or {}) and any(t['number'] == number for t in r.placed):
-            emitter = maker(r, moving[number])
-            emitter.number = number
-            found.append(emitter)
+        where = (moving or {}).get(number)
+        if (where or number in ALONE and (moving is not None or only is None)) and any(t['number'] == number for t in r.placed):
+            given = maker(r, where)
+            for emitter in given if isinstance(given, list) else [given]:
+                emitter.number = number
+                found.append(emitter)
     return [Particles(found, r.pictures)] if found else []

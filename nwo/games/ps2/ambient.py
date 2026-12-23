@@ -329,6 +329,13 @@ class Spline:
         curve = self.at(nodes.ravel(), np.repeat(np.arange(len(points)), 21)).reshape(len(points), -1, 3)
         self.lengths = np.linalg.norm(np.diff(curve, axis=1), axis=2).sum(axis=1)
 
+    def skipping(self, i):
+        """The length of the stretch from a point to the next but one."""
+        t, j = np.linspace(0, 1, 21)[:, None], (i + 2) % len(self.points)
+        a, b, c, d = 2 * t**3 - 3 * t**2 + 1, t**3 - 2 * t**2 + t, t**3 - t**2, 3 * t**2 - 2 * t**3
+        way = a * self.points[i] + b * self.tangents[i] + c * self.tangents[j] + d * self.points[j]
+        return float(np.linalg.norm(np.diff(way, axis=0), axis=1).sum())
+
     def at(self, u, node=None):
         """(n, 3) positions at ``u``, the point's number plus the share of its segment."""
         u = np.asarray(u, np.float64)
@@ -341,7 +348,8 @@ class Spline:
 def pilot(room, o, rest, steady, side, pace=1.0):
     """A ship that flies a closed path for ever: ``gunship_update`` (shared/vehicles/gunship.c) and its copy ``red_ship_1_update``
     (l03/mobys/red_ship_1.c). ``rest``: where its settings behind the curve's start; ``pace``: times its own speed; ``steady``: whether each step is corrected to
-    the true speed; ``side``: where its offsets are. None without a path."""
+    the true speed; ``side``: where its offsets are. None without a path. The game keeps a ship level that the camera does not see;
+    here each nods and leans as one in view does."""
     s = o['settings']
     f = lambda at: struct.unpack_from('<f', s, rest + at)[0]
     index = struct.unpack_from('<i', s, 0x74)[0]
@@ -359,8 +367,10 @@ def pilot(room, o, rest, steady, side, pace=1.0):
     if first <= 0:
         first = int(np.argmin(np.linalg.norm(spline.points - np.array(o['position']), axis=1)))
         first = 0 if first == count - 1 else first
-    first += 1    # its first stretch skips a point: it goes from the nearest straight to the next but one
-    begin, end = (float(np.interp(count + first % count + lap * count, us, np.arange(len(us)))) for lap in (0, 1))
+    # Its first stretch skips a point: it goes from the nearest straight to the next but one, and is there after ``took`` ticks. Here
+    # it flies past the point between them, so that it can go round for ever.
+    took = (spline.skipping(first) if steady else spline.lengths[first]) / max(speed, 1e-3)
+    begin, end = (float(np.interp((first + 2) % count + lap * count, us, np.arange(len(us)))) - took for lap in (1, 2))
     offsets = [struct.unpack_from('<f', s, side + 4 * k)[0] for k in (0, 1)]
     offsets = [room.random(o).uniform(-1, 1) * v / 1000 if v > 500 else v for v in offsets]
     if any(offsets):
@@ -521,10 +531,10 @@ def _spans(mask, times, seconds):
 def stationary_ship(room, o):
     """l01/mobys/stationary_ship.c: one with a path flies it once, from when Ratchet is in its box, and is gone; he starts in it, so
     here it does so again and again."""
-    path, (tension, bias, speed) = _numbers(o, 'i', 0x74)[0], _numbers(o, '3f', 0xF4)
+    path, (tension, bias, speed, roll, _, pitch, _, smooth, bank, keep) = _numbers(o, 'i', 0x74)[0], _numbers(o, '10f', 0xF4)
     if path < 0:
         return None
-    course, us, positions, rotations = _flight(Spline(room.path(path), tension, bias), speed, 0.0, 0.0, 1.0, 0.0, 0.0, 0, True)
+    course, us, positions, rotations = _flight(Spline(room.path(path), tension, bias), speed, roll, pitch, smooth, bank, keep, 0, True)
     end = int(np.searchsorted(us, len(course.points) - 2))   # at the last point but one it is taken away
     return along_ticks(positions, rotations, 0, end, o['scale'], gone=[(end / TICK,) * 2])
 
@@ -825,11 +835,6 @@ def swing_gate(room, o):
     turned = (o['rotation'][0], math.radians(_numbers(o, 'f', 8)[0]), o['rotation'][2])
     out = _columns(dict(o, rotation=turned, scale=1.0))[2, :3] * 30
     return put(o, *out, rotation=turned)
-
-
-def at_path_start(room, o):
-    """l08/mobys/rocket.c: on its ramp."""
-    return Still(tuple(room.path(_numbers(o, 'i', 0x64)[0])[0, :3]), o['rotation'], o['scale'])
 
 
 SHOTS = 12    # turns of a rocket launcher before the browser repeats them
@@ -1154,7 +1159,8 @@ def planet_buster(room, o):
 
 def freight(room, o):
     """l14/mobys/shuttle.c: a ship on its path with a Versa-target 3.5 units above it, which keeps its own turn."""
-    flight, (target, joint) = pilot(room, o, 0xF0, False, 0x130), _numbers(o, '2i', 0x150)
+    path, (target, joint) = _numbers(o, 'i', 0x74)[0], _numbers(o, '2i', 0x150)
+    flight = pilot(room, dict(o, position=room.path(path)[0, :3]), 0xF0, True, 0x130) if path >= 0 else None   # it starts there
     if flight is None or target < 0 or joint >= 0:
         return flight
     offset, own = np.eye(4), np.eye(4)
@@ -1311,7 +1317,7 @@ RULES = {
     810: rocking_platform, 812: riding, 79: scenery_ship, 984: television, 823: swaying_lamp, 998: hovering_taxi,
     843: sliding_door, 852: lowered(8.0), 853: lowered(8.0), 893: puzzle_door, 895: grill_door, 830: lowered(0.35),   # rising_gate.c, floor_button.c
     1143: vendor_orb, 707: turning_platform, 734: turning_platform, 1212: background_ship, 1213: background_ship, 1973: background_ship, 733: rocket_launcher,
-    1564: pterodactyl, 438: flyer, 424: waiting_shuttle, 468: swing_gate, 469: swing_gate, 435: at_path_start,
+    1564: pterodactyl, 438: flyer, 424: waiting_shuttle, 468: swing_gate, 469: swing_gate,
     664: floating_platform, 1766: docked_shuttle, 1320: sunken_piece, HULL: airship, LINK: airship_chain,
     792: liftcar, 713: transport_pod, 1033: cycling_platform, 1117: bobbing_platform,
     1417: flying_car, 908: enemy_fighter, 309: level_platform, 903: path_mover,
@@ -1366,6 +1372,7 @@ class Where:
         self.offsets = np.cumsum(self.sizes) - self.sizes
         self.table = np.concatenate(tables)[:, :, :3]
         self.rates, self.firsts = np.array(self.rates), np.array(self.firsts)
+        self.laps = np.divide(self.sizes * TICK, self.rates, out=np.zeros(len(tables)), where=self.rates > 0)   # ticks, 0 for one that stands
 
     def __call__(self, tick):
         """(places (n, 3), axes (n, 3, 3) with the scale in them, a row an axis); not a number for one that is not there."""

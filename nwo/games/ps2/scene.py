@@ -460,7 +460,7 @@ class _Loader:
         reader = glows.Reader(level, liquids.Pictures(level))
         reader.only = self.waiting().__contains__
         held = [*spawned.teleporters(reader)]
-        off = particles.made(level, only=reader.only)
+        off = particles.made(level, only=reader.only)     # without ``moving``: what flies is there already
         drawn = [part for some in glows.balls(reader).values() for part in some]
         for thing in [*held, *off, *([glows.Glows(drawn)] if drawn else [])]:
             thing.zone = kinds.HIDDEN
