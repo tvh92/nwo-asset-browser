@@ -506,16 +506,23 @@ def particle_textures(level, kind, count):
     return list(index[at:at + count])
 
 
-def rain(level, placed):
-    """``effects.Rain``'s settings of a level, or None."""
+def height_map(level):
+    """The height map a level keeps for its weather, or None."""
     at = struct.unpack_from('<i', level.index, HEIGHT_MAP)[0]
-    if level.number in SNOWS or at <= 0 or not any(thing['number'] == RAIN for thing in placed):
+    if at <= 0:
         return None
     stride, rows, low, high = struct.unpack_from('<2i2f', level.core, at)
     if not 0 < stride <= 4096 or not 0 < rows <= 4096 or at + 16 + stride * rows > len(level.core):
         raise ValueError('its height map does not fit its core')
-    return dict(stride=stride, low=low, high=high, rows=level.core[at + 16:at + 16 + stride * rows],
-                streaks=particle_textures(level, STREAK, 2), splashes=particle_textures(level, SPLASH, 10))
+    return dict(stride=stride, low=low, high=high, rows=level.core[at + 16:at + 16 + stride * rows])
+
+
+def rain(level, placed):
+    """``effects.Rain``'s settings of a level, or None."""
+    ground = height_map(level) if any(thing['number'] == RAIN for thing in placed) else None
+    if level.number in SNOWS or ground is None:
+        return None
+    return dict(ground, streaks=particle_textures(level, STREAK, 2), splashes=particle_textures(level, SPLASH, 10))
 
 
 PUFFS, PUFF, PUFF_SPEED = 1425, 0x22, 0x162198   # l15/mobys/puff_emitter.c: its class, its kind of particle, where their speed is
@@ -537,11 +544,14 @@ DRAWN = {1: (0x2F60F8, 0x2F6150, 0x2FEB28, 0x309BF8), 2: (0x2EA048,), 3: (0x2DC9
          14: (0x303350,), 15: (0x2EB928,), 16: (0x2DE3C0,)}
 
 
+def drawn_here(level):
+    """Whether a level's program is the build whose places are known."""
+    return supported(level) and zlib.crc32(level.section('overlay')) == BUILDS[level.number]
+
+
 def drawn(level):
     """Where a level's program draws what is drawn from the disc instead."""
-    if not supported(level) or zlib.crc32(level.section('overlay')) != BUILDS[level.number]:
-        return ()
-    return DRAWN.get(level.number, ())
+    return DRAWN.get(level.number, ()) if drawn_here(level) else ()
 
 
 def supported(level):

@@ -88,7 +88,7 @@ def sphere_map(towards, normals):
 class Glows:
     """All parts of a level as one effect of ``effects``' kind."""
 
-    clock = None                  # the viewer's level time in seconds, which the placed characters move by
+    level_time = None             # the viewer's level time in seconds, which the placed characters move by
     hidden = frozenset()          # classes whose own effects are not drawn, for leaving characters and crates out
 
     def __init__(self, parts):
@@ -102,7 +102,7 @@ class Glows:
         eye, forward = np.asarray(eye, np.float64), np.asarray(forward, np.float64)
         shown = [part for part in self.parts if not self.hidden.intersection(part.owners)]
         for part in shown:
-            part.clock = part.time * TICK if self.clock is None else self.clock
+            part.clock = part.time * TICK if self.level_time is None else self.level_time
         found = [batch for part in shown for batch in part.batches(eye, forward) if len(batch[0])]
         if not found:
             return effects.surface(np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 4), np.uint8), [])

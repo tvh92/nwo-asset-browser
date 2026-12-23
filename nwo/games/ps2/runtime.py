@@ -20,7 +20,7 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import disc as disc_mod, ee, glows, gs, liquids, wad
+from nwo.games.ps2 import disc as disc_mod, ee, glows, gs, lights, liquids, particles, wad
 
 GAMES = ('rac1',)
 _BASE = 0x9E3779B97F4A7C15
@@ -407,7 +407,7 @@ class Program:
     def own_effects(self):
         """What ``effects`` needs to know of this level's pools and rain, {'water': ..., 'rain': ...}, None for one it has not.
         Runs a few ticks; from then on the program leaves these effects out,
-        and those that ``liquids`` reads from the disc."""
+        and those that ``liquids``, ``particles`` and ``lights`` read from the disc."""
         machine, calls = self.ee, {}
 
         def noted(name, native):
@@ -426,7 +426,7 @@ class Program:
                 machine.hook(self.at[name][0], lambda _e: 0)
         if water:
             machine.hook(self.at['water_draw'][0], lambda _e: 0)
-        for at in (*liquids.drawn(self.level), *glows.drawn(self.level)):
+        for at in (*liquids.drawn(self.level), *glows.drawn(self.level), *particles.drawn(self.level), *lights.drawn(self.level)):
             machine.hook(at, lambda _e: 0)
         return found
 
@@ -639,6 +639,7 @@ class Program:
             return None
         raw = np.frombuffer(self.ee.ram, np.uint8, count * PARTICLE, pool).reshape(count, PARTICLE)
         raw = raw[(raw[:, 1] & 0x80 == 0) & raw[:, 0:16].any(axis=1)].copy()
+        raw = raw[~particles.known(self.level, raw)]
         if not len(raw):
             return None
         floats = raw.view('<f4')
