@@ -528,7 +528,7 @@ class Vendors(Part):
 
 class Locks(Vendors):
     """shared/props/bot_door_lock.c, class 1302: the light and the ring above a lock that Gadgetbots open, as a vendor's. In the game
-    the number of bots it wants hangs in it once Ratchet carries what commands them."""
+    the number of bots it wants hangs in it while Clank is played: ``particles.Numbers``."""
 
     OPEN, SHUT, STEP, WIDEST = 32.0, 36.0, 2 * TICK, 0.75
 

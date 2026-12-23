@@ -193,7 +193,7 @@ Pools and rain were checked against the game's code in the emulator. The setting
 - **Barriers and beams**: the beam gates of Nebula G34, the fence of Drek's ship, the fleet's lasers, which stop at the first wall, the beams of Oltanis that strike in bursts, and the backdrop behind the fleet.
 - **Moving light**: vents, conveyor belts, light bands between posts, energy ripples.
 - **Lamps and fires**: breakable and swinging lamps, flames and their beds, Batalia's screens of fire, lightning.
-- **Vendors and nanotech**: a vendor's four lights with the ring that opens above it, the balls in the nanotech crates, and the light over the locks that Gadgetbots open (1302, in Nebula G34 and Orxon). The last shows wherever the camera is within 32 units and closes beyond 36. The number that hangs in it once Ratchet can command the bots is left out.
+- **Vendors and nanotech**: a vendor's four lights with the ring that opens above it, the balls in the nanotech crates, and the light over the locks that Gadgetbots open (1302, in Nebula G34 and Orxon). The last shows wherever the camera is within 32 units and closes beyond 36. The number of bots that a lock wants hangs in its light while Clank is played, so in Orxon, which starts with him, and not in Nebula G34 (`particles.Numbers`).
 
 **What a level creates** (`spawned.py`). `Group.at` gives the places of the objects of one class at any time; `live_effects.Effects.refresh` asks for them each frame, all at one time. The recording's objects of those classes are not shown.
 

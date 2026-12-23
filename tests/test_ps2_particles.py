@@ -289,6 +289,16 @@ class DiscTests(unittest.TestCase):
             fire.tick(engine, [0])
         self.assertEqual({kind: sum(map(len, rows)) for kind, rows in engine.new.items()}, {4: 8 * 65, 59: 2 * 64, 11: 10, 8: 5, 15: 40})
 
+    def test_the_numbers_in_orxons_locks(self):
+        numbers, = [emitter for emitter in particles.made(self.level(10))[0].emitters if isinstance(emitter, particles.Numbers)]
+        self.assertEqual([[digit for digit, _aside in row] for row in numbers.digits], [[3], [6], [6], [6], [1, 0]])
+        engine = particles.Particles([numbers], lambda _kind: list(range(12)))
+        engine.eye, engine.new = numbers.places[4] + (0, 0, 10), {}
+        numbers.tick(engine, None)
+        made = particles.Rows(np.concatenate(engine.new[41]))
+        self.assertEqual(made.b[:, 2].tolist(), [3, 2])
+        self.assertLess(np.abs(made.position[:, :2] - ((269.974, 194.5), (269.424, 194.5))).max(), 0.001)      # as in the running level
+
     def test_what_drips_into_the_pools_of_novalis(self):
         level = self.level(1)
         reader = glows.Reader(level, lambda _number: 'a')

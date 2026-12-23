@@ -1677,6 +1677,36 @@ def bubbles(e, places, speeds, colours, size, sea):
     p.f[:, 14], p.f[:, 15] = np.radians(r.uniform(100, 400, count)) * TICK, r.uniform(0.5, 1.4, count) * TICK
 
 
+class Numbers(Emitter):
+    """shared/props/bot_door_lock.c, class 1302: how many Gadgetbots a lock wants, in its light (``glows.Locks``). Only while Clank
+    is the one who is played, as from the start of Orxon."""
+
+    reach, OPEN, SHUT, HIGH, SIZE, BOB, SWAYS, BEATS = 36.0, 32.0, 36.0, 2.75, 0.5, 0.025, 2.5, 2.0
+
+    def __init__(self, things, random=None):
+        super().__init__([thing['position'] for thing in things])
+        self.shown, self.phases = np.zeros(len(things), bool), (random or np.random.default_rng(1)).uniform(0, math.tau, (len(things), 2))
+        self.digits = []                       # per lock (the digit, how far it stands to the side)
+        for thing in things:
+            count, turn = struct.unpack_from('<i', thing['settings'], 0x10)[0], thing['rotation'][2] + math.pi / 2
+            aside = np.array([math.cos(turn), math.sin(turn), 0])
+            self.digits.append([(count, aside * 0)] if count < 10 else [(count // 10, aside * -0.4), (count % 10, aside * 0.15)])
+
+    def near(self, _eye, _share):
+        return np.arange(len(self.places))
+
+    def tick(self, e, on):
+        away = np.linalg.norm(self.places - e.eye, axis=1)
+        self.shown = np.where(self.shown, away <= self.SHUT, away < self.OPEN)
+        for k in np.flatnonzero(self.shown):
+            sways, beats = (math.cos(phase + math.tau * e.now * TICK / period) for phase, period in zip(self.phases[k], (self.SWAYS, self.BEATS)))
+            beat = int(36 * beats)
+            colour = 0x20000000 | (int(beat / 3) + 13) << 16 | (int(beat / 2) + 120) << 8 | (beat + 150)
+            for digit, aside in self.digits[k]:
+                e.make(41, 1, colour=colour, life=4, size=self.SIZE * UNIT, position=self.places[k] + aside + (0, 0, self.HIGH + self.BOB * sways),
+                       far=96, blend=ADDED, texture=e.pictures(41)[digit + 2], spin=0xA0)
+
+
 class Pooling(Emitter):
     """l01/mobys/pool_tiles_and_effects.c, class 751: the splash of a drop in the pools, and the foam at the foot of a fall, from
     within the box of its pool. ``spawned.Pools`` tells of both."""
@@ -2114,7 +2144,7 @@ GIVERS = {0: {760: smoke}, 1: {751: pooling}, 2: {1479: vents}, 6: {1512: cables
           5: {439: boards},
           8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)], 435: rockets},
           9: {265: impacts},
-          10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda r, t: [Torches(t, r.collision())], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners)},
+          10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda r, t: [Torches(t, r.collision())], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners), 1302: lambda _r, t: [Numbers([x for x in t if struct.unpack_from('<i', x['settings'])[0] != -1])]},
           11: {1264: drippings}, 12: {240: platforms}, 13: {170: towers}, 14: {1224: beams, 684: crackles}, 15: {1394: bursts},
           16: {439: boards}}
 
@@ -2163,7 +2193,7 @@ class Reader:
 MADE = {0: (0x272F68, 0x26D000), 1: (0x288410, 0x3089F0, 0x2F68A0, 0x2FFCD0, 0x287B00, 0x287C80), 2: (0x2E0450, 0x2EF020, 0x274530, 0x2EBA88), 3: (0x2D0BD8, 0x261458, 0x2DDED8),
         4: (0x2D9A58, 0x265A30, 0x2E2C88), 5: (0x3098D8, 0x29D258, 0x31A9B0, 0x2F87A8), 6: (0x2E6270, 0x2F3AD8, 0x308C68, 0x281DF8,
         0x3060F8, 0x2F7628), 7: (0x302238, 0x29B3F8, 0x31C340), 8: (0x2F5830, 0x2DD3C0, 0x2DE3E0, 0x308C90, 0x27D448, 0x3040C0), 9: (0x2F8C70,
-        0x291A80, 0x303040, 0x2EB970), 10: (0x2C7A20, 0x2C74B8, 0x2C9590, 0x2E5BE0, 0x2BE858, 0x2EA1F0, 0x265FB0, 0x2DE630, 0x2D98F0, 0x2DD270), 11: (0x300010,
+        0x291A80, 0x303040, 0x2EB970), 10: (0x2C7A20, 0x2634E8, 0x2C74B8, 0x2C9590, 0x2E5BE0, 0x2BE858, 0x2EA1F0, 0x265FB0, 0x2DE630, 0x2D98F0, 0x2DD270), 11: (0x300010,
         0x2983A0, 0x30C480, 0x31AE68, 0x31B098, 0x294450), 12: (0x308BE0, 0x28B8A8, 0x300B00, 0x2E3948), 13: (0x2FA708, 0x27EB58, 0x3046A0, 0x275578), 14: (0x2F2CB8, 0x27ABF8,
         0x300968, 0x3017F8, 0x2EE6B0), 15: (0x2DB100, 0x262888, 0x2E54C0, 0x2647F0, 0x2E7F68), 16: (0x2E7A30, 0x2D6378, 0x26E3A8, 0x2DFF38, 0x2C7788), 17: (0x26CA50, 0x2E4D48,
         0x26E978, 0x2E3A30), 18: (0x2E19D8, 0x274FD8, 0x2ED990)}
