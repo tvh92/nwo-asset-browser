@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from nwo.games.ps2 import lights, liquids, particles
+from nwo.games.ps2 import effects, glows, lights, liquids, particles
 from nwo.levels import live_effects
 
 ISO = os.environ.get('RAC1_ISO', '')
@@ -157,11 +157,19 @@ class DiscTests(unittest.TestCase):
                 engine, = particles.made(self.level(number))
                 self.assertLessEqual(names, {type(emitter).__name__ for emitter in engine.emitters})
 
-    def test_a_recording_drops_what_a_drawing_function_made(self):
-        records = np.zeros((3, 16), '<u4')
-        records[:, 0], records[:, 10] = (2, 2, 43), (0x10806080, 1, 0x10806080)
+    def test_the_sparks_of_a_beam_start_on_it(self):
         level = self.level(14)
-        self.assertEqual(particles.known(level, records.view(np.uint8)).tolist(), [True, False, False])
+        engine, = particles.made(level)
+        engine.emitters = [emitter for emitter in engine.emitters if isinstance(emitter, particles.Beams)]
+        engine.eye = engine.emitters[0].places[0]                       # so that no ticks before the first are made
+        engine.step(1, engine.eye, AHEAD)                               # they all strike at this one
+        spots = engine.frame(None, None)['particles']['position'][:, np.argsort(effects._ORDER)]
+        drawn = glows.bolts(glows.Reader(level, lambda _number: 'a'))[0x301FA8][0]
+        points = np.concatenate([drawn.strikes.at(k, 1)[0]['points'] for k in range(24)])
+        self.assertEqual(len(spots) % 6, 0)
+        self.assertLess(np.linalg.norm(spots[:, None] - points, axis=2).min(1).max(), 0.05)
+        rests = np.mean([drawn.strikes.at(0, tick) is None for tick in range(9000)])
+        self.assertTrue(0.1 < rests < 0.3)                              # strikes start for 60 ticks of 90, and last 10 to 40
 
     def test_ships_trail_once_they_move(self):
         still = lambda count: lambda tick: (np.tile([100.0 + tick * 0.3, 100, 100], (count, 1)), np.tile(np.eye(3), (count, 1, 1)))

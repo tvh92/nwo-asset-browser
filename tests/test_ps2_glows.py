@@ -102,6 +102,15 @@ class DiscTests(unittest.TestCase):
                 found = [owner for part in made.parts for owner in part.owners]
                 self.assertTrue(set(found) <= {501, spawned.GADGEBOT} if owners is None else set(found) == owners, found)
 
+    def test_the_screens_of_fire_are_arches(self):
+        made = glows.screens(glows.Reader(level(8), lambda number: number))[0x2F5E58][0]
+        positions, _uvs, colours, texture, *_state = next(made.batches(made.sheets[0][3], None))
+        self.assertEqual((len(made.sheets), texture, positions.shape), (3, 10, (24, 3)))
+        height = positions[:, 2] - made.sheets[0][3][2]
+        self.assertAlmostEqual(height.max(), 6, 1)
+        self.assertEqual(colours[height > 1, 3].max(), 0)               # it fades out toward the top
+        self.assertEqual(colours[:, 3].max(), 255)
+
     def test_another_build_gives_none(self):
         self.assertEqual(spawned.replaced(types.SimpleNamespace(game='rac2', number=11)), frozenset())
 

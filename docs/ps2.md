@@ -186,9 +186,9 @@ Pools and rain were checked against the game's code in the emulator. The setting
 **What objects draw** (`glows.py`, with `Reader` for the tables). Vertices, texture places, colours and blending were compared with what the game's draw callbacks make from the same tick and camera; they are equal apart from the state of clocks and random numbers. The recording leaves the same functions out (`glows.drawn`).
 
 - **Reflections and glass**: mirrors, panes, the glass of the gadgebots' containers and of Ratchet's ship in Veldin.
-- **Barriers and beams**: the beam gates of Nebula G34, the fence of Drek's ship, the fleet's lasers, which stop at the first wall, and the backdrop behind the fleet.
+- **Barriers and beams**: the beam gates of Nebula G34, the fence of Drek's ship, the fleet's lasers, which stop at the first wall, the beams of Oltanis that strike in bursts, and the backdrop behind the fleet.
 - **Moving light**: vents, conveyor belts, light bands between posts, energy ripples.
-- **Lamps and fires**: breakable and swinging lamps, flames and their beds, lightning.
+- **Lamps and fires**: breakable and swinging lamps, flames and their beds, Batalia's screens of fire, lightning.
 - **Vendors and nanotech**: a vendor's four lights with the ring that opens above it, and the balls in the nanotech crates.
 
 **What a level creates** (`spawned.py`). `Group.at` gives the places of the objects of one class at any time; `live_effects.Effects.refresh` asks for them each frame, all at one time. The recording's objects of those classes are not shown.
@@ -210,8 +210,8 @@ Inferred: an object that takes Ratchet's light and colour in the game takes its 
 
 `particles.py` gives particles off without a loop, from the objects in the gameplay file and the numbers in the level's program:
 
-- **Smoke and fire:** Veldin's fires (class 760, the smoke only), the embers and smoke of Batalia's screens of fire (671), Orxon's flames that blow by turns (702), Aridia's vents (1479), the smoke columns of Batalia and Orxon (648) and Nebula G34's gas (911).
-- **Sparks:** Nebula G34's broken cables (1512) and Oltanis' beams (1224). The beams are drawn with other random numbers, so their sparks start near them, not on them.
+- **Smoke and fire:** Veldin's fires (class 760, the smoke only), the embers and smoke of Batalia's screens of fire (671, whose sheets `glows.py` draws), Orxon's flames that blow by turns (702), Aridia's vents (1479), the smoke columns of Batalia and Orxon (648) and Nebula G34's gas (911).
+- **Sparks:** Nebula G34's broken cables (1512) and Oltanis' beams (1224). `glows.Strikes` tells when and where a beam strikes, from its number and the time alone, so the beam and its sparks are of the same strike.
 - **Ships' trails:** the smoke of Novalis' jets (660 with 27), the sparks of the ships over Batalia (438), Aridia, Gaspar (1212 and 1213) and Orxon (1973), and the smoke of Kerwan's traffic (115 to 118, 120 and 132). `made` takes a function for each class that tells where its ships are at a tick. Without it they trail nothing, and the recording leaves them out as well.
 - **Water and weather:** the foam below Batalia's falls (1641), Orxon's bubbles (1544) and drops (1240), and Hoven's snow (1400).
 - **Glows made of particles:** the rays around gold bolts (1134, with sparks), infobots that stand (750), energy balls (1038) and the gadgets and items that lie in the levels (470, 18, 1005, 1016, 1120, 1290, 1354, 1388 and 1428); Orxon's scanners (1301), the targets of class 803 and the veils of class 78.

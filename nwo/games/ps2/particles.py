@@ -21,7 +21,7 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import anim, effects, liquids, moby, world
+from nwo.games.ps2 import anim, effects, glows, liquids, moby, world
 from nwo.games.ps2.effects import TICK, _ORDER
 from nwo.games.ps2.mesh import AXES
 
@@ -1113,8 +1113,8 @@ class Torches(Emitter):
 
 
 class Burning(Emitter):
-    """l08/mobys/flickering_mesh_effect.c, class 671: the embers and the smoke along the foot of a screen of fire, whose sheet is not
-    drawn here. Its settings ask for no light in this game's levels."""
+    """l08/mobys/flickering_mesh_effect.c, class 671: the embers and the smoke along the foot of a screen of fire, which
+    ``glows.Screens`` draws. Its settings ask for no light in this game's levels."""
 
     reach = 224.0
 
@@ -1155,46 +1155,34 @@ class Burning(Emitter):
 
 
 class Beams(Emitter):
-    """shared/props/electric_beam.c, class 1224: the sparks of beams that go on and off. The beam itself is drawn elsewhere, with
-    other random numbers, so the sparks start near it, not on it."""
+    """shared/props/electric_beam.c, class 1224: the sparks that fly off a beam as it strikes, from the points of the beam that
+    ``glows.Bolts`` draws."""
 
     reach, MARGIN = 80.0, 0.0
+    ENDS = (35, 39)              # the last points of the first two branches
 
-    def __init__(self, things, boxes, numbers):
-        self.boxes = boxes[[struct.unpack_from('<i', t['settings'])[0] for t in things]]
-        super().__init__(self.boxes[:, 3])
-        self.on, self.off = np.array([struct.unpack_from('<2h', t['settings'], 4) for t in things], int).T
-        self.first = np.array([struct.unpack_from('<i', t['settings'], 12)[0] for t in things])
-        self.wait[:], self.runs, self.pulse = self.first, np.zeros(len(things), bool), np.zeros(len(things), int)
-        self.low, self.high, self.stray, self.speed, self.width, self.colours, self.pictures = *numbers[:5], numbers[5:7], numbers[7:]
+    def __init__(self, strikes, colours, width, pictures):
+        super().__init__(strikes.boxes[:, 3])
+        self.strikes, self.colours, self.width, self.pictures = strikes, colours, width, pictures
 
     def tick(self, e, on):
-        r = e.random
-        now = self.due(on)
-        self.runs[now] ^= True
-        self.wait[now] = np.where(self.runs[now] | (self.off[now] == 0), self.on[now], self.off[now])
-        start = on[self.runs[on] & (np.isin(on, now) | (self.pulse[on] == 0))]
-        self.pulse[on] = np.maximum(self.pulse[on] - 1, 0)
-        if not len(start):
+        r, spots, ways, first, pictures = e.random, [], [], [], []
+        for k in on.tolist():
+            strike, gone = self.strikes.at(k, e.now) or (None, 0)
+            if strike and gone == 0:
+                points = [*range(0, self.strikes.POINTS, 8), *self.ENDS]
+                spots.append(strike['points'][points])
+                ways.append(strike['moves'][points])
+                first += [k >> 1 for k in points[:4]] + (strike['starts'][:2] >> 1).tolist()
+                pictures += [*r.choice(self.pictures, 4), self.pictures[1], self.pictures[1]]
+        if not spots:
             return
-        self.pulse[start] = r.integers(self.low, self.high + 1, len(start))
-        count, axis = len(start), self.boxes[start, 1]
-        mean = lambda most: sum(strays(e, count, 0, most) for _ in range(3)) * 0.333
-        spots = [(k, k, 0 if k == 0 else 1, None) for k in range(0, 32, 8)] + [(None, None, 1, branch) for branch in range(2)]
-        for number, _at, loose, branch in spots:
-            if branch is None:
-                number, away = np.full(count, number), mean(self.stray) * loose
-                speed, picture = mean(self.speed * TICK) * loose, np.where(r.integers(0, 2, count), *self.pictures)
-            else:
-                number = r.uniform(branch * 6, branch * 6 + 6, count).astype(np.int64) + 4
-                away = mean(self.stray) + 3 * strays(e, count, self.stray, self.stray) + sum(strays(e, count, 0.1, 0.1) for _ in range(3))
-                speed, picture = strays(e, count, 0, self.speed * TICK), np.full(count, self.pictures[1])
-            way = np.concatenate([speed, np.full((count, 1), self.width)], 1)
-            places = self.places[start] + axis * (1 - 2 * number / 31)[:, None] + away
-            for kind in np.unique(picture).tolist():
-                own = picture == kind
-                sparks(e, places[own], way[own], way[own], [np.full(own.sum(), c, np.uint32) for c in self.colours],
-                       [number[own] >> 1, np.full(own.sum(), 15), r.integers(20, 30, own.sum())], kind)
+        spots, count, pictures = np.concatenate(spots), len(first), np.array(pictures)
+        ways, times = np.concatenate([np.concatenate(ways), np.full((count, 1), self.width)], 1), r.integers(20, 30, count)
+        for kind in np.unique(pictures).tolist():
+            own = pictures == kind
+            sparks(e, spots[own], ways[own], ways[own], [np.full(own.sum(), c, np.uint32) for c in self.colours],
+                   [np.array(first)[own], np.full(own.sum(), 15), times[own]], kind)
 
 
 class Veils(Emitter):
@@ -1378,12 +1366,9 @@ FLYING = {1: {660: jets}, 2: {1212: trails(1212, 0x161F84, 3, 192), 1213: trails
           10: {1973: trails(1973, 0x162074, 2, 192, 1.5, 0x1620B0)}}
 
 
-def beams(r, things):
-    boxes = world._table(r.gameplay, liquids.BOXES, 0x80)
-    boxes = np.stack([np.frombuffer(box.tobytes(), '<f4', 16).reshape(4, 4)[:, :3] for box in boxes]).astype(np.float64)
-    (low, high), (stray, speed), (one, two) = (r.program.words(at, form) for at, form in ((0x1620BC, '2i'), (0x1620FC, '2f'), (0x162108, '2I')))
-    width = r.program.words(0x162114, 'f')[0]
-    return [Beams(things, boxes, (low, high, stray, speed, width, one, two, *r.program.words(0x16211C, '2i')))]
+def beams(r, _things):
+    words = r.program.words
+    return [Beams(glows.strikes(r.program, r.gameplay), words(0x162108, '2I'), words(0x162114, 'f')[0], words(0x16211C, '2i'))]
 
 
 def standing(kind):
@@ -1448,24 +1433,12 @@ MADE = {0: (0x272F68, 0x26D000), 1: (0x288410, 0x3089F0), 2: (0x2E0450, 0x2EF020
         0x3060F8, 0x2F7628), 7: (0x302238, 0x29B3F8, 0x31C340), 8: (0x2F5830, 0x308C90, 0x27D448, 0x3040C0), 9: (0x2F8C70,
         0x291A80, 0x303040), 10: (0x2C7A20, 0x2C74B8, 0x2C9590, 0x2E5BE0, 0x2BE858, 0x2EA1F0, 0x265FB0, 0x2DE630, 0x2D98F0), 11: (0x300010,
         0x2983A0, 0x30C480), 12: (0x308BE0, 0x28B8A8, 0x300B00), 13: (0x2FA708, 0x27EB58, 0x3046A0), 14: (0x2F2CB8, 0x27ABF8,
-        0x300968), 15: (0x2DB100, 0x262888, 0x2E54C0, 0x2647F0), 16: (0x2D6378, 0x26E3A8, 0x2DFF38), 17: (0x26CA50, 0x2E4D48,
+        0x300968, 0x3017F8), 15: (0x2DB100, 0x262888, 0x2E54C0, 0x2647F0), 16: (0x2D6378, 0x26E3A8, 0x2DFF38), 17: (0x26CA50, 0x2E4D48,
         0x26E978, 0x2E3A30), 18: (0x2E19D8, 0x274FD8, 0x2ED990)}
 
 
 # The same for what ships trail. It is left out for ships that stand as well: the recording has them somewhere on their way.
 TRAILED = {1: (0x2BD100,), 2: (0x2ECA30, 0x2ED420), 3: (0x29CAA8,), 8: (0x2DEC90,), 9: (0x306338, 0x306D28), 10: (0x2EC348,)}
-
-
-# {level: ((kind, a word of the record, its value), ...)}: made here too, but by functions that draw as well and so must run.
-MIXED = {8: ((43, 0, None), (22, 13, 0x505050)), 14: ((2, 10, 0x10806080),)}
-
-
-def known(level, records):
-    """Which of a running level's particles (n, 64 bytes) are of those."""
-    words, found = records.view('<u4'), np.zeros(len(records), bool)
-    for kind, word, value in MIXED.get(level.number, ()) if liquids.drawn_here(level) else ():
-        found |= (records[:, 0] == kind) & (value is None or words[:, word] == value)
-    return found
 
 
 def drawn(level):
