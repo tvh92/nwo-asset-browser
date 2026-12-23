@@ -27,7 +27,7 @@ TICKS = 2                 # ticks (1/60 s) between two frames
 SETTLE, BLENDED, FRAMES = 5, 15, 105   # frames left out at the start, led into again at the loop's end, and kept
 SECONDS = 120.0           # recording longer than this, a slow level keeps a shorter loop
 SHORTEST = 30
-SOURCES = ('ee.py', 'runtime.py', 'live.py', 'liquids.py', 'gs.py', 'level.py', 'wad.py')
+SOURCES = ('ee.py', 'runtime.py', 'live.py', 'liquids.py', 'glows.py', 'particles.py', 'lights.py', 'gs.py', 'level.py', 'wad.py')
 # Ratchet and what he carries follow him, not the level: his wrench, Clank, and Clank's packs.
 CARRIED = frozenset({71, 601, 607, 1146, 1204})
 

@@ -493,6 +493,26 @@ class Collision:
                 return float(height[hit].max())
         return None
 
+    def around(self, low, high):
+        """The triangles (n, 3, 3) of the cells a box reaches into."""
+        (x, y, z), (u, v, w) = (np.floor(np.asarray(corner) / 4).astype(int).tolist() for corner in (low, high))
+        found = [self.cell(i, j, k) for k in range(z, w + 1) for j in range(y, v + 1) for i in range(x, u + 1)]
+        return np.concatenate([np.zeros((0, 3, 3)), *(tris for tris in found if tris is not None)])
+
+
+def shares(starts, ways, triangles, owners):
+    """Per line from ``starts`` along ``ways`` (n, 3) the share of the way at which it meets the first of its triangles, 1 where it
+    meets none. ``owners``: the line each of the (m, 3, 3) ``triangles`` belongs to."""
+    a, u, v = triangles[:, 0], triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
+    off, way, first = starts[owners] - a, ways[owners], np.ones(len(starts))
+    normal, turned = np.cross(u, v), np.cross(off, way)
+    along = (normal * way).sum(1)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        share, s, t = -(normal * off).sum(1) / along, -(v * turned).sum(1) / along, (u * turned).sum(1) / along
+        hit = (along > 0) & (s >= 0) & (t >= 0) & (s + t <= 1) & (share >= 0) & (share <= 1)
+    np.minimum.at(first, owners[hit], share[hit])
+    return first
+
 
 class Ground:
     """The height map a level keeps for its weather: a byte a unit, 0 the highest."""

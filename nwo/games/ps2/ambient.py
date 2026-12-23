@@ -265,38 +265,6 @@ def along(points, speed, share, scale, loop=True, nod=1.0, lift=0.0, lean=False)
     return Moves(seconds, place, share * seconds, [] if loop else [(seconds, seconds)])
 
 
-def rounds(points, speed, near, scale, steering=None):
-    """Walking a closed line of straight stretches at ``speed`` units a second, on to the next point once ``near`` this one. It
-    faces its way, turning into the next stretch's over each; ``steering`` (acceleration, most): it turns by them instead. A last
-    point on the first is left out: the game snaps to one side for the stretch without length."""
-    points = points[:, :3]
-    if np.linalg.norm(points[0] - points[-1]) < near:
-        points = points[:-1]
-    count, step = len(points), speed / TICK
-    headings = np.arctan2(*(np.roll(points, -1, 0) - points)[:, [1, 0]].T).tolist()
-    long = np.linalg.norm(np.roll(points, -1, 0) - points, axis=1).tolist()
-    at, node, turning, z, rows, starts = points[0].copy(), 0, 0.0, headings[0], [], [0]
-    while len(starts) < 4 and len(rows) < 400000:
-        goal = points[(node + 1) % count]
-        gap = goal - at
-        left = float(np.linalg.norm(gap))
-        if steering:
-            facing = math.atan2(gap[1], gap[0])
-            z, turning = approach(z, turning, z + wrapped(facing - z), steering[0] / TICK ** 2, steering[0] / TICK ** 2, steering[1] / TICK)
-        else:
-            after = headings[(node + 1) % count]
-            z = after + wrapped(headings[node] - after) * left / max(long[node], 1e-6)
-        rows.append((*at, 0.0, 0.0, z))
-        at = at + gap * min(1.0, step / max(left, 1e-9))
-        if left < near:
-            node += 1
-            if node == count:
-                node = 0
-                starts.append(len(rows))
-    rows = np.array(rows)
-    return along_ticks(rows[:, :3], rows[:, 3:], starts[-2], starts[-1], scale)
-
-
 RESET = 500 / TICK    # seconds until a craft that crashed at the end of its path starts anew
 
 
@@ -825,13 +793,6 @@ def flyer(room, o):
     return along(room.path(index), 45, share, o['scale'], nod=0.5, lift=lift) if index >= 0 else None
 
 
-def patrol(room, o):
-    """l08/mobys/gunship.c, heavy_gunship.c and shrub.c: Batalia's three airships circle, and fire at random, until the cannon is
-    manned."""
-    steering = (math.radians(20), math.radians(90)) if o['number'] == 444 else None
-    return rounds(room.path(_numbers(o, 'i', 0x44)[0]), 5, 0.5, o['scale'], steering)
-
-
 def waiting_shuttle(room, o):
     """l08/mobys/shuttle.c: one without a path hovers where it is placed, the other is hidden until it is unlocked."""
     if _numbers(o, 'i', 0x80)[0] >= 0:
@@ -1072,7 +1033,7 @@ RULES = {
     810: rocking_platform, 812: riding, 79: scenery_ship, 984: television, 823: swaying_lamp, 998: hovering_taxi, 1139: hidden,
     843: sliding_door, 852: lowered(8.0), 853: lowered(8.0), 893: puzzle_door, 895: grill_door, 830: lowered(0.35),   # rising_gate.c, floor_button.c
     707: turning_platform, 734: turning_platform, 1212: background_ship, 1213: background_ship, 1973: background_ship, 733: rocket_launcher,
-    1564: pterodactyl, 438: flyer, 444: patrol, 462: patrol, 463: patrol, 424: waiting_shuttle, 468: swing_gate, 469: swing_gate, 435: at_path_start,
+    1564: pterodactyl, 438: flyer, 424: waiting_shuttle, 468: swing_gate, 469: swing_gate, 435: at_path_start,
     664: floating_platform, 1766: docked_shuttle, 1320: sunken_piece, HULL: airship, LINK: airship_chain,
     792: liftcar, 713: transport_pod, 1033: cycling_platform, 1117: bobbing_platform,
     1417: flying_car, 908: enemy_fighter, 309: level_platform, 903: path_mover,
@@ -1093,3 +1054,42 @@ def movements(level):
     for o in room.objects:
         room.movement(o['index'])
     return room.found, sorted(set(room.notes))
+
+
+class Where:
+    """Where all objects of a class are at a tick of the level's time, as ``particles.made`` asks for it."""
+
+    def __init__(self, things, found):
+        self.count, tables, self.rates, self.firsts = len(things), [], [], []
+        for o in things:
+            what = found.get(o['index'])
+            if isinstance(what, Moves):
+                keys, rate = what.keys()
+                tables.append(np.where(keys[:, :3, :3].any(axis=(1, 2), keepdims=True),
+                                       keys, np.nan))
+                self.rates.append(rate)
+                self.firsts.append(what.start * rate)
+            else:
+                columns = _columns(o) if what is None else what.columns()
+                tables.append(np.full((1, 4, 4), np.nan) if getattr(what, 'hidden', False) else columns[None])
+                self.rates.append(0.0)
+                self.firsts.append(0.0)
+        self.sizes = np.array([len(t) for t in tables])
+        self.offsets = np.cumsum(self.sizes) - self.sizes
+        self.table = np.concatenate(tables)[:, :, :3]
+        self.rates, self.firsts = np.array(self.rates), np.array(self.firsts)
+
+    def __call__(self, tick):
+        """(places (n, 3), axes (n, 3, 3) with the scale in them, a row an axis); not a number for one that is not there."""
+        at = np.mod(tick / TICK * self.rates + self.firsts, self.sizes)
+        low = np.minimum(at.astype(int), self.sizes - 1)
+        a, b = self.table[self.offsets + low], self.table[self.offsets + (low + 1) % self.sizes]
+        now = a + (b - a) * (at - low)[:, None, None]
+        return now[:, 3], now[:, :3]
+
+
+def where(level, numbers, found):
+    """{class: its ``Where``} for those of ``numbers`` that move in ``found``, what ``movements`` says of the level."""
+    things = [dict(o, index=i) for i, o in enumerate(liquids.objects(level.gameplay()))]
+    classes = {number: [o for o in things if o['number'] == number] for number in numbers}
+    return {number: Where(own, found) for number, own in classes.items() if any(isinstance(found.get(o['index']), Moves) for o in own)}

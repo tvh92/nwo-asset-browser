@@ -8,6 +8,7 @@ from pathlib import Path
 import struct
 import types
 import unittest
+import unittest.mock
 
 import numpy as np
 
@@ -39,6 +40,17 @@ def collision(height=2.0):
 
 
 class WaterTests(unittest.TestCase):
+    def test_the_viewer_leaves_a_pool_its_own_clock(self):
+        """Other effects are told the level's time; a pool's ``clock`` is the share of a wave's step a tick makes."""
+        from nwo.games.ps2 import glows
+        shown, water, own = live_effects.Effects(), pools(tile(0)), glows.Glows([])
+        shown.made = [water, own]
+        view = types.SimpleNamespace(game_time=lambda: 7.0, _eye=(0.0, 0.0, 20.0), _yaw=0.0, _pitch=0.0, show_actors=True,
+                                     zone_visible={}, _zones=())
+        with unittest.mock.patch.object(live_effects, 'hidden', return_value=False):
+            shown.compute(view)
+        self.assertEqual((water.clock, own.level_time), (0.1, 7.0))
+
     def test_still_water_stays_flat(self):
         self.assertEqual(np.abs(pools(tile(0)).shown).max(), 0)
 

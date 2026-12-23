@@ -26,7 +26,7 @@ STILL = 1e-4           # a clip that moves no joint by more is a pose
 JUMP, TURN, MOVE = 2.5, 30.0, 0.5   # see ``closes``: times the largest step, degrees, model units
 GAME, CODE, ASSUMED, HELD = 'class without code', "its code's start", 'assumed', 'held: it does not run back into its start'
 KEEPS = {'rac1': frozenset((
-    35, 38, 90, 99, 233, 326, 336, 447, 466, 480, 485, 488, 490, 493, 494, 495, 712, 726, 750, 758, 774, 795, 816, 835, 851, 890,
+    35, 38, 90, 99, 233, 326, 336, 417, 447, 466, 480, 485, 488, 490, 493, 494, 495, 712, 726, 750, 758, 774, 795, 816, 835, 851, 890,
     903, 924, 998, 1012, 1110, 1172, 1190, 1259, 1283, 1377, 1410, 1455, 1474))}
 STARTS = {'rac1': {52: 1, 133: 0, 193: 2, 252: 0, 491: 0, 578: 0, 623: 0, 749: 1, 918: 0, 1023: 2, 1075: 1, 1105: 1, 1109: 2,
                    1130: 1, 1144: 1, 1199: 3, 1229: 0, 1231: 0, 1445: 2, 1454: 1}}

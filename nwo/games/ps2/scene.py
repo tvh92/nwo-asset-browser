@@ -19,7 +19,8 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import ambient, effects, hooks, kinds, level as level_mod, liquids, live, moby, moby_motion, scenery, static, world
+from nwo.games.ps2 import (ambient, effects, glows, hooks, kinds, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
+                           scenery, spawned, static, world)
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
 
@@ -125,9 +126,10 @@ def metal_mask(parts):
     return np.concatenate([np.full(len(p['positions']), p['role'] == 'metal') for p in parts])
 
 
-def moving(look, instances, tracks=None):
+def moving(look, instances, group=None, tracks=None):
     """The geometry entries that make every instance of a model play its ``Pose``'s clip, from its start as the games do, and those
-    of ``tracks`` {instance: (matrices, keys a second, the first key)} move."""
+    of ``tracks`` {instance: (matrices, keys a second, the first key)} move. ``group``: a ``spawned.Group`` that says how fast and
+    from when each plays it."""
     if look.clip is None:
         motion = Motion({**{k: np.concatenate([p[k] for p in look.parts]) for k in ('positions', 'normals')}, 'joints': None}, instances)
     else:
@@ -136,6 +138,9 @@ def moving(look, instances, tracks=None):
         motion.clip('clip', look.clip, look.rate)
         for i in range(instances):
             motion.play(i, 'clip')
+            if group is not None:
+                motion.play(i, 'clip', 0.0 if group.starts is None else -group.starts[i] % 1.0)
+                motion.speed(i, group.paces[i] * (1.0 if group.lasts is None else len(look.clip) / look.rate / group.lasts))
     for i, track in (tracks or {}).items():
         motion.track(i, *track)
     low, high = motion.bounds()
@@ -182,6 +187,8 @@ class _Loader:
         self.swaying = set()   # paths of the models the wind moves, shared with the viewer's world
         self.models, self.materials, self.cache, self.points = 0, set(), {}, []
         self.liquid, self.rain = 0, False   # triangles of the computed liquids; whether it rains
+        self.moved = None   # what ``movements`` found
+        self.own_objects, self.own_classes = 0, set()   # the created objects that ``spawned`` places
         self.entries = {}   # (kind, class table row) -> (model entry, the reference of this level's copy)
         self.by_number = {}
         for row in source.index['models']:
@@ -325,6 +332,8 @@ class _Loader:
         except _ERRORS as error:
             self.out.put(('note', 'mobys', f'no class table, so every first sequence is assumed: {error}'))
         shown = np.array([self.wanted(name) for name in names], bool)
+        if self.effect_zones():     # ``spawned`` draws these where they fly
+            shown &= ~np.isin(placed.numbers, list(spawned.replaced(self.source.level(self.number))))
         movements = self.ambient(placed, shown)
         for number, count in Counter(placed.numbers[shown].tolist()).most_common():
             if self.cancel.is_set():
@@ -348,7 +357,7 @@ class _Loader:
                 tracks = {at: movements[i].track(matrices[at], reach * float(np.linalg.norm(placed.columns[i][0, :3])))
                           for at, i in enumerate(own.tolist()) if i in movements}
                 if look.clip is not None or tracks:
-                    shape.update(moving(look, len(own), tracks))
+                    shape.update(moving(look, len(own), tracks=tracks))
             except _ERRORS as error:
                 reasons[f'{row["path"]} does not decode: {error}'] += count
                 continue
@@ -373,9 +382,19 @@ class _Loader:
         return dict(placed=int(shown.sum()), resolved=drawn, unresolved=int(shown.sum()) - drawn, skipped_skinned=0,
                     reasons=dict(reasons), duplicates=[])
 
+    def movements(self):
+        """What the placed objects do by themselves: ``ambient.movements`` of the level, worked out once."""
+        if self.moved is None:
+            self.moved = ambient.movements(self.source.level(self.number))
+        return self.moved
+
+    def flying(self, level):
+        """Where the ships that trail something are at any time, for ``particles.made``."""
+        return ambient.where(level, particles.FLYING.get(level.number, {}), self.movements()[0])
+
     def ambient(self, placed, shown):
         """Put the objects where the level's start does, take out those it hides, and {row: how it moves} of the others."""
-        found, notes = ambient.movements(self.source.level(self.number))
+        found, notes = self.movements()
         moves, hides = {}, 0
         for i, what in found.items():
             if getattr(what, 'hidden', False):
@@ -403,11 +422,16 @@ class _Loader:
             return False
         try:
             settings, pictures = liquids.settings(level, self.world.sets[0, 1])
-            made = effects.made(settings, level)
+            made = [*effects.made(settings, level), *particles.made(level, self.flying(level)), *lights.made(level)]
+            more, shown, notes = glows.made(level)
+            groups, also = spawned.made(level, glows.Reader(level, liquids.Pictures(level)))
         except _ERRORS as error:
             self.error('effects', error)
             return False
-        self.show_made(made, pictures)
+        for note in notes + also:
+            self.out.put(('note', 'effects', note))
+        self.show_groups(groups)
+        self.show_made(made + more, {**pictures, **shown})
         return True
 
     def show_made(self, made, pictures):
@@ -443,18 +467,32 @@ class _Loader:
             _done, frames, notes, _textures = message
             for note in notes:
                 self.out.put(('note', 'effects', note))
-            drawn = self.spawned(frames)
+            drawn = self.spawned(frames) + self.own_objects
             most = lambda count: max(map(count, frames), default=0)
             text('effects', f"{most(lambda f: len(f['positions']) // 3) + self.liquid:,} triangles")
             text('particles', f"up to {most(lambda f: 0 if f['particles'] is None else len(f['particles']['kind'])):,}{', and rain' * self.rain}")
             text('point_lights', f"up to {most(lambda f: len(f['lights']))}")
             text('mobys_spawned', f'up to {drawn:,} drawn')
 
-    def spawned(self, frames):
-        """Post the models of the objects a recording's frames hold; the most drawn at once."""
+    def show_groups(self, groups):
+        """Post the models of the objects a level makes that ``spawned`` places and moves."""
+        for k, group in enumerate(groups):
+            matrices = np.array(group.at(0.0, np.zeros(3))[0])
+            matrices[~matrices[:, :3].any(axis=(1, 2)), :3] = np.eye(3)      # one not there yet is lit as if unturned
+            self.own_objects += len(matrices)
+            self.own_classes.add(group.number)
+            items = [dict(slot=n, number=group.number, columns=spawned.whole(matrix), alpha=0x80, adds=False, colour=colour, select=select)
+                     for n, (matrix, colour, select) in enumerate(zip(matrices, group.colours, group.selects))]
+            self.spawned([dict(objects=items)], f'{k}', group if group.moves else None)
+
+    def spawned(self, frames, tag='', group=None):
+        """Post the models of the objects a recording's frames hold; the most drawn at once. ``group``: what says where they are at
+        any time."""
         rows, lives, counts = self.rows('moby'), {}, np.zeros(max(1, len(frames)), int)
         for at, frame in enumerate(frames):
             for item in frame['objects']:
+                if group is None and not tag and item['number'] in self.own_classes:
+                    continue            # ``spawned`` moves these
                 lives.setdefault(item['number'], {}).setdefault(item['slot'], []).append((at, item))
         for number, slots in lives.items():
             row, reference = rows.get(number) or self.by_number.get(number, (None, None))
@@ -463,13 +501,15 @@ class _Loader:
                 continue
             try:
                 asset = self.source.asset(row['key'], reference)
-                look, _notes = moby_look(asset, self.game, moving=False)
+                paces = getattr(group, 'paces', None)
+                look, _notes = moby_look(asset, self.game, number=number, moving=paces is not None)
                 shape, normals = geometry(look.parts, hooks._namer(self.source, asset.textures)), unit_normals(look.parts)
                 shape['metal_sphere'], metal = look.sphere, metal_mask(look.parts)
                 colours, placed = [], [[] for _ in frames]
                 for life, items in enumerate(list(slots.values())):
-                    columns = world.euler_columns(*(np.array([item[k] for _at, item in items], np.float64)
-                                                    for k in ('position', 'rotation', 'scale')))
+                    columns = (np.array([item['columns'] for _at, item in items]) if 'columns' in items[0][1] else
+                               world.euler_columns(*(np.array([item[k] for _at, item in items], np.float64)
+                                                     for k in ('position', 'rotation', 'scale'))))
                     if life < LIVES:
                         first = items[0][1]
                         colours.append(world.lit_moby(normals, columns[0], world.moby_select(first['select']), first['colour'], self.sets, metal))
@@ -480,13 +520,15 @@ class _Loader:
                     for (at, _item), matrix in zip(items, matrices):
                         placed[at].append(matrix)
                 shape['instance_colours'] = np.stack(colours)
+                if paces is not None and look.clip is not None:
+                    shape.update(moving(look, len(paces), group))
             except _ERRORS as error:
                 self.error(row['path'], error)
                 continue
-            path = row['path'] + SPAWNED
+            path = row['path'] + tag + SPAWNED
             self.out.put(('model', path, shape, False, []))
             self.post_materials(shape)
-            self.out.put(('effects', ('objects', path, [np.array(p, np.float32).reshape(-1, 16) for p in placed])))
+            self.out.put(('effects', ('objects', path, [np.array(p, np.float32).reshape(-1, 16) for p in placed], group)))
             counts += [len(p) for p in placed]
         return int(counts.max())
 

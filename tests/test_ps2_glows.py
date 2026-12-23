@@ -1,0 +1,197 @@
+"""What the objects of Ratchet & Clank draw and create without a running level: on built data, and on the real disc.
+
+The real-disc tests read RAC1_ISO and skip without it.
+"""
+import math
+import os
+from pathlib import Path
+import types
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from nwo.games.ps2 import effects, glows, liquids, spawned
+from nwo.levels import live_effects
+
+ISO = os.environ.get('RAC1_ISO', '')
+EYE, AHEAD = np.array([0.0, -10.0, 2.0]), np.array([0.0, 1.0, 0.0])
+
+
+class PartTests(unittest.TestCase):
+    def test_a_quad_is_two_triangles(self):
+        corners = np.array([[(0, 0, 0), (0, 0, 1), (1, 0, 0), (1, 0, 1)]], float)
+        positions, uvs, colours, *_rest = glows.quads(corners, glows.SPRITE_UVS, np.full((1, 4), 9, np.uint8), 'a', glows.ADDED)
+        self.assertEqual((positions.shape, uvs.shape, colours.shape), ((6, 3), (6, 2), (6, 4)))
+        self.assertEqual(positions[3:].tolist(), corners[0][[1, 3, 2]].tolist())
+
+    def test_a_sprite_faces_the_camera(self):
+        ahead, across, up = glows.facing(np.zeros((1, 3)), EYE)
+        self.assertAlmostEqual(float(ahead[0] @ across[0]), 0)
+        self.assertAlmostEqual(float(ahead[0] @ up[0]), 0)
+        self.assertTrue(np.allclose(ahead[0], glows.unit(EYE)))
+
+    def test_effects_go_with_the_characters_they_belong_to(self):
+        class One(glows.Part):
+            def batches(self, _eye, _forward):
+                yield glows.quads(np.zeros((1, 4, 3)), glows.SPRITE_UVS, np.zeros((1, 4), np.uint8), 'a', glows.ADDED)
+        level, crate = One(), One()
+        crate.owners = (501,)
+        made = glows.Glows([level, crate])
+        self.assertEqual(len(made.frame(EYE, AHEAD)['positions']), 12)
+        made.hidden = frozenset({501})
+        self.assertEqual(len(made.frame(EYE, AHEAD)['positions']), 6)
+
+    def test_lines_stop_at_the_first_face_of_their_own(self):
+        wall = np.array([[(5, -9, -9), (5, 9, -9), (5, 0, 20)], [(2, -9, -9), (2, 9, -9), (2, 0, 20)]], float)
+        shares = effects.shares(np.zeros((2, 3)), np.array([(10.0, 0, 0), (10.0, 0, 0)]), wall, np.array([0, 1]))
+        self.assertTrue(np.allclose(shares, (0.5, 0.2)))
+
+
+class GroupTests(unittest.TestCase):
+    def test_a_group_gives_the_viewers_rows(self):
+        group = spawned.Group(7, np.stack([spawned.matrix((1, 2, 3), (0, 0, 0)), spawned.matrix((4, 5, 6), (0, 0, 1.0), 2.0)]))
+        rows = group.rows(0.0, EYE)
+        self.assertEqual(rows.shape, (2, 16))
+        self.assertEqual(rows[:, 3].tolist(), [0, 1])      # which row of light is whose
+        self.assertEqual(rows[:, 7].tolist(), [1, 1])
+        self.assertEqual(sorted(rows[0, 12:15].tolist()), [1, 2, 3])
+
+    def test_a_mirrored_one_has_its_second_axis_turned(self):
+        one, other = (spawned.matrix((0, 0, 0), (0, 0, 0.3), mirrored=m) for m in (False, True))
+        self.assertTrue(np.allclose(one[1], -other[1]))
+        self.assertAlmostEqual(np.linalg.det(one[:3]) * np.linalg.det(other[:3]), -1)
+
+    def test_a_tanker_follows_its_path(self):
+        way = np.array([(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)], float)
+        place, turn = spawned.Tankers._pose(way, 0, 0.25)
+        self.assertTrue(np.allclose(place, (2.5, 0, 0)))
+        ahead = spawned.matrix(*spawned.Tankers._pose(way, 0, 0.0))[0]
+        self.assertTrue(np.allclose(ahead, (-1, 0, 0), atol=1e-6))    # its parts hang on its first axis, behind it
+
+
+def level(number):
+    from nwo.games.ps2.disc import Disc
+    from nwo.games.ps2.level import Level
+    return Level(Disc(Path(ISO)), number)
+
+
+class DiscTests(unittest.TestCase):
+    def setUp(self):
+        if not ISO:
+            self.skipTest('RAC1_ISO is not set')
+
+    def groups(self, number):
+        own = level(number)
+        found, notes = spawned.made(own, glows.Reader(own, liquids.Pictures(own)))
+        self.assertEqual(notes, [])
+        return {group.number: group for group in found}
+
+    def test_every_level_gives_its_glows(self):
+        for number, owners in ((6, {501, spawned.GADGEBOT}), (14, {501}), (17, None)):
+            with self.subTest(level=number):
+                own = level(number)
+                (made,), pictures, notes = glows.made(own)
+                self.assertEqual(notes, [])
+                made.step(16, EYE, AHEAD)
+                frame = made.frame(EYE, AHEAD)
+                self.assertGreater(len(frame['positions']), 100)
+                self.assertTrue(np.isfinite(frame['positions']).all() and np.isfinite(frame['uvs']).all())
+                self.assertEqual({run[0] for run in frame['runs']} - set(pictures), set())
+                self.assertTrue(glows.drawn(own))
+                found = [owner for part in made.parts for owner in part.owners]
+                self.assertTrue(set(found) <= {501, spawned.GADGEBOT} if owners is None else set(found) == owners, found)
+
+    def test_another_build_gives_none(self):
+        self.assertEqual(spawned.replaced(types.SimpleNamespace(game='rac2', number=11)), frozenset())
+
+    def test_the_tankers_of_pokitaru_fly_with_their_parts(self):
+        found = self.groups(11)
+        parts, fronts = found[1265], found[1264]
+        before, after = (parts.at(clock, EYE)[0][:, 3] for clock in (1.0, 2.0))
+        self.assertEqual(before.shape, (32, 3))
+        self.assertGreater(np.linalg.norm(after - before, axis=1).min(), 1)
+        gap = np.linalg.norm(fronts.at(1.0, EYE)[0][:, 3] - before[::8], axis=1)
+        self.assertLess(gap.max(), 12)                       # the first part hangs behind its front
+        self.assertEqual(spawned.replaced(level(11)), {1264})
+        drips = found[1524]
+        for tick in range(120):
+            drips.at(tick / 60, EYE)
+        shown = drips.sizes > 0
+        self.assertTrue((drips.places[shown & drips.wet, 2] < drips.sea).all())
+        self.assertGreater((shown & ~drips.wet).sum(), 5)
+
+    def test_the_butterflies_of_eudora_stay_with_their_swarm(self):
+        swarm = self.groups(4)[85]
+        for tick in range(600):
+            places = swarm.at(tick / 60, EYE)[0][:, 3]
+        self.assertEqual(len(places), 15)
+        self.assertLess(np.linalg.norm(places - swarm.middles[swarm.of], axis=1).max(), 40)
+
+    def test_the_asteroids_of_gaspar_stay_around_the_camera(self):
+        rocks = [group for number, group in self.groups(9).items() if 263 <= number <= 266]
+        self.assertEqual(sum(len(rock.matrices) for rock in rocks), 73 + 4 * rocks[0].asteroids.PIECES)
+        near, far = (np.concatenate([rock.at(3.0, eye)[0][:, 3] for rock in rocks]) for eye in (EYE, EYE + 50))
+        drifts = np.concatenate([rock.which < 50 for rock in rocks])
+        self.assertTrue(np.allclose((far - near)[drifts], 50))
+
+    def test_what_falls_on_gaspar_ends_in_fragments_or_spray(self):
+        found = self.groups(9)
+        rocks, spray = found[263].asteroids, found[417]
+        falls = [rocks.fall(row, cycle)[0] for row in range(8) for cycle in range(4)]
+        for fall in falls:
+            self.assertTrue(fall.pieces or fall.rings)
+            self.assertEqual(bool(fall.rings), fall.lava)
+            self.assertLess(np.linalg.norm(fall.at(fall.end) - fall.at(fall.end - 1)), 130 / 60 + 1e-6)
+        pieces = seen = 0
+        for tick in range(0, 1200, 4):
+            places, alphas = spray.at(tick / 60, EYE)
+            self.assertEqual(len(places), len(spray.matrices))
+            seen = max(seen, int((alphas > 0).sum()))
+            self.assertTrue((np.abs(places[alphas > 0][:, 3, 2] - rocks.LOW) < 3).all())
+            pieces = max(pieces, sum(int((found[kind].at(tick / 60, EYE)[1][-rocks.PIECES:] > 0).sum()) for kind in rocks.CLASSES))
+        self.assertGreater(seen, 20)
+        self.assertGreaterEqual(pieces, 10)
+
+    def test_the_ships_of_batalia_fly_with_their_parts(self):
+        found = self.groups(8)
+        self.assertEqual({444, 462, 463} - set(found), set())
+        self.assertLessEqual({444, 462, 463}, spawned.replaced(level(8)))
+        self.assertEqual((len(found[462].matrices), len(found[566].matrices), len(found[1808].matrices)), (2, 2, 1))
+        for number in (444, 462, 463):
+            before, after = (found[number].at(clock, EYE)[0][:, 3] for clock in (10.0, 11.0))
+            gone = np.linalg.norm(after - before, axis=1)
+            self.assertTrue(((gone > 3) & (gone < 5.01)).all(), gone)       # 5 units a second, less where the path bends
+
+    def test_the_vessels_of_quartu_ride_to_the_gap(self):
+        vessels = self.groups(15)[1257]
+        self.assertEqual(vessels.at(0.0, EYE)[1].sum(), 1)
+        self.assertTrue(np.allclose(vessels.at(5.0, EYE)[0][0, 3], (224.213, 308.67, 48.96), atol=0.03))
+        self.assertEqual(max(vessels.at(tick / 60, EYE)[1].sum() for tick in range(0, 900, 5)), 3)      # the belts run out of step
+
+    def test_the_rails_of_aridia_are_drawn_in(self):
+        found = self.groups(2)
+        for number in (1057, 1058):
+            self.assertTrue(np.allclose(found[number].matrices[0, 3], (264.40, 253.43, 19.75), atol=0.01))
+
+
+class ViewerTests(unittest.TestCase):
+    def test_a_moving_group_is_asked_where_it_is_in_the_frame(self):
+        asked, sent = [], []
+        group = types.SimpleNamespace(rows=lambda clock, eye: asked.append((clock, eye.tolist())) or np.full((1, 16), 2.0, np.float32))
+        calls = dict.fromkeys(('glGenBuffers', 'glBindBuffer', 'glBufferData'), lambda *_args: None)
+        calls['glBufferSubData'] = lambda _target, _at, size, _data: sent.append(size)
+        view = types.SimpleNamespace(_ext=calls, _models={'a': {}, 'b': {}}, _eye=(1.0, 2.0, 3.0), _cull_counts={}, _draw_list=(),
+                                     GL_ARRAY_BUFFER=1, show_actors=True, _zones={}, _hidden_zones=set(), game_time=lambda: 5.0,
+                                     zone_state=lambda _model: None)
+        shown = live_effects.Effects()
+        with mock.patch.object(live_effects, 'hidden', lambda _view, _zone: False):
+            shown.set_objects(view, 'a', [np.ones((1, 16))], group)
+            shown.set_objects(view, 'b', [np.ones((1, 16))])
+            shown.refresh(view)
+        self.assertEqual(asked, [(5.0, [-2.0, 1.0, 3.0])])     # once, in the games' axes; the still one is not asked
+        self.assertEqual(sent, [64, 64])
+
+
+if __name__ == '__main__':
+    unittest.main()

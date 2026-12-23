@@ -87,12 +87,6 @@ class PathTests(unittest.TestCase):
         self.assertLess(np.abs(ends[0] - ends[1]).max(), 0.05)
         self.assertGreater(flight.seconds, 9)
 
-    def test_a_patrol_turns_the_next_way_over_each_stretch(self):
-        walk = ambient.rounds(SQUARE, 6, 0.5, 1.0)
-        self.assertAlmostEqual(walk.seconds, 20, delta=0.5)
-        ends = walk.sample([0, walk.seconds - 1e-6])
-        self.assertLess(np.abs(ends[0] - ends[1]).max(), 0.15)
-
     def test_a_missing_path_leaves_a_note(self):
         o = placed(number=1564, settings=struct.pack('<iff', 3, 0, 0).rjust(0x6C, b'\0'))
         room = Room([o])

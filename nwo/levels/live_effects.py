@@ -15,6 +15,7 @@ import math
 import numpy as np
 
 SURFACES, PARTICLES, LIGHTS, OBJECTS = "effects", "particles", "point_lights", "mobys_spawned"   # the zones that switch them
+PLACED = "mobys"   # the zone of the objects some particles belong to
 ZONES = (SURFACES, PARTICLES, LIGHTS, OBJECTS)
 SPAWNED = "#spawned"      # ends the path of a model drawn for the objects a level creates
 FRAME_RATE = 30.0         # frames recorded a second of the game
@@ -157,6 +158,7 @@ class Effects:
         self.names, self.sheet_name, self.buffers, self.at = {}, 0, {}, 0
         self.made, self.stepped = [], None    # the computed effects, and the level time they stand at
         self.objects = {}        # model path -> [per frame: the instances' (n, 16) rows]
+        self.groups = {}         # model path -> what computes them, or None
 
     def add(self, message):
         kind = message[0]
@@ -194,20 +196,31 @@ class Effects:
         surfaces, particles = [], []
         for effect in self.made:
             weather = getattr(effect, "weather", False)
-            if not hidden(view, PARTICLES if weather else SURFACES):
+            if hasattr(effect, "level_time"):   # what the placed characters move by
+                effect.level_time = now
+            if hasattr(effect, "tied"):
+                effect.clock = round(self.stepped * TICK_RATE) - ticks
+                effect.hidden = effect.tied if not view.show_actors or hidden(view, PLACED) else frozenset()
+            if hasattr(effect, "lights"):   # it lights the level and draws nothing
+                effect.step(ticks, eye, forward)
+            elif not hidden(view, PARTICLES if weather else SURFACES):
                 effect.step(ticks, eye, forward)
                 (particles if weather else surfaces).append(in_rows(effect.frame(eye, forward)))
         return surfaces, particles
 
-    def set_objects(self, view, path, rows):
+    def set_objects(self, view, path, rows, group=None):
         """``rows``: per frame the matrices of the instances of model ``path``, their fourth number the row of their light, their
-        eighth their alpha and their twelfth 1 for one that adds to the picture."""
+        eighth their alpha and their twelfth 1 for one that adds to the picture. ``group``: gives them at any time instead, by
+        ``rows(seconds, eye)``."""
+        self.groups[path] = group
         self.objects[path] = [np.ascontiguousarray(r, np.float32).reshape(-1, 16) for r in rows]
 
     def refresh(self, view):
         """Put the frame's objects in their models' instance buffers. Before the frame's draws and picking."""
         ext = view._ext
         shown = view.show_actors and not hidden(view, OBJECTS)
+        if any(self.groups.values()):    # one time for all, since some hang on others
+            now, eye = view.game_time(), np.array([-view._eye[1], view._eye[0], view._eye[2]], np.float64)
         for path, frames in self.objects.items():
             model = view._models.get(path)
             if model is None:
@@ -224,6 +237,8 @@ class Effects:
                 model["groups_for"], model["groups_version"] = view.zone_state(model), -name.value
                 view._draw_list = None
             rows = frames[self.at % len(frames)] if shown and frames else ()
+            if len(rows) and self.groups[path] is not None:
+                rows = np.ascontiguousarray(self.groups[path].rows(now, eye))
             view._cull_counts[self.buffers[path]] = len(rows)
             if len(rows):
                 ext["glBindBuffer"](view.GL_ARRAY_BUFFER, self.buffers[path])
@@ -231,8 +246,19 @@ class Effects:
         ext["glBindBuffer"](view.GL_ARRAY_BUFFER, 0)
 
     def lights(self, view):
+        """Those of the frame and of the computed effects: of more than the games have, those whose reach is nearest the camera."""
+        if hidden(view, LIGHTS):
+            return []
         frame = self.frame(view)
-        return frame["lights"][:MAX_LIGHTS] if frame and not hidden(view, LIGHTS) else []
+        found = list(frame["lights"]) if frame else []
+        for effect in self.made:
+            if hasattr(effect, "lights"):
+                found += effect.lights()
+        if len(found) > MAX_LIGHTS:
+            x, y, z = view._eye
+            eye = x, z, -y
+            found.sort(key=lambda light: math.dist(light[0], eye) - light[1])
+        return found[:MAX_LIGHTS]
 
     # -- drawing ---------------------------------------------------------------------------------------------
 
