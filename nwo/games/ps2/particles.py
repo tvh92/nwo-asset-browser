@@ -1697,6 +1697,31 @@ class Bombing(Everywhere):
         falling(e, at(self.SPARKS), ways, 0x4F007FFF, 0x1F00007F, r.integers(90, 151, self.SPARKS) // 2, 105000, 1)
 
 
+class Explosions(Everywhere):
+    """The explosions, ``parts`` of embers, clouds and smokes, that ``source`` tells of."""
+
+    def __init__(self, source, parts):
+        super().__init__(source)
+        self.parts = parts
+
+    def tick(self, e, _on):
+        for _lane, _number, since, place in self.source.bursts(e.now):
+            if since == 0 and self.seen(e, place):
+                explosion(e, place, *self.parts)
+
+
+class Raiding(Everywhere):
+    """l08/mobys/rocket.c, class 435: the fire and smoke behind the rocket of ``attacks.Raid``."""
+
+    def tick(self, e, _on):
+        raid, r = self.source, e.random
+        since = e.now - raid.WAIT
+        if 0 <= since < len(raid.places) and self.seen(e, raid.places[since]):
+            for first, last, life, growth, blend in ((0x6F00AFFF, 0xFF, (30, 46), (40, 71), ADDED), (0x1FFFFFFF, 0x4F4F4F, (60, 121), (100, 151), BLENDED)):
+                trails_of(e, raid.places[since:since + 1], along(r.uniform(-1, 1, (1, 3)), 2 * TICK), first, last, r.integers(*life, 1), 40,
+                          r.integers(*growth, 1), blend)
+
+
 class Dust(Everywhere):
     """The dust of ``attacks.Rubble``: what comes from a ceiling, and what a stone that lies still falls to."""
 
@@ -1928,6 +1953,14 @@ def bombing(r, where):
     return [*(Bombing(own) for own in attacks.bombs(reader, moving)), *(Dust(own) for own in attacks.rubble(reader, moving))]
 
 
+def rockets(r, _things):
+    from nwo.games.ps2 import attacks
+    reader = glows.Reader(r.level, None)
+    raids = attacks.raids(reader)
+    return [*(Explosions(own, (15, 10, 10)) for own in attacks.rockets(reader)), *(Raiding(raid) for raid in raids),
+            *(Explosions(blast, blast.parts) for raid in raids for blast in raid.blasts)]
+
+
 # What the ships of a level trail, once something tells where they are: {level: {class: its maker}}.
 FLYING = {1: {660: jets, 688: bombing}, 2: {1212: trails(1212, 0x161F84, 3, 192), 1213: trails(1213, 0x161FD8, 2, 192)},
           3: {number: puffing(number) for number in Puffing.FORMS}, 8: {438: trails(438, 0x161A48, (-2.3, 0, 0.3), 288)},
@@ -1987,7 +2020,7 @@ SHARED = {1134: rays(sparks=bolt_sparks), 750: waiting, 803: targets, 78: standi
 directed = lambda _r, things: [Directed(things)]
 GIVERS = {0: {760: smoke}, 2: {1479: vents}, 6: {1512: cables, 911: lambda r, t: [Gas(t, r.program.words(0x161CEC, '4f2I5i3f'))]},
           5: {439: boards},
-          8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)]},
+          8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)], 435: rockets},
           9: {265: impacts},
           10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda r, t: [Torches(t, r.collision())], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners)},
           11: {1264: drippings}, 12: {240: platforms}, 13: {170: towers}, 14: {1224: beams, 684: crackles}, 15: {1394: bursts},
@@ -2037,7 +2070,7 @@ class Reader:
 # function that makes the particles.
 MADE = {0: (0x272F68, 0x26D000), 1: (0x288410, 0x3089F0, 0x2F68A0), 2: (0x2E0450, 0x2EF020, 0x274530, 0x2EBA88), 3: (0x2D0BD8, 0x261458, 0x2DDED8),
         4: (0x2D9A58, 0x265A30, 0x2E2C88), 5: (0x3098D8, 0x29D258, 0x31A9B0, 0x2F87A8), 6: (0x2E6270, 0x2F3AD8, 0x308C68, 0x281DF8,
-        0x3060F8, 0x2F7628), 7: (0x302238, 0x29B3F8, 0x31C340), 8: (0x2F5830, 0x308C90, 0x27D448, 0x3040C0), 9: (0x2F8C70,
+        0x3060F8, 0x2F7628), 7: (0x302238, 0x29B3F8, 0x31C340), 8: (0x2F5830, 0x2DD3C0, 0x2DE3E0, 0x308C90, 0x27D448, 0x3040C0), 9: (0x2F8C70,
         0x291A80, 0x303040, 0x2EB970), 10: (0x2C7A20, 0x2C74B8, 0x2C9590, 0x2E5BE0, 0x2BE858, 0x2EA1F0, 0x265FB0, 0x2DE630, 0x2D98F0, 0x2DD270), 11: (0x300010,
         0x2983A0, 0x30C480, 0x31AE68, 0x31B098, 0x294450), 12: (0x308BE0, 0x28B8A8, 0x300B00, 0x2E3948), 13: (0x2FA708, 0x27EB58, 0x3046A0, 0x275578), 14: (0x2F2CB8, 0x27ABF8,
         0x300968, 0x3017F8, 0x2EE6B0), 15: (0x2DB100, 0x262888, 0x2E54C0, 0x2647F0, 0x2E7F68), 16: (0x2D6378, 0x26E3A8, 0x2DFF38, 0x2C7788), 17: (0x26CA50, 0x2E4D48,
@@ -2069,8 +2102,8 @@ def made(level, moving=None):
     for number, maker in FLYING.get(level.number, {}).items():
         where = (moving or {}).get(number)
         if (where or number in ALONE) and any(t['number'] == number for t in r.placed):
-            made_ = maker(r, where)
-            for emitter in made_ if isinstance(made_, list) else [made_]:
+            given = maker(r, where)
+            for emitter in given if isinstance(given, list) else [given]:
                 emitter.number = number
                 found.append(emitter)
     return [Particles(found, r.pictures)] if found else []

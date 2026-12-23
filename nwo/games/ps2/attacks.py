@@ -1,5 +1,5 @@
 """What ships of Ratchet & Clank (2002) levels drop from the level's start on, written by hand: the bombs of Novalis' jet, with the debris
-they shake from the ceilings.
+they shake from the ceilings, and the rockets of Batalia.
 
 Follows Lombyte (R&C 1 decompiled, GPL-3.0; https://github.com/lombyte-project/Lombyte), ``src/overlays``; each part names its file
 there. The objects are ``spawned.Group``s; ``particles`` makes the fire and smoke of the same flights. Places are in the games' axes,
@@ -269,4 +269,188 @@ def bombing(r, moving=None):
     return found + [Stones(own, kind) for own in rubble(r, moving) for kind in range(len(Rubble.CLASSES))]
 
 
-MAKERS = (bombing,)
+class Rockets:
+    """l08/mobys/gunship.c, shrub.c and heavy_gunship.c, classes 444, 462 and 463, and rocket.c, class 435: each of the flying ships
+    fires a rocket every five to ten seconds, which bends down and any way it likes. It meets nothing (the game's test for that is
+    empty) and bursts where it leaves the level: mostly under the ground. One near Ratchet would burst there; none does here."""
+
+    PART, POINT, SPEED, TURN, SIZE, MOST, LIMITS, AFTER = 4, 1, 20 * TICK, math.radians(30) * TICK, 0.75, 1800, (5.0, 500.0), 300
+
+    def __init__(self, r, ships, seed=1):
+        zero = dict(position=(0, 0, 0), rotation=(0, 0, 0), settings=b'', scale=1.0)
+        self.ships, self.muzzles = [spawned.Gunship(r, ship) for ship in ships], {}
+        for ship in self.ships:
+            number = ship.links[self.PART][0]
+            self.muzzles[number] = spawned.Joints(r, [dict(zero, number=number)], self.POINT)(0.0)[0]
+        self.randoms = [np.random.default_rng((seed, lane)) for lane in range(len(ships))]
+        self.fired, self.kept = [[] for _ in ships], {}         # when each ship fires, and {(ship, shot): its flight}
+        self.ends = [None] * len(ships)
+
+    def _flight(self, lane, number):
+        """(first tick, places, rotations) of a rocket."""
+        if (lane, number) not in self.kept:
+            began, pitch, yaw = self.fired[lane][number]
+            ship, ticks = self.ships[lane], np.arange(1, self.MOST + 1)
+            part = ship.parts(began * TICK, None)[self.PART]
+            place = self.muzzles[ship.links[self.PART][0]] @ part[:3] + part[3]
+            start = math.atan2(part[0, 1], part[0, 0])
+            aside = (yaw - start + math.pi) % math.tau - math.pi
+            yaws, downs = start + math.copysign(1, aside) * np.minimum(ticks * self.TURN, abs(aside)), np.minimum(ticks * self.TURN, pitch)
+            steps = np.stack([np.cos(yaws) * np.cos(downs), np.sin(yaws) * np.cos(downs), -np.sin(downs)], -1) * self.SPEED
+            places = place + np.cumsum(steps, 0)
+            out = ((places < self.LIMITS[0]) | (places > self.LIMITS[1])).any(axis=1)
+            last = int(np.argmax(out)) if out.any() else self.MOST - 1
+            self.kept[lane, number] = began, places[:last + 1], np.stack([ticks * math.tau * TICK, downs, yaws], -1)[:last + 1]
+        return self.kept[lane, number]
+
+    def flights(self, tick):
+        """[(ship, number, ticks since it started, places, rotations)] of those that fly or burst around a tick."""
+        found = []
+        for lane, (random, fired) in enumerate(zip(self.randoms, self.fired)):
+            while not fired or fired[-1][0] <= tick:
+                fired.append(((fired[-1][0] if fired else 0) + int(random.uniform(300, 600)), random.uniform(math.radians(15), math.radians(30)),
+                              random.uniform(-math.pi, math.pi)))
+            for number in range(len(fired) - 1, -1, -1):
+                began = fired[number][0]
+                if began > tick:
+                    continue
+                if tick - began > self.MOST + self.AFTER:
+                    self.kept.pop((lane, number), None)
+                    break
+                _began, places, turns = self._flight(lane, number)
+                if tick - began < len(places) + self.AFTER:
+                    found.append((lane, number, tick - began, places, turns))
+        return found
+
+    def bursts(self, tick):
+        return [(lane, number, since - len(places), places[-1]) for lane, number, since, places, _turns in self.flights(tick) if since >= len(places)]
+
+
+class Flying(Group):
+    """The rockets of the ships."""
+
+    moves, EACH = True, 7           # the most of one ship at a time: 1,800 ticks at 300 each, and one more
+
+    def __init__(self, rockets):
+        self.rockets, count = rockets, len(rockets.ships) * self.EACH
+        super().__init__(435, np.zeros((count, 4, 3)))
+        self.colours = [(0x80, 0x40, 0x50)] * count
+
+    def at(self, clock, _eye):
+        found, alphas = np.zeros((len(self.matrices), 4, 3)), np.zeros(len(self.matrices))
+        for lane, number, since, places, turns in self.rockets.flights(clock * 60):
+            if since < len(places):
+                row = lane * self.EACH + number % self.EACH
+                found[row], alphas[row] = matrix(places[int(since)], turns[int(since)], self.rockets.SIZE), 1.0
+        return found, alphas
+
+
+class Blast:
+    """One explosion, as ``spawned.Flashes`` and the like ask for it."""
+
+    def __init__(self, tick, place, parts, balls):
+        self.tick, self.place, self.parts, self.balls, self.ends = tick, place, parts, balls, [place]
+
+    def bursts(self, tick):
+        return [(0, 0, tick - self.tick, self.place)] if self.tick <= tick < self.tick + 300 else []
+
+
+class Raid:
+    """rocket.c again: the placed rocket that Ratchet's start sets off, once, nine ticks after the level's. It flies its path and blows up
+    the shuttle at the end of it, which the viewer leaves standing."""
+
+    SPEED, WAIT, PIECES = 25 * TICK, 9, 30
+    SPINS, FALLS, FADES = math.radians(240) * TICK, 10.8 * TICK * TICK, 21
+
+    def __init__(self, r, thing, shuttle, seed=1):
+        way = spawned.path(r.gameplay, struct.unpack_from('<i', thing['settings'], 0x64)[0])
+        place, self.places = way[0].copy(), []
+        for point in way[1:]:
+            while np.linalg.norm(place - point) >= 0.5:
+                place = place + spawned.unit(point - place) * self.SPEED
+                self.places.append(place)
+        self.places, self.thing, random = np.array(self.places), thing, np.random.default_rng(seed)
+        end = self.end = self.WAIT + len(self.places)
+        box, = r.boxes([struct.unpack_from('<i', thing['settings'], 0x88)[0]])
+        self.blasts = [Blast(end, np.array(shuttle['position']), (50, 60, 60), spawned.Flashes.sized(12.0, 8.0, 9.0)),
+                       Blast(end, self.places[-1], (30, 20, 20), spawned.Flashes.sized(6.0, 4.0, 9.0))]
+        count = self.PIECES
+        self.kinds, self.starts = random.integers(782, 784, count), random.uniform(-1, 1, (count, 3)) @ box[:3] + box[3]
+        away = self.starts - self.places[-1]
+        away[:, :2] *= (random.uniform(12, 15, count) / np.maximum(np.linalg.norm(away[:, :2], axis=1), 1e-9))[:, None]
+        away[:, 2] = random.uniform(6, 18, count)
+        self.speeds, self.turns, self.spins = away * TICK, random.uniform(-math.pi, math.pi, (count, 3)), random.uniform(-self.SPINS, self.SPINS, (count, 3))
+        self.lasts = random.uniform(60, 90, count).astype(int)
+
+    def rocket(self, tick):
+        """The matrix of the rocket, or None once it is gone."""
+        since = int(tick) - self.WAIT
+        if since < 0:
+            return matrix(self.places[0], self.thing['rotation'])
+        if since >= len(self.places) - 1:
+            return None
+        return matrix(self.places[since], way_of(self.places[since + 1] - self.places[since]))
+
+
+class Placed(Group):
+    """The rockets that the gameplay file places: at the start of their paths, but for the one of ``Raid``."""
+
+    moves = True
+
+    def __init__(self, r, things, raids):
+        self.still = [matrix(spawned.path(r.gameplay, struct.unpack_from('<i', thing['settings'], 0x64)[0])[0], thing['rotation']) for thing in things]
+        self.raids = {things.index(raid.thing): raid for raid in raids}
+        super().__init__(435, self.still, things)
+        self.paces = np.ones(len(things))
+
+    def at(self, clock, _eye):
+        found = [self.raids[k].rocket(clock * 60) if k in self.raids else own for k, own in enumerate(self.still)]
+        return np.array([np.zeros((4, 3)) if one is None else one for one in found]), np.array([float(one is not None) for one in found])
+
+
+class Pieces(Group):
+    """shared/enemies/blarg_gun.c, classes 782 and 783: what flies off the shuttle. The game's pieces are points that meet nothing."""
+
+    moves = True
+
+    def __init__(self, raid, number):
+        self.raid, self.own = raid, np.flatnonzero(raid.kinds == number)
+        super().__init__(number, np.zeros((len(self.own), 4, 3)))
+
+    def at(self, clock, _eye):
+        raid, own, since = self.raid, self.own, clock * 60 - self.raid.end
+        left = np.where((since >= 0) & (since < raid.lasts[own] + raid.FADES), 1.0, 0.0)
+        alphas = left * np.minimum(1 - (since - raid.lasts[own] + 1) * 6 / 128, 1.0)
+        places = raid.starts[own] + raid.speeds[own] * since - np.outer(np.full(len(own), since * (since + 1) / 2 * raid.FALLS), (0, 0, 1))
+        found = spawned.world.euler_columns(places, raid.turns[own] + raid.spins[own] * since, np.ones(len(own)))[:, :, :3]
+        return found * left[:, None, None], alphas
+
+
+def rockets(r):
+    """[the ``Rockets`` of a level's ships]"""
+    ships = r.objects(*spawned.Gunship.LINKS) if r.number == 8 else []
+    return [spawned.shared(r.level, 'rockets', lambda: Rockets(r, ships))] if ships else []
+
+
+def raids(r):
+    """[the ``Raid`` of each placed rocket that Ratchet is near enough to at the start]; the others wait for him."""
+    found = []
+    for k, thing in enumerate(r.objects(435) if r.number == 8 else []):
+        shuttle = next((other for other in r.objects(424) if other['group'] == thing['group']), None)
+        if shuttle:
+            found.append(spawned.shared(r.level, f'raid {k}', lambda thing=thing, shuttle=shuttle: Raid(r, thing, shuttle)))
+    return found
+
+
+def shooting(r, _moving=None):
+    found = [group for own in rockets(r) for group in (Flying(own), spawned.Flashes(own, spawned.Flashes.sized(3.0, 2.0, 9.0)), spawned.Shards(own))]
+    raided = raids(r)
+    if raided:
+        found.append(Placed(r, r.objects(435), raided))
+    for raid in raided:
+        found += [Pieces(raid, number) for number in (782, 783)]
+        found += [group for blast in raid.blasts for group in (spawned.Flashes(blast, blast.balls), spawned.Shards(blast))]
+    return found
+
+
+MAKERS = (bombing, shooting)

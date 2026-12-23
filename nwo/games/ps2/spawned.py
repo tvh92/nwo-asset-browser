@@ -1305,7 +1305,7 @@ def drips(r):
 
 def replaced(level):
     """The classes of placed objects that a group here draws instead, where it takes them."""
-    return frozenset({8: Gunship.LINKS, 11: (1264,)}.get(level.number, ()) if liquids.supported(level) else ())
+    return frozenset({8: (*Gunship.LINKS, 435), 11: (1264,)}.get(level.number, ()) if liquids.supported(level) else ())
 
 
 MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,

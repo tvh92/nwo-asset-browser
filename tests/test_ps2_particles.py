@@ -289,6 +289,27 @@ class DiscTests(unittest.TestCase):
             fire.tick(engine, [0])
         self.assertEqual({kind: sum(map(len, rows)) for kind, rows in engine.new.items()}, {4: 8 * 65, 59: 2 * 64, 11: 10, 8: 5, 15: 40})
 
+    def test_the_rockets_of_batalia(self):
+        level = self.level(8)
+        reader = glows.Reader(level, lambda _number: 'a')
+        rockets, = attacks.rockets(reader)
+        found = {(lane, number): (tick - since, places) for tick in range(0, 3000, 100) for lane, number, since, places, _turns in rockets.flights(tick)}
+        self.assertEqual({lane for lane, _number in found}, {0, 1, 2, 3})
+        for (lane, number), (began, places) in found.items():
+            before = found[lane, number - 1][0] if number else 0
+            self.assertTrue(299 <= began - before <= 600)
+            self.assertLess(np.abs(np.linalg.norm(np.diff(places, axis=0), axis=1) - 1 / 3).max(), 1e-6)
+            self.assertTrue((places[-1] < 5).any() or (places[-1] > 500).any() or len(places) == rockets.MOST)
+        raid, = attacks.raids(reader)
+        self.assertEqual(raid.end, 123)                              # as in the running level, and the places at two ticks
+        for tick, place in ((15, (175.56, 159.54, 48.75)), (105, (173.1, 195.32, 39.26))):
+            self.assertLess(np.linalg.norm(raid.rocket(tick)[3] - place), 0.6)
+        self.assertIsNone(raid.rocket(130))
+        groups, _notes = spawned.made(level, reader)
+        pieces = [group for group in groups if group.number in (782, 783)]
+        for clock, count in ((1.0, 0), (2.2, 30), (5.0, 0)):
+            self.assertEqual(sum((group.at(clock, np.zeros(3))[1] > 0).sum() for group in pieces), count)
+
     def test_the_ceilings_of_novalis_crumble_where_one_stands(self):
         rubble, = attacks.rubble(glows.Reader(self.level(1), lambda _number: 'a'))
         boxes, place = rubble.vents[3]
@@ -333,7 +354,7 @@ class DiscTests(unittest.TestCase):
         self.assertEqual(lights.drawn(self.level(6)), lights.MADE[6])
 
     def test_the_lights_of_the_levels(self):
-        for number, kinds in ((0, []), (1, ['Flicker']), (6, ['Flicker'] * 4), (10, ['Runner'] * 2), (15, ['Shocks', 'Flashes', 'Flashes']), (17, ['Shocks'])):
+        for number, kinds in ((0, []), (1, ['Flicker']), (8, ['Flashes'] * 6), (6, ['Flicker'] * 4), (10, ['Runner'] * 2), (15, ['Shocks', 'Flashes', 'Flashes']), (17, ['Shocks'])):
             with self.subTest(level=number):
                 made = lights.made(self.level(number))
                 self.assertEqual([type(source).__name__ for effect in made for source in effect.sources], kinds)
