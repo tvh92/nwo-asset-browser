@@ -638,6 +638,72 @@ class Rain:
                     runs=[], particles=particles)
 
 
+# -- puffs -------------------------------------------------------------------------------------------------
+
+PUFF_GROWTH, PUFF_FADE = 840 / 210000, 14        # how much a puff grows a tick; the ticks it fades over
+
+
+class Puffs:
+    """Puffs of smoke that rise from a few places. ``settings``: ``texture``, ``speed``: units a second, and ``places``: [(x, y, z,
+    the height a puff stops at)]."""
+
+    weather = True   # drawn with the particles
+
+    def __init__(self, settings, seed=1):
+        self.random, self.texture, self.speed = np.random.default_rng(seed), settings['texture'], settings['speed']
+        self.places = np.array(settings['places'], np.float64)
+        self.puffs = {name: np.zeros((0, 3) if name in ('position', 'speed') else 0) for name in
+                      ('position', 'speed', 'top', 'size', 'grown', 'life', 'alpha', 'turn', 'sway', 'sway_step', 'sway_size')}
+
+    def _more(self):
+        random = self.random
+        made = self.places[random.integers(0, 2, len(self.places)) == 0]   # each place has one every other tick
+        count, draw = len(made), lambda low, high: random.uniform(low, high, len(made))
+        speed = np.zeros((count, 3))
+        speed[:, 2] = draw(0.75, 1.5) * self.speed * TICK
+        new = dict(position=made[:, :3], speed=speed, top=made[:, 3], size=np.full(count, 5250 / 210000), life=random.integers(70, 141, count),
+                   grown=draw(0.06, 0.12) * draw(0.75, 1.25), alpha=np.full(count, 0x88), turn=random.integers(-10, 11, count) / 256 + 0.5,
+                   sway=draw(-math.pi, math.pi), sway_step=draw(1.7453293, 6.981317) * TICK, sway_size=draw(0.5, 1.4) * TICK)
+        self.puffs = {name: np.concatenate([old, new[name]]) for name, old in self.puffs.items()}
+
+    def tick(self, forward):
+        self._more()
+        p = self.puffs
+        p['life'] = p['life'] - 1
+        p = {name: value[p['life'] > 0] for name, value in p.items()}
+        high = p['position'][:, 2]
+        above = high > p['top']
+        p['speed'][above, 2] = 0
+        ending = above | (p['top'] < high + 52 * TICK) & (self.random.integers(0, 20, len(high)) == 0)
+        p['life'] = np.where(ending, np.minimum(p['life'], PUFF_FADE - 2), p['life'])
+        p['alpha'] = np.where(p['life'] < PUFF_FADE, p['alpha'] * p['life'] // PUFF_FADE, p['alpha'])
+        p['size'] = np.minimum(p['size'] + PUFF_GROWTH, p['grown'])
+        p['speed'][:, :2] *= 0.97
+        p['position'] = p['position'] + p['speed']
+        p['speed'][:, 2] += np.clip(1.3 * TICK - p['speed'][:, 2], -5 * TICK * TICK, 5 * TICK * TICK)
+        p['sway'] = p['sway'] + p['sway_step']
+        flat = np.hypot(forward[0], forward[1]) or 1.0                     # they sway across the picture
+        away = np.sin(p['sway']) * p['sway_size']
+        p['position'][:, 0] -= forward[1] / flat * away
+        p['position'][:, 1] += forward[0] / flat * away
+        self.puffs = p
+
+    def step(self, ticks, _eye, forward):
+        for _ in range(ticks):
+            self.tick(forward)
+
+    def frame(self, _eye, _forward):
+        p, count = self.puffs, len(self.puffs['life'])
+        full = lambda value, kind=np.float32: np.full(count, value, kind)
+        colour = np.full((count, 4), 0xA0, np.uint8)
+        colour[:, 3] = p['alpha']
+        place = p['position'][:, _ORDER].astype(np.float32)
+        particles = dict(kind=full(0, np.uint8), texture=full(self.texture, np.uint8), blend=full(0x44, np.uint8), colour=colour,
+                         turn=p['turn'].astype(np.float32), near=full(1.0), far=full(128.0), size=p['size'].astype(np.float32),
+                         colour_end=np.zeros((count, 4), np.uint8), position=place, width=full(0), end=place, width_end=full(0))
+        return dict(surface(np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 4), np.uint8), []), particles=particles)
+
+
 SURFACES = (('ocean', Ocean), ('seas', Seas), ('strips', Strips), ('sheets', Sheets), ('reservoirs', Reservoirs))
 
 
@@ -647,6 +713,8 @@ def made(settings, level=None):
     found = [kind(settings[name]) for name, kind in SURFACES if settings.get(name)]
     if settings.get('water') and any(t['mask'] for t in settings['water']['tiles']):
         found.append(Water(settings['water']))
+    if settings.get('puffs'):
+        found.append(Puffs(settings['puffs']))
     if settings.get('rain'):
         collision = None
         if level is not None:

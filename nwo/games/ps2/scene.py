@@ -312,7 +312,7 @@ class _Loader:
         from nwo.games.ps2 import runtime
         self.liquid = sum(len(m.frame((0, 0, 1000), (1, 0, 0))['positions']) // 3 for m in made)
         self.rain = any(isinstance(m, effects.Rain) for m in made)
-        if self.rain:
+        if any(getattr(m, 'weather', False) for m in made):
             self.out.put(('effects', ('particle_textures', runtime.particle_pictures(self.world.level))))
         self.out.put(('effects', ('made', made, pictures)))
 

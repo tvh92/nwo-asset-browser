@@ -23,7 +23,7 @@ from nwo.games.ps2 import effects, gs, world
 
 # {level: the CRC-32 of its program} on the disc of Ratchet & Clank (USA), SCUS-971.99.
 BUILDS = {1: 0x52C1916A, 2: 0x80E4B768, 3: 0xA432B0B6, 5: 0xFC6103B6, 7: 0x481229D5, 8: 0x15FBA582, 9: 0xD32291F2,
-          11: 0xEC566235, 12: 0x4DD2876F, 13: 0x6BF0BEB8, 14: 0x07362F9E, 16: 0x9D461233}
+          11: 0xEC566235, 12: 0x4DD2876F, 13: 0x6BF0BEB8, 14: 0x07362F9E, 15: 0xEA528C7A, 16: 0x9D461233}
 EFFECT_TABLE, EFFECT_BANK = 0x58, 0x68   # core index: the effect textures and where their pictures start in the core
 PARTICLE_LISTS, HEIGHT_MAP = 0x6C, 0xA4  # core index: the pictures each kind of particle takes; the height map for the weather
 PVARS, PVAR_DATA, PVAR_INDEX = 0x54, 0x58, 0x58          # the gameplay file's object settings, and which of them an object has
@@ -514,12 +514,23 @@ def rain(level, placed):
                 streaks=particle_textures(level, STREAK, 2), splashes=particle_textures(level, SPLASH, 10))
 
 
+PUFFS, PUFF, PUFF_SPEED = 1425, 0x22, 0x162198   # l15/mobys/puff_emitter.c: its class, its kind of particle, where their speed is
+
+
+def puffs(program, placed):
+    """``effects.Puffs``'s settings of the fifteenth level, or None."""
+    places = [(*thing['position'], struct.unpack_from('<f', thing['settings'])[0]) for thing in placed if thing['number'] == PUFFS]
+    if program.level.number != 15 or not places:
+        return None
+    return dict(places=places, speed=program.words(PUFF_SPEED, 'f')[0], texture=particle_textures(program.level, PUFF, 1)[0])
+
+
 # -- a level -----------------------------------------------------------------------------------------------
 
-# {level: the drawing functions of what ``settings`` gives besides pools and rain}: a recording leaves them out.
+# {level: the functions that draw, or make the particles of, what ``settings`` gives besides pools and rain}: a recording leaves them out.
 DRAWN = {1: (0x2F60F8, 0x2F6150, 0x2FEB28, 0x309BF8), 2: (0x2EA048,), 3: (0x2DC990,), 5: (0x316070,), 7: (0x2F8038, 0x30D420),
          8: (0x2DA0D0, 0x2F0DC8, 0x309030), 9: (0x2EF750,), 11: (0x30A908, 0x31DB50, 0x31E930), 12: (0x2ECAC0, 0x30BE68),
-         14: (0x303350,), 16: (0x2DE3C0,)}
+         14: (0x303350,), 15: (0x2EB928,), 16: (0x2DE3C0,)}
 
 
 def drawn(level):
@@ -540,4 +551,5 @@ def settings(level, sun):
     placed = objects(gameplay)
     return dict(water=pools(program, placed, pictures, sun), rain=rain(level, placed), strips=strips(program, pictures),
                 sheets=sheets(program, pictures), reservoirs=reservoirs(program, placed, pictures),
-                ocean=ocean(program, placed, pictures), seas=seas(program, gameplay, placed, pictures)), pictures.named
+                ocean=ocean(program, placed, pictures), seas=seas(program, gameplay, placed, pictures),
+                puffs=puffs(program, placed)), pictures.named

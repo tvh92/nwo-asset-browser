@@ -233,6 +233,21 @@ class RainTests(unittest.TestCase):
         self.assertEqual((particles['texture'].tolist(), particles['blend'].tolist()), ([2], [0x48]))
 
 
+class PuffTests(unittest.TestCase):
+    def test_puffs_rise_and_go(self):
+        smoke = effects.Puffs(dict(texture=34, speed=6.0, places=[(10.0, 20.0, 5.0, 8.0), (50.0, 20.0, 5.0, -1.0)]))
+        smoke.step(300, None, (1.0, 0.0, 0.0))
+        p = smoke.puffs
+        rising = p['position'][:, 0] < 30
+        self.assertTrue(20 < rising.sum() < 80 and 2 < (~rising).sum() < 12)   # those already above their height go at once
+        self.assertGreater(p['position'][rising, 2].max(), 7.5)
+        self.assertLess(p['position'][:, 2].max(), 8.5)
+        self.assertLessEqual(p['size'].max(), 0.15)
+        particles = smoke.frame(None, None)['particles']
+        self.assertEqual(len(particles['kind']), len(p['life']))
+        self.assertEqual(particles['texture'].max(), 34)
+
+
 class ViewerTests(unittest.TestCase):
     def view(self):
         view = types.SimpleNamespace(now=0.0, _hidden_zones=set(), _eye=(3.0, -7.0, 9.0), _yaw=0.0, _pitch=0.0)
@@ -298,7 +313,7 @@ class DiscTests(unittest.TestCase):
                 self.assertAlmostEqual(tiles[0]['position'][2], height, places=2)
 
     def test_the_liquids_of_the_other_levels(self):
-        for number, kinds in ((2, ['Seas']), (3, ['Seas']), (5, ['Seas', 'Water']), (7, ['Seas', 'Water']), (9, ['Seas']), (14, ['Seas', 'Rain']), (11, ['Ocean', 'Sheets', 'Water']), (12, ['Sheets', 'Reservoirs', 'Water']), (16, ['Ocean'])):
+        for number, kinds in ((2, ['Seas']), (3, ['Seas']), (5, ['Seas', 'Water']), (7, ['Seas', 'Water']), (9, ['Seas']), (14, ['Seas', 'Rain']), (15, ['Puffs']), (11, ['Ocean', 'Sheets', 'Water']), (12, ['Sheets', 'Reservoirs', 'Water']), (16, ['Ocean'])):
             _level, settings, pictures = self.settings(number)
             made = effects.made(settings)
             self.assertEqual([type(m).__name__ for m in made], kinds)

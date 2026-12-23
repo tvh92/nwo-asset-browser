@@ -406,7 +406,8 @@ class Program:
 
     def own_effects(self):
         """What ``effects`` needs to know of this level's pools and rain, {'water': ..., 'rain': ...}, None for one it has not.
-        Runs a few ticks; from then on the program leaves these effects out."""
+        Runs a few ticks; from then on the program leaves these effects out,
+        and those that ``liquids`` reads from the disc."""
         machine, calls = self.ee, {}
 
         def noted(name, native):
