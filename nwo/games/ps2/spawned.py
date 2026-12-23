@@ -380,6 +380,7 @@ class Tankers(Group):
 
     def __init__(self, r, makers):
         self.ways = [path(r.gameplay, struct.unpack_from('<i', maker['settings'], 0xEC)[0]) for maker in makers]
+        self.clock = self.found = None
         self.step, self.behind, self.apart = (float(v) for v in r.array(0x162320, '<f4', 3))
         super().__init__(1265, self.at(0.0, None)[0], makers)
 
@@ -398,6 +399,8 @@ class Tankers(Group):
         return self._pose(self.ways[tanker], int(gone) % len(self.ways[tanker]), gone % 1.0)
 
     def at(self, clock, _eye):
+        if self.clock == clock:
+            return self.found
         found = []
         for k, way in enumerate(self.ways):
             place, turn = self.front(k, clock)
@@ -415,7 +418,8 @@ class Tankers(Group):
                 sized = holder.copy()
                 sized[:3] *= self.SIZE
                 found.append(sized)
-        return np.stack(found), np.ones(len(found))
+        self.clock, self.found = clock, (np.stack(found), np.ones(len(found)))
+        return self.found
 
 
 class Fronts(Group):
@@ -431,6 +435,60 @@ class Fronts(Group):
         found = np.stack([matrix(*self.parts.front(k, clock)) for k in range(len(self.sizes))])
         found[:, :3] *= np.array(self.sizes)[:, None, None]
         return found, np.ones(len(found))
+
+
+class Drips(Group):
+    """l11/mobys/oil_tanker_link.c, bubble.c: what the tankers' parts lose, which falls and dissolves in the sea. The game lets only
+    parts in view drip; here the nearest to the camera go first, up to ``MOST`` drips at a time."""
+
+    moves = True
+    TICKS, MOST, BEHIND = 60.0, 64, 6
+
+    def __init__(self, r, parts, sea, seed=1):
+        self.random, self.parts, self.sea, self.clock, self.last = np.random.default_rng(seed), parts, sea, None, None
+        self.odds, self.offset = int(r.array(0x162340, '<i4', 1)[0]), np.array(r.array(0x162350, '<f4', 3), np.float64)
+        self.least, self.most, self.scatter = (float(v) for v in r.array(0x162360, '<f4', 3))
+        self.falls, self.sinks, self.slows, self.enters = (float(v) for v in r.array(0x162400, '<f4', 4))
+        self.places, self.going, self.turns = (np.zeros((self.MOST, 3)) for _ in range(3))
+        self.sizes, self.wet = np.zeros(self.MOST), np.zeros(self.MOST, bool)      # a size of 0 is a free one
+        super().__init__(1524, self._matrices())
+
+    def _matrices(self):
+        return world.euler_columns(self.places, self.turns, self.sizes)[:, :, :3]
+
+    def _tick(self, matrices, moved, eye):
+        second = self.TICKS
+        self.going[:, 2] -= np.where(self.wet, self.sinks, self.falls) / second ** 2
+        enters = (self.sizes > 0) & ~self.wet & (self.places[:, 2] < self.sea)
+        self.going[enters] *= self.enters
+        self.sizes = np.where(self.wet, np.maximum(self.sizes - 1 / second, 0.0), self.sizes)
+        self.wet |= enters
+        self.places += self.going
+        pace = np.linalg.norm(self.going[:, :2], axis=1)
+        self.going[:, :2] *= (np.maximum(pace - self.slows / second ** 2, 0.0) / np.maximum(pace, 1e-9))[:, None]
+        drips = np.flatnonzero(self.random.integers(0, self.odds, len(matrices)) == 0)
+        if eye is not None:
+            drips = drips[np.argsort(np.linalg.norm(matrices[drips, 3] - eye, axis=1))]
+        free = np.flatnonzero(self.sizes <= 0)[:len(drips)]
+        for k, part in zip(free, drips):
+            around, over = self.random.uniform(-math.pi, math.pi, 2)
+            way = np.array([math.cos(around) * math.sin(over), math.sin(around) * math.sin(over), math.cos(over)])
+            self.places[k] = matrices[part, 3] + self.offset @ unit(matrices[part, :3])
+            self.going[k] = moved[part] + way * self.random.uniform(0.0, self.scatter / second) - (0, 0, 2 / second)
+            self.turns[k] = self.random.uniform(-math.pi, math.pi), 0.0, self.random.uniform(-math.pi, math.pi)
+            self.sizes[k], self.wet[k] = self.random.uniform(self.least, self.most), False
+
+    def at(self, clock, eye):
+        if self.clock is None or not 0 <= clock - self.clock <= self.BEHIND / self.TICKS:
+            self.clock, self.last = clock, None
+        ticks = int((clock - self.clock) * self.TICKS + 1e-6)
+        if ticks or self.last is None:
+            matrices = self.parts.at(clock, eye)[0]
+            moved = np.zeros((len(matrices), 3)) if self.last is None else (matrices[:, 3] - self.last) / ticks
+            for _ in range(ticks):
+                self._tick(matrices, moved, eye)
+            self.last, self.clock = matrices[:, 3].copy(), self.clock + ticks / self.TICKS
+        return self._matrices(), np.ones(self.MOST)
 
 
 class Gunship:
@@ -690,7 +748,8 @@ def tankers(r):
     if not things:
         return []
     parts = Tankers(r, things)
-    return [parts, Fronts(parts, things)]
+    sea = liquids.ocean(r.program, r.placed, r.picture)
+    return [parts, Fronts(parts, things), *([Drips(r, parts, sea['level'])] if sea else [])]
 
 
 def replaced(level):

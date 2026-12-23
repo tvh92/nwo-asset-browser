@@ -112,6 +112,12 @@ class DiscTests(unittest.TestCase):
         gap = np.linalg.norm(fronts.at(1.0, EYE)[0][:, 3] - before[::8], axis=1)
         self.assertLess(gap.max(), 12)                       # the first part hangs behind its front
         self.assertEqual(spawned.replaced(level(11)), {1264})
+        drips = found[1524]
+        for tick in range(120):
+            drips.at(tick / 60, EYE)
+        shown = drips.sizes > 0
+        self.assertTrue((drips.places[shown & drips.wet, 2] < drips.sea).all())
+        self.assertGreater((shown & ~drips.wet).sum(), 5)
 
     def test_the_butterflies_of_eudora_stay_with_their_swarm(self):
         swarm = self.groups(4)[85]
