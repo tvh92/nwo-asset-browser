@@ -109,6 +109,8 @@ The level modules call the bloom with 0x80 as that test; the global named after 
 
 **Glow** in the level viewer's lighting options and **Visual effects** in the model view turn it on, and keep the choice for PS2 apart from the PSP's; thumbnails have none.
 
+**The PSP's glow agrees with a recording of the PS5 release**, which is the PSP version (its volcanoes have the PSP's red lava streams, the PS2's are orange). In level 10 the lava floor is one flat red with the dark spots of its texture gone, and the lava wall sheds light on the rocks before it, as in the viewer; without the glow the spots show. It says nothing about the PS2's.
+
 Secret Agent Clank on PSP marks its pixels in the same way but has a bloom of its own, which is not decoded: its glow is drawn with Size Matters' numbers.
 
 In the model view, vertex colours are drawn on blended, unlit and glowing materials only. The light, and the light background, are the viewer's: what a material adds shows less than in the game. Scrolling textures stand still (the level viewer scrolls them). The PS2 levels store no normals; they are derived from the triangles.
