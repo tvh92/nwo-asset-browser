@@ -27,14 +27,14 @@ RIG_TO_WORLD = ((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0))
 # in an entry (tint palette, screen timeline, puddle and RockBlend sources) are only sampled on the CPU.
 GL_TEXTURE_ROLES = ("_water_height_a", "_water_height_b", "_water_foam_a", "_water_foam_b", "_c", "_g", "_n", "_pick", "_h", "_sequence", "_tint_detail", "_bng_detail", "_vehicle_p2",
                     "_glow_parallax", "_puddle_atlas", "_parallax_height", "_cma", "_reticle",
-                    "_window_mask", "_window_n1", "_window_n2", "_window_c", "_window_g")
+                    "_window_mask", "_window_n1", "_window_n2", "_window_c", "_window_g", "_second")
 
 
 # GL_TEXTURE_ROLES sampled as ordinary surface textures by UV. Palettes and sequences (_pick,
 # _vehicle_p2, _sequence) are lookup tables, and the puddle atlas is sampled through fract(), so those
 # keep their top mip only.
 MIPMAP_ROLES = frozenset(("_water_height_a", "_water_height_b", "_water_foam_a", "_water_foam_b", "_c", "_g", "_n", "_h", "_tint_detail", "_bng_detail", "_glow_parallax",
-                          "_parallax_height", "_cma", "_window_mask", "_window_n1", "_window_n2", "_window_c", "_window_g"))
+                          "_parallax_height", "_cma", "_window_mask", "_window_n1", "_window_n2", "_window_c", "_window_g", "_second"))
 
 
 def _mat3_mul(a, b):

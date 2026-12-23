@@ -13,7 +13,8 @@ from unittest import mock
 import numpy as np
 
 from nwo import games
-from nwo.games.ps2 import static, world
+from nwo.games.ps2 import disc, level, scene, scenery, static, world
+from nwo.levels import level_motion, sway, vertex_lit
 
 ISOS = {game: os.environ.get(f'{game.upper()}_ISO', '') for game in ('rac1', 'rac2', 'rac3', 'rac4')}
 
@@ -57,6 +58,144 @@ class LightTests(unittest.TestCase):
             self.assertIsNone(static._later_normals(bytes(data), 'rac2')[1]['flat'])
             data[0x3C] = 0x10
             self.assertEqual(static._later_normals(bytes(data), 'rac2')[1]['flat'], (9, 8, 7, 6))
+
+
+def terrain_block(strip=(0, 1, 2, 3)):
+    """A block of one fragment: three vertices, and a fourth the finest detail adds on the first one's position."""
+    def vif(command, count, *chunks):
+        data = b''.join(chunks)
+        return struct.pack('<I', command << 24 | count << 16) + data + bytes(-len(data) % 4)
+    counts = [3, 0, 0, 0, 0, 1] + [0] * 14
+    common = (vif(world.V4_16, 5, struct.pack('<20H', *counts)) + vif(world.V4_32, 5, bytes(80)) + vif(world.STROW, 0, bytes(16))
+              + vif(world.V4_16, 3, *(struct.pack('<4h', 0, 0, 0, 2 * i) for i in range(3)))
+              + vif(world.STROW, 0, struct.pack('<4i', 1024, 0, 0, 0))
+              + vif(world.V3_16, 3, struct.pack('<9h', 0, 0, 0, 1024, 0, 0, 0, 1024, 0)))
+    common += bytes(-len(common) % 16)
+    fine = (vif(world.V4_8, 2, struct.pack('<8b', len(strip) - 128, 0, 0, 0, 0, 0, 0, 0)) + vif(world.V4_8, 1, bytes(strip))
+            + vif(world.V4_16, 1, struct.pack('<4h', 4096, 0, 0, 0)))
+    end = len(common) + len(fine)
+    header = bytearray(64)
+    struct.pack_into('<I', header, 0x10, 64)
+    struct.pack_into('<5H', header, 0x16, 0, len(common), len(common), 0, end)
+    header[0x22], header[0x28], header[0x3C] = len(common) // 16, 1, 3
+    struct.pack_into('<H', header, 0x30, end)
+    return struct.pack('<2I', 16, 1) + bytes(8) + bytes(header) + common + fine + bytes(16 + 3 * 8)
+
+
+class TerrainTests(unittest.TestCase):
+    def test_the_finest_detail_may_add_vertices_without_a_position(self):
+        part, notes = world.terrain(terrain_block(), one_light(), 'rac3')
+        self.assertEqual(notes, [])
+        self.assertEqual(part['faces'][0].tolist(), [[0, 1, 2], [1, 2, 3]])
+        self.assertEqual(part['positions'][3].tolist(), part['positions'][0].tolist())
+        self.assertEqual(part['uvs'][3].tolist(), [1, 0])
+
+    def test_a_strip_that_names_no_vertex_leaves_its_fragment_out(self):
+        part, notes = world.terrain(terrain_block((0, 1, 2, 4)), one_light(), 'rac3')
+        self.assertIsNone(part)
+        self.assertIn('names no vertex', notes[0])
+
+
+def setup(alpha, fix=0x80):
+    return bytes(64) + struct.pack('<IIIi', alpha, fix, static.ALPHA_1, 0)
+
+
+class LayerTests(unittest.TestCase):
+    def second(self, flags, body, game, size=1, alpha=0x58):
+        entry = bytearray(16)
+        entry[4], entry[11], entry[14], entry[15] = 1, 1, flags, size
+        data = bytes(16) + struct.pack('<4i4I4I', 80, 0, 0, 0, 255, 128, 0, 128, 1, 1, 0, 0) + body
+        (layer,), vectors = static._second(data, 0, entry, 2, bytes(80) + setup(alpha), game)
+        return layer, vectors[:2]
+
+    def test_blending(self):
+        self.assertEqual(static._blended(setup(0x58)), (1, 1.0, True))
+        self.assertEqual(static._blended(setup(0x68, 0x40)), (1, 0.5, False))
+        self.assertEqual(static._blended(setup(0xA8)), (0, 1.0, False))
+        self.assertEqual(static._blended(setup(0x20)), (0, 1.0, False))
+        self.assertRaises(ValueError, static._blended, setup(0x44))
+
+    def test_a_reflection_keeps_a_packed_normal_a_vertex(self):
+        up, side = 511 << 22, (-1024 & 0x7FF) << 11   # the games' +Z and -Y
+        for game, flags, kind in (('rac2', 1, static.NORMAL), ('rac3', 10, static.EYE), ('rac4', 10, static.EYE)):
+            layer, vectors = self.second(flags, struct.pack('<4I', up, side, 0, 0), game)
+            self.assertEqual(layer, static.Layer(1, kind, (255, 128, 0), 1, 1.0, True, 0, 0))
+            self.assertEqual(vectors.tolist(), [[0, 1, 0], [-1, 0, 0]])
+
+    def test_a_sphere_map_keeps_its_normals_axis_by_axis(self):
+        layer, vectors = self.second(4, bytes(16) + bytes((0, 127, 0, 0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 0, 0)), 'rac3')
+        self.assertEqual((layer.kind, vectors.tolist()), (static.SPHERE, [[0, 1, 0], [0, 0, 1]]))
+
+    def test_stored_coordinates_name_the_matrix_that_moves_them(self):
+        for game, flags in (('rac2', 4), ('rac3', 16)):
+            layer, vectors = self.second(flags, struct.pack('<8h', 4096, -2048, 0, 8192, 0, 0, 0, 0), game)
+            self.assertEqual((layer.kind, layer.slide), (static.STORED, 1))
+            self.assertEqual(vectors.tolist(), [[1, -0.5, 0], [0, 2, 0]])
+
+    def test_a_packet_without_a_second_pass_may_move_its_own_texture(self):
+        entry = bytearray(16)
+        entry[4] = 1
+        for game, flags, matrix in (('rac2', 6, 1), ('rac4', 33, 2), ('rac2', 8, 0), ('rac4', 8, 0)):
+            entry[14] = flags
+            found = static._second(bytes(16), 0, entry, 0, b'', game)
+            self.assertEqual(found and found[0][0].own_slide, matrix or None)
+
+    def test_a_layer_gets_a_material_of_its_own_and_a_still_matrix_none(self):
+        shine, still = static.Layer(1, static.EYE, (255, 0, 0), 1, 1.0, True, 0, 0), static.Layer(None, 0, (128,) * 3, 1, 0.0, False, 0, 2)
+        corners, up = np.array([[0.0, 0, 0], [0, 0, 1], [1, 0, 0]]), np.tile([0.0, 1, 0], (3, 1))
+        part = dict(positions=corners, normals=up, uvs=np.zeros((3, 2)), layered=dict(vectors=up, faces={
+            (0, None): [(0, 1, 2)], (0, shine): [(0, 1, 2)], (0, still): [(0, 1, 2)]}))
+        shape, layers = scene.layered(part, lambda slot: dict(path=f'materials/{slot}', name=str(slot)), {1: (1, 0)})
+        self.assertEqual([m['path'] for m in shape['materials']], ['materials/0', *layers])
+        self.assertEqual(shape['batches'][0][2], 2)
+        self.assertEqual(list(layers.values()), [(0, shine)])
+        self.assertEqual(len(shape['raw_vectors']), 9)
+        moving = scene.layered(part, lambda slot: dict(path=f'materials/{slot}', name=str(slot)), {2: (1, 0)})[1]
+        self.assertEqual([layer.own_slide for _slot, layer in moving.values()], [0, 2])
+
+    def test_a_slide_ends_where_it_started_when_the_clock_starts_again(self):
+        slide = scenery.slide((0.2, -0.04))
+        self.assertEqual(slide(0), (0, 0))
+        self.assertAlmostEqual(slide(1)[0], 0.2, 3)
+        self.assertAlmostEqual(slide(1)[1], 0.96, 3)
+        self.assertLess(max(min(v, 1 - v) for v in slide(scenery.PERIOD - 1e-6)), 1e-6)
+
+
+class SwayTests(unittest.TestCase):
+    def test_a_class_names_its_mode(self):
+        data = bytearray(0x40)
+        for kind, game, at in (('shrub', 'rac1', 0x14), ('shrub', 'rac4', 0x14), ('tie', 'rac1', 0x24), ('tie', 'rac3', 0x3C)):
+            for flags, mode in ((0x11, 0), (2, 1), (4, 2), (6, 0)):
+                struct.pack_into('<H', data, at, flags)
+                self.assertEqual(scenery.sway_mode(kind, bytes(data), game), mode)
+            struct.pack_into('<H', data, at, 0)
+
+    def test_an_instance_carries_its_mode_and_phase(self):
+        self.assertEqual(sway.code(0, 77), 1)
+        self.assertEqual(scenery.sway_codes('shrub', 'rac2', 2, [0, 1, 9]), [1025, 1089, 1089])
+        self.assertEqual(scenery.sway_codes('tie', 'rac1', 1, [0, 1, 2]), [513, 513, 514])
+        self.assertEqual(scenery.sway_codes('tie', 'rac3', 1, [0, 1, 2]), [513] * 3)
+
+    def test_the_wind_repeats_when_the_clock_starts_again(self):
+        for serial, rate in (('SCUS_971.99', 60), ('SCES_516.07', 50)):
+            self.assertEqual(scenery.frame_rate(serial), rate)
+            self.assertEqual(scenery.PERIOD * rate % sway.PHASES, 0)
+
+    def test_only_a_swaying_model_asks_for_the_clock(self):
+        view = mock.Mock(world=dict(sway=dict(rate=60, models={'a'})))
+        view.game_time.return_value = 2.0
+        sway.bind(view, dict(uSway=5), dict(path='b'))
+        view.game_time.assert_not_called()
+        view._shading.glUniform1i.assert_called_with(5, -1)
+        sway.bind(view, dict(uSway=5), dict(path='a'))
+        view._shading.glUniform1i.assert_called_with(5, 120)
+        self.assertFalse(sway.sways(mock.Mock(world=None), dict(path='a')))
+
+    def test_drawing_and_picking_sway_alike(self):
+        for shader in (vertex_lit.SCENERY_VERTEX, level_motion.PICK_VERTEX):
+            self.assertEqual(shader.count(sway.VERTEX), 1)
+            self.assertEqual(shader.count('swayed('), 2)
+        self.assertNotIn('swayed', vertex_lit.VERTEX)   # Size Matters draws with this one
 
 
 class PlacementTests(unittest.TestCase):
@@ -118,6 +257,23 @@ class DiscTests(unittest.TestCase):
 
     def test_deadlocked(self):
         self.check('rac4')
+
+    def test_what_ties_add_to_their_first_pass(self):
+        for game, number, kinds, slides in (('rac2', 10, {static.NORMAL}, {}), ('rac2', 9, {0, static.NORMAL}, {1: 0.2}),
+                                            ('rac3', 1, {static.EYE, static.SPHERE}, {}), ('rac3', 8, {static.STORED}, {1: -0.3}),
+                                            ('rac4', 14, {0}, {1: 0.05, 2: -0.05})):
+            if not os.path.isfile(ISOS[game]):
+                continue
+            with self.subTest(game=game, level=number):
+                source, found = level.Level(disc.Disc(ISOS[game]), number), set()
+                for _number, start, _word, _slots in source.classes('tie'):
+                    if start > 0:
+                        parts, notes, _opaque = static.tie(source.block(start), game)
+                        self.assertFalse([note for note in notes if 'does not decode' in note])
+                        found |= {layer.kind for _slot, layer in (parts[0]['layered'] or dict(faces=()))['faces'] if layer}
+                self.assertEqual(found, kinds)
+                speeds = scenery.slides(world.World(source).gameplay, game, number)
+                self.assertEqual({matrix: round(s, 3) for matrix, (s, _t) in speeds.items()}, slides)
 
 
 if __name__ == '__main__':

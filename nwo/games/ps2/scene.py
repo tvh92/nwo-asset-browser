@@ -6,7 +6,8 @@ for a game whose level programs run (``live``), ('effects', ...): what the runni
 browser's own entry of the class (``Ps2Source``), so a picked one opens in the Model tab. Terrain has no entry there.
 
 ``instance_colours`` of a model's geometry holds a colour per instance and vertex as the game lights it (``world``); the
-fourth number of an instance matrix's first row, which no shader reads as part of the matrix, is the instance's number.
+fourth number of an instance matrix's first row, which no shader reads as part of the matrix, is the instance's number, and
+that of its last row says how it sways (``nwo.levels.sway``).
 """
 from __future__ import annotations
 
@@ -18,12 +19,13 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import anim, effects, hooks, level as level_mod, liquids, live, moby, static, world
+from nwo.games.ps2 import anim, effects, hooks, level as level_mod, liquids, live, moby, scenery, static, world
 from nwo.games.ps2.mesh import AXES, oriented
 
 PREFIX = 'levels/'
 EFFECT_ZONES = ('effects', 'particles', 'point_lights', 'mobys_spawned')   # nwo.levels.live_effects.ZONES
 SPAWNED = '#spawned'   # nwo.levels.live_effects.SPAWNED
+LEAN = 0.13            # more than the wind moves a vertex, as a share of the model's size
 LIVES = 512            # created objects of a class whose light is told apart
 SOLID = 0.75   # the games' alpha test: texels from 0x60 on write depth, the others only blend
 WRAP, CLAMP = 1, 3   # a texture's sampler address modes (viewport.GL_ADDRESS)
@@ -132,6 +134,33 @@ def moby_parts(asset, game):
         return chosen, [f'shown in its bind pose: {error}']
 
 
+def layered(part, namer, slides):
+    """(the geometry of a tie whose packets add a ``static.Layer``, {material path: (its slot, the layer)}). Triangles with
+    a layer get a material of their own: the first pass's path, then what the layer adds. ``slides``: the matrices that move."""
+    faces, found = {}, {}
+    for (slot, layer), tris in part['layered']['faces'].items():
+        if layer:
+            layer = layer._replace(slide=layer.slide if layer.slide in slides else 0,
+                                   own_slide=layer.own_slide if layer.own_slide in slides else 0)
+            if layer.slot is None and not layer.own_slide:
+                layer = None   # a matrix nothing moves
+        faces.setdefault((slot, layer), []).extend(tris)
+
+    def named(key):
+        slot, layer = key
+        info = namer(slot)
+        if layer is None:
+            return info
+        second = '' if layer.slot is None else namer(layer.slot)['path'].removeprefix('materials/')
+        path = f'{info["path"]}#{second}:' + ':'.join(map(str, (*layer.colour, *layer[1:2], *layer[3:])))
+        found[path] = slot, layer
+        return dict(path=path, name=info['name'] + '_second')
+    shape = geometry([dict(part, faces=faces)], named)
+    if any(layer.slot is not None for _slot, layer in found.values()):
+        shape['raw_vectors'], shape['static_vector_eligible'] = _packed(part['layered']['vectors']), True   # to the shader
+    return shape, found
+
+
 # -- the loader ------------------------------------------------------------------------------------------
 
 class _Loader:
@@ -140,6 +169,8 @@ class _Loader:
         self.zone_filter, self.started = zone_filter, time.perf_counter()
         self.world = world.World(source.level(number))
         self.game, self.sets = source.game, self.world.sets
+        self.slides = scenery.slides(self.world.gameplay, self.game, number)
+        self.swaying = set()   # paths of the models the wind moves, shared with the viewer's world
         self.models, self.materials, self.cache, self.points = 0, set(), {}, []
         self.liquid, self.rain = 0, False   # triangles of the computed liquids; whether it rains
         self.entries = {}   # (kind, class table row) -> (model entry, the reference of this level's copy)
@@ -168,16 +199,18 @@ class _Loader:
                 found[number] = self.entries[kind, at]
         return found
 
-    def post_materials(self, shape, clamped=None):
-        """The material entries of a geometry that were not posted yet. ``clamped``: {material path: (S, T)}."""
+    def post_materials(self, shape, clamped=None, layers=None):
+        """The material entries of a geometry that were not posted yet. ``clamped``: {material path: (S, T)}; ``layers``:
+        {material path: (the ``static.Layer``, the second texture's path, its (S, T) or None)}."""
         todo = [m for m in shape['materials'] if m['path'] not in self.materials]
         if not todo:
             return
         self.materials.update(m['path'] for m in todo)
-        entries = hooks.material_textures(self.source, todo, self.cache)
+        plain = {m['path']: m['path'].split('#')[0] for m in todo}   # without its layer
+        entries = hooks.material_textures(self.source, [dict(m, path=plain[m['path']]) for m in todo], self.cache)
         found = {}
         for material in todo:
-            entry, info = entries[material['index']], hooks._material(self.source, material['path'])
+            entry, info = entries[material['index']], hooks._material(self.source, plain[material['path']])
             texture = entry.get('_c')
             soft = False
             if texture is not None:
@@ -185,7 +218,16 @@ class _Loader:
                     soft = bool((np.frombuffer(texture['pixels'], np.uint8)[3::4] < SOLID * 255).any())
                 modes = [CLAMP if c else WRAP for c in (clamped or {}).get(material['path'], (False, False))]
                 entry['_c'] = dict(texture, sampler=dict(address=modes))
-            entry['vertex_lit'] = dict(opaque=bool(info['opaque']), soft=soft)
+            entry['vertex_lit'] = flags = dict(opaque=bool(info['opaque']), soft=soft)
+            layer, second, wrap = (layers or {}).get(material['path'], (None, None, None))
+            if layer and layer.own_slide:
+                flags['slide'] = scenery.slide(self.slides[layer.own_slide])
+            if second:
+                modes = [CLAMP if c else WRAP for c in wrap or (False, False)]
+                entry['_second'] = dict(hooks._cached(self.source, self.cache, second), sampler=dict(address=modes))
+                flags['second'] = dict(kind=layer.kind, colour=[c / 128.0 for c in layer.colour], keep=layer.keep,
+                                       amount=layer.amount, masked=layer.masked,
+                                       slide=scenery.slide(self.slides[layer.slide]) if layer.slide else None)
             found[material['path']] = entry
         self.out.put(('materials', found))
         self.cache.clear()   # each material is posted once
@@ -220,20 +262,34 @@ class _Loader:
             try:
                 asset = self.source.asset(row['key'], reference)
                 parts, _notes, opaque = getattr(static, kind)(asset.blob, self.game)
-                namer, part = hooks._namer(self.source, asset.textures, opaque), parts[0]
-                shape, own = geometry(parts, namer), np.flatnonzero(placed.numbers == number)
+                namer, part, layers = hooks._namer(self.source, asset.textures, opaque), parts[0], {}
+                own = np.flatnonzero(placed.numbers == number)
+                if part['layered']:
+                    shape, layers = layered(part, namer, self.slides)
+                else:
+                    shape = geometry(parts, namer)
                 if part['light'] is None:
                     shape['instance_colours'] = np.full((len(own), len(part['positions']), 4), 0x80, np.uint8)
                 else:
                     shape['instance_colours'] = np.stack([world.lit_static(
                         part['light'], placed.columns[i], int(placed.select[i]), placed.colours[i], self.sets) for i in own])
-                instances = groups(world.rows(placed.columns[own]))
+                matrices, mode = world.rows(placed.columns[own]), scenery.sway_mode(kind, asset.blob, self.game)
+                if mode:
+                    matrices[:, 15] = scenery.sway_codes(kind, self.game, mode, own.tolist())
+                    self.swaying.add(row['path'])
+                    low, high = (np.array(corner) for corner in shape['bounds'])
+                    room = LEAN * shape['radius']   # its lowest point may lie below its origin, so not its height
+                    shape.update(radius=shape['radius'] + room, bounds=((low - room).tolist(), (high + room).tolist()))
+                instances = groups(matrices)
             except _ERRORS as error:
                 self.error(row['path'], error)
                 continue
             self.points.append(instances[0][:, 12:15])
             self.out.put(('model', row['path'], shape, False, [(self.zone(name), instances[2])]))
-            self.post_materials(shape, {namer(slot)['path']: wrap for slot, wrap in part['clamps'].items()})
+            clamped = {namer(slot)['path']: wrap for slot, wrap in part['clamps'].items()}
+            clamped.update({path: part['clamps'].get(slot, (False, False)) for path, (slot, _layer) in layers.items()})
+            self.post_materials(shape, clamped, {path: (layer, asset.textures.get(layer.slot), part['clamps'].get(layer.slot))
+                                                 for path, (_slot, layer) in layers.items()})
             self.models += 1
 
     def moby_zones(self, placed):
@@ -405,7 +461,8 @@ class _Loader:
         out, blocks, placed = self.out, self.world.terrain_blocks(), self.world.mobys()
         names = self.moby_zones(placed)
         every = [name for name, _block in blocks] + ['ties', 'shrubs'] + sorted(set(names) | {'mobys'})
-        view = dict(self.world.settings, sky=None)
+        view = dict(self.world.settings, sky=None,
+                    sway=dict(rate=scenery.frame_rate(self.source.disc.identity.serial), models=self.swaying))
         try:
             view['sky'] = self.world.sky()
         except _ERRORS as error:
