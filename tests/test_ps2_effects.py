@@ -1,7 +1,8 @@
-"""The hand-written pools and rain of Ratchet & Clank on built data, and what two levels of the real disc give them.
+"""The hand-written liquids and rain of Ratchet & Clank on built data, and what two levels of the real disc give them.
 
 The real-disc tests read RAC1_ISO and skip without it.
 """
+import math
 import os
 from pathlib import Path
 import struct
@@ -10,7 +11,7 @@ import unittest
 
 import numpy as np
 
-from nwo.games.ps2 import effects
+from nwo.games.ps2 import effects, liquids
 from nwo.levels import live_effects
 
 ISO = os.environ.get('RAC1_ISO', '')
@@ -66,6 +67,20 @@ class WaterTests(unittest.TestCase):
         self.assertTrue((z[:, 0] == 5.0).all())
         self.assertFalse((z[:, 1] == 5.0).all())
 
+    def test_a_tile_can_rise_and_sink(self):
+        water = pools(tile(0, bob=(5.0, 2.0, 0.0, math.pi / 60)))   # half a turn a second
+        turned = lambda: water.surface((0, 0, 20))[0][:, 2].mean()
+        start = turned()
+        water.step(60, None, None)
+        self.assertAlmostEqual(abs(turned() - start), 4.0, places=1)
+
+    def test_the_first_drops_do_not_add_up(self):
+        heights = np.zeros((1, 16, 16))
+        for _ in range(2):
+            effects.stir(heights, 0, 8.0, 8.0, 2.0, 0.2)
+        self.assertAlmostEqual(heights.max(), 0.2)
+        self.assertGreater(np.abs(pools(tile(0, stirred=True)).shown).max(), 0.01)
+
     def test_only_the_shown_parts_are_drawn_in_both_layers(self):
         water = pools(tile(0, mask=0b101), tile(1, 16.0, mask=0))
         made = water.frame(np.array([8.0, 8.0, 20.0]), None)
@@ -73,6 +88,105 @@ class WaterTests(unittest.TestCase):
         self.assertEqual(len(made['positions']), 384)
         self.assertTrue(np.allclose(made['positions'][:, 1], 5.0))   # the viewer's up
         self.assertEqual(made['positions'][:, 0].min(), -8.0)
+
+
+def strip(**values):
+    vertices = np.array([[0, 0, 1, 3], [0, 1, 1, 3], [1, 0, 1, 3], [1, 1, 1, 3]], np.float32)
+    return dict(dict(vertices=vertices, uvs=np.zeros((4, 2)), colour=(1, 2, 3, 0), passes=[('a', 0x3064), ('b', 0x3064)],
+                     moves=[[0.0, 0.01], [0.02, 0.0]], sway=0.0, turn=1, swell=False), **values)
+
+
+class SurfaceTests(unittest.TestCase):
+    def test_strips_follow_each_other(self):
+        self.assertEqual(effects.strips([4, 3]).tolist(), [0, 1, 2, 1, 2, 3, 4, 5, 6])
+
+    def test_two_textures_run_over_a_strip_without_a_seam(self):
+        water = effects.Strips([strip()])
+        water.step(150, None, None)
+        frame = water.frame(None, None)
+        self.assertEqual([r[0] for r in frame['runs']], ['a', 'b'])
+        self.assertTrue(np.allclose(frame['uvs'][:6], (0, 0.5)) and np.allclose(frame['uvs'][6:] % 1, (0, 0)))
+        self.assertTrue(np.allclose(frame['positions'][:, 1], 3))   # the viewer's height: the second one while nothing swells
+
+    def test_a_strip_swells_and_sways(self):
+        water = effects.Strips([strip(swell=True, sway=0.25)])
+        water.step(48, None, None)                                  # a quarter of the 64 ticks past the middle
+        frame = water.frame(None, None)
+        self.assertTrue(np.allclose(frame['positions'][:, 1], 1))
+        self.assertTrue(np.allclose(np.linalg.norm(frame['uvs'][:6] - (0, 0.48), axis=1), 0.25))
+        self.assertTrue(np.allclose(frame['uvs'][:6] - (0, 0.48), -(frame['uvs'][6:] - (0.96, 0))))
+
+    def test_a_pass_of_a_fall_goes_with_the_distance(self):
+        layer = dict(keep=effects.NO_DEPTH, start=(0.0, 0.4), rate=(0.0, 1.0))
+        fall = effects.Sheets([dict(vertices=np.zeros((3, 3)), uvs=np.zeros((3, 2)), colours=np.zeros((3, 4), np.uint8), counts=[3],
+                                    fade=((0, 0, 0), 20.0, 84.0), passes=[dict(layer, texture='a', blend=0x4044, fades=False),
+                                                                         dict(layer, texture='b', blend=0x4068, fades=True)])])
+        fall.step(6, None, None)
+        blends = lambda away: [run[1] for run in fall.frame((away, 0, 0), None)['runs']]
+        self.assertEqual((blends(10), blends(52), blends(90)), ([0x4044, 0x3F68], [0x4044, 0x1F68], [0x4044]))
+        self.assertTrue(np.allclose(fall.frame((0, 0, 0), None)['uvs'], (0, 0.5)))
+
+    def sea(self, **values):
+        triangle = np.array([[0.0, 0, 0], [100, 0, 0], [200, 0, 0]])
+        return effects.Seas([dict(dict(vertices=triangle, uvs=[np.zeros((3, 2))], colours=np.full((3, 4), 128, np.uint8), frames=['a', 'b', 'c'],
+                                       ticks=30, fixed=[1.0], speeds=[0.0], bob=0.0, hides=[], solid=False,
+                                       fog=dict(colour=(1, 2, 3), near=0.0, far=200.0, near_keep=1.0, far_keep=0.0)), **values)])
+
+    def test_a_sea_mixes_two_textures_and_its_fog(self):
+        for fixed in (1.0, 0.25):
+            sea = self.sea(fixed=[fixed])
+            sea.step(40, None, None)                                # a third of the way from the second texture to the third
+            frame = sea.frame((0, 0, 0), (1, 0, 0))
+            self.assertEqual([run[0] for run in frame['runs']], ['b', 'c', None])
+            self.assertEqual({run[3] for run in frame['runs']}, {0 if fixed == 1 else effects.NO_DEPTH})
+            first, second, fog = frame['colours'].reshape(3, 3, 4)[..., 3] / 128
+            behind = (1 - first) * (1 - second) * (1 - fog)
+            self.assertTrue(np.allclose(behind, 1 - fixed, atol=0.01))
+            self.assertTrue(np.allclose(fog, np.array([0, 0.5, 1]) * fixed, atol=0.01))
+            self.assertTrue(np.allclose(second * (1 - fog), np.array([1, 0.5, 0]) * fixed / 3, atol=0.01))
+            self.assertEqual(frame['colours'][6].tolist()[:3], [1, 2, 3])
+
+    def test_a_sea_is_hidden_from_inside_its_boxes(self):
+        sea = self.sea(hides=[np.array([[2.0, 0, 0], [0, 2, 0], [0, 0, 2], [10, 10, 10]])])
+        self.assertEqual(len(sea.frame((11.0, 10.0, 9.0), (1, 0, 0))['positions']), 0)
+        self.assertEqual(len(sea.frame((13.0, 10.0, 10.0), (1, 0, 0))['positions']), 9)
+
+    def test_an_ocean_lies_around_the_camera(self):
+        sea = effects.Ocean(dict(level=10.0, under=5.0, near=(0,) * 4, middle=(9,) * 4, sky=(99,) * 4, inner=(100,) * 4, outer=(0,) * 4, cell=50.0,
+                                 rise=0.0, ahead=600.0, high=64.0, flat='f', waves=[('a', 2.0, (0.0, 0.0)), ('b', 3.0, (0.0, 0.04))]))
+        sea.step(1, (1000.0, 0.0, 20.0), (1.0, 0.0, 0.0))
+        frame = sea.frame((1000.0, 0.0, 20.0), (1.0, 0.0, 0.0))
+        self.assertEqual([(r[0], r[5]) for r in frame['runs']], [('f', 36), ('a', 96), ('b', 96)])
+        self.assertTrue(np.allclose(frame['positions'][36:, 1], 10, atol=0.26))
+        self.assertAlmostEqual(frame['positions'][:36, 2].max(), 1600, places=2)   # 600 ahead
+        self.assertEqual(len(sea.frame((1000.0, 0.0, 4.0), (1.0, 0.0, 0.0))['positions']), 0)
+        self.assertEqual(len(sea.frame((1000.0, 0.0, 90.0), (0.0, 0.0, -1.0))['runs']), 1)   # looked at from high above
+
+
+class SettingsTests(unittest.TestCase):
+    def test_neighbours(self):
+        places = [(0.0, 0.0), (16.0, 0.0), (0.0, 16.0), (16.0, 16.0)]
+        self.assertEqual(liquids._neighbours(places)[0].tolist(), [-1, -1, 2, 1, -1, -1, -1, 3])
+        self.assertEqual(liquids._neighbours(places)[3].tolist(), [1, 2, -1, -1, 0, -1, -1, -1])
+        self.assertEqual(liquids._neighbours(places, slip=True)[3].tolist(), [1, 2, -1, -1, -1, 0, -1, -1])   # as Rilgar's code errs
+
+    def test_another_build_is_refused(self):
+        level = types.SimpleNamespace(game='rac1', number=1, section=lambda _name: bytes(64))
+        self.assertTrue(liquids.supported(level))
+        with self.assertRaises(ValueError):
+            liquids.Program(level)
+        self.assertEqual(liquids.drawn(level), ())
+
+    def test_objects_have_their_settings(self):
+        row = bytearray(0x78)
+        struct.pack_into('<i', row, 0x18, 1400)
+        struct.pack_into('<6f', row, 0x30, 1, 2, 3, 0, 0, 0.5)
+        struct.pack_into('<i', row, 0x58, 1)
+        gameplay = bytearray(0x80) + struct.pack('<4i', 1, 0, 0, 0) + row + struct.pack('<4i', 0, 4, 4, 8) + b'....settings'
+        struct.pack_into('<i', gameplay, 0x44, 0x80)
+        struct.pack_into('<2i', gameplay, 0x54, 0x108, 0x118)
+        thing, = liquids.objects(bytes(gameplay))
+        self.assertEqual((thing['number'], thing['position'], thing['settings']), (1400, (1.0, 2.0, 3.0), b'settings'))
 
 
 class CollisionTests(unittest.TestCase):
@@ -119,6 +233,21 @@ class RainTests(unittest.TestCase):
         self.assertEqual((particles['texture'].tolist(), particles['blend'].tolist()), ([2], [0x48]))
 
 
+class PuffTests(unittest.TestCase):
+    def test_puffs_rise_and_go(self):
+        smoke = effects.Puffs(dict(texture=34, speed=6.0, places=[(10.0, 20.0, 5.0, 8.0), (50.0, 20.0, 5.0, -1.0)]))
+        smoke.step(300, None, (1.0, 0.0, 0.0))
+        p = smoke.puffs
+        rising = p['position'][:, 0] < 30
+        self.assertTrue(20 < rising.sum() < 80 and 2 < (~rising).sum() < 12)   # those already above their height go at once
+        self.assertGreater(p['position'][rising, 2].max(), 7.5)
+        self.assertLess(p['position'][:, 2].max(), 8.5)
+        self.assertLessEqual(p['size'].max(), 0.15)
+        particles = smoke.frame(None, None)['particles']
+        self.assertEqual(len(particles['kind']), len(p['life']))
+        self.assertEqual(particles['texture'].max(), 34)
+
+
 class ViewerTests(unittest.TestCase):
     def view(self):
         view = types.SimpleNamespace(now=0.0, _hidden_zones=set(), _eye=(3.0, -7.0, 9.0), _yaw=0.0, _pitch=0.0)
@@ -141,31 +270,65 @@ class ViewerTests(unittest.TestCase):
 
 
 class DiscTests(unittest.TestCase):
-    def program(self, number):
+    def level(self, number):
         if not Path(ISO or '\0').is_file():
             self.skipTest('RAC1_ISO is not set')
-        from nwo.games.ps2 import disc, level, runtime
+        from nwo.games.ps2 import disc, level
         opened = disc.Disc(ISO)
         self.addCleanup(opened.close)
-        found = level.Level(opened, number)
-        return found, runtime.Program(found)
+        return level.Level(opened, number)
 
-    def test_the_pools_of_novalis(self):
-        _level, program = self.program(1)
-        found = program.own_effects()
-        self.assertIsNone(found['rain'])
-        tiles = [t for t in found['water']['tiles'] if t['mask']]
-        self.assertEqual((len(tiles), len(found['water']['tiles'])), (18, 21))
-        self.assertEqual({t['odds'] for t in tiles}, {200, 2000})
-        self.assertTrue(all(program.picture(texture).shape == (128, 128, 4) for t in tiles for texture, _blend in t['layers']))
-        water, = effects.made(found)
+    def settings(self, number):
+        from nwo.games.ps2 import world
+        level = self.level(number)
+        return level, *liquids.settings(level, world.World(level).sets[0, 1])
+
+    def test_the_pools_of_novalis_are_as_the_running_level_has_them(self):
+        from nwo.games.ps2 import live, runtime
+        level, found, pictures = self.settings(1)
+        program = runtime.Program(level)
+        running, shown = live.own_effects(program)
+        packet = int(program.ee.mw[runtime.PACKET >> 2])
+        for at in liquids.drawn(level):
+            program.ee.call(at, 0)
+        self.assertEqual(int(program.ee.mw[runtime.PACKET >> 2]), packet)   # the recording has no strips
+        self.assertEqual((found['rain'], running['rain']), (None, None))
+        self.assertLessEqual(shown.keys(), pictures.keys())
+        ours, theirs = (s['water']['tiles'] for s in (found, running))
+        self.assertEqual((len(ours), sum(1 for t in ours if t['mask'])), (21, 18))
+        for a, b in zip(ours, theirs):
+            self.assertEqual([a[k] for k in ('mask', 'neighbours', 'flat', 'odds', 'layers')],
+                             [b[k] for k in ('mask', 'neighbours', 'flat', 'odds', 'layers')])
+            self.assertTrue(np.allclose(a['position'] + a['scroll'][2:4] + [a['amount']], b['position'] + b['scroll'][2:4] + [b['amount']]))
+        self.assertTrue(np.allclose(found['water']['light'], running['water']['light'], atol=1e-6))
+        flow, water = effects.made(found)
+        self.assertEqual(len(flow.frame(None, None)['positions']), 1352 * 3)
         self.assertGreater(np.abs(water.shown).max(), 0.01)
 
+    def test_the_pools_of_the_other_levels(self):
+        for number, shown, height in ((5, 20, 42.0), (7, 36, 71.5), (11, 14, 136.929), (12, 16, None), (13, 22, 289.0)):
+            tiles = [t for t in self.settings(number)[1]['water']['tiles'] if t['mask']]
+            self.assertEqual(len(tiles), shown)
+            if height is not None:
+                self.assertAlmostEqual(tiles[0]['position'][2], height, places=2)
+
+    def test_the_liquids_of_the_other_levels(self):
+        for number, kinds in ((2, ['Seas']), (3, ['Seas']), (5, ['Seas', 'Water']), (7, ['Seas', 'Water']), (9, ['Seas']), (14, ['Seas', 'Rain']), (15, ['Puffs']), (11, ['Ocean', 'Sheets', 'Water']), (12, ['Sheets', 'Reservoirs', 'Water']), (16, ['Ocean'])):
+            _level, settings, pictures = self.settings(number)
+            made = effects.made(settings)
+            self.assertEqual([type(m).__name__ for m in made], kinds)
+            for effect in made[:3 if number != 14 else 1]:
+                frame = effect.frame((400.0, 400.0, 240.0), (1.0, 0.0, 0.0))
+                self.assertLessEqual({run[0] for run in frame['runs']} - {None}, pictures.keys())
+                self.assertTrue(np.isfinite(frame['positions']).all() and len(frame['positions']) == len(frame['uvs']) == len(frame['colours']))
+
     def test_the_rain_of_batalia(self):
-        found, program = self.program(8)
-        settings = program.own_effects()
+        level, settings, _pictures = self.settings(8)
         self.assertIsNone(settings['water'])
-        rain, = effects.made(settings, found)
+        self.assertEqual((settings['rain']['streaks'], settings['rain']['splashes']), ([0, 1], list(range(2, 12))))
+        sea, falls, rain = effects.made(settings, level)
+        self.assertEqual(len(sea.frame((0.0, 0.0, 50.0), (1.0, 0.0, 0.0))['positions']), 2940 * 3 * 3)
+        self.assertEqual(len(falls.frame((285.0, 237.0, 27.0), None)['positions']), 9138 + 6675)
         rain.step(1, (143.9, 197.4, 40.6), (0.99, -0.09, -0.1))
         self.assertGreater(len(rain.drops['far']), 300)
         self.assertGreater(len(rain.splashes['life']), 50)

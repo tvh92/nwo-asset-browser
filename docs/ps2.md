@@ -97,12 +97,22 @@ Water, most effects, particles, point lights and many objects are in no file: th
 - `effects.py` holds what is written out by hand instead of recorded (below).
 - `nwo/levels/live_effects.py` draws both with the console's blending, under **Game vertex light** only. **Animate** holds them.
 
-**Written out by hand.** Pools and rain are computed while the level is shown, so they have no loop and follow the viewer's camera. They are there as soon as the level's program has started, before the recording is done. `runtime.Program.own_effects` takes what differs a level from the running program (tiles, textures, strengths, the height map) and leaves both out of the recording.
+**Written out by hand.** Pools, seas, lava, running water, falls, two oceans and rain are computed while the level is shown, so they have no loop and follow the viewer's camera. They need no running level: `liquids.py` reads what differs a level (tiles, textures, strengths, the height map) from the disc, and they are there as soon as the level's geometry is. The tables lie in the level programs' data at places known from Lombyte's decompilation, so each program is first checked against that build. For another build, `runtime.Program.own_effects` takes the settings from the running program. The recording leaves both out.
 
-- **Pool water** (Novalis, Rilgar, Umbris, Pokitaru, Hoven and Oltanis Orbit): tiles of 16 x 16 cells whose heights follow a wave equation, stirred by random drops, with a scrolling surface and a reflection picture placed by the view. The game shows a tile only near the camera; here all are shown. Umbris' water is shown although its objects are switched off when the level starts. Rilgar's flood is not: it is absent until the flood begins.
+- **Pool water** (Novalis, Rilgar, Umbris, Pokitaru, Hoven and Oltanis Orbit): tiles of 16 x 16 cells whose heights follow a wave equation, stirred by random drops, with a scrolling surface and a reflection picture placed by the view. The game shows a tile only near the camera; here all are shown. The pools of Umbris stand at the height they go to when the level starts, and those of Oltanis Orbit rise and sink. Umbris' water is shown although its objects are switched off when the level starts. Rilgar's flood is not: it is absent until the flood begins.
+- **Running water** (Novalis: the river and streams of classes 676, 678, 761 and 1225): strips with two textures that move and sway, some with a swell.
+- **Falls** (Batalia, Pokitaru and Hoven): strips that up to three moving textures pass over. Two of the passes fade with the camera's distance, as in the game. In Pokitaru and Hoven the game leaves some falls out unless the camera is high enough or inside a volume; here they always show.
+- **Seas and lava** (Aridia, Kerwan's haze, Rilgar, Umbris, Batalia, Gaspar and Oltanis): grids of blocks with stored vertex colours. Their texture turns into the next of a row of up to 64, and they fade to a colour of their own with depth. Gaspar also has lava falls. The program mixes the two textures itself and takes their palettes in stored order; the viewer draws one over the other with alphas that come to the same. The game leaves out blocks past 400 units and, in Aridia, parts of the swamp by where the camera is; here all are shown. Rilgar's and Umbris' seas vanish from inside the same boxes as in the game.
+- **Hoven's reservoirs** (class 384): they stand full, as they do until a switch empties them. Each starts at a random point of its glow, as in the game.
+- **The oceans of Pokitaru and Kalebo III** (class 1111): a flat colour that reaches 600 units ahead of the camera and waves within 100 units around it, both of which follow the camera. From far above, its edge is visible.
+- **Puffs** (class 1425 of Quartu): six places give a small bubble about every other tick. The height set for them lies below the places, so they go within a fifth of a second, as in the running level.
 - **Rain** (Batalia and Oltanis): drops and splashes around the camera, over the level's own height map and collision grid. Drops go through objects, which the game lets some splash on. The game's particle list, which is full in Batalia, does not limit them. Hoven's snow is another particle and stays recorded.
 
-Both were checked against the game's code in the emulator. From the same heights and drops, the waves of all six levels stay within 0.0000001 unit over 400 ticks. The drawn corners lie within 0.0005 unit, and brightness within 1 of 255. Rain hits the same ground as the game's.
+The fade of the seas is computed like the terrain's fog, linear with camera depth. That it is the same for them is inferred: the emulator leaves out the program that applies it.
+
+Seas, running water, falls, reservoirs and oceans were compared with what the game's own drawing functions make in the emulator from the same tick and camera: vertices, texture places, colours and blending are equal, but for single steps of a colour byte. So are the seas' mixed textures.
+
+Pools and rain were checked against the game's code in the emulator. The settings read from the disc equal the running program's for every tile it runs. It does not run nine tiles (four in Umbris, five in Oltanis Orbit), which are shown by the same rules. From the same heights and drops, the waves of all six levels stay within 0.0000001 unit over 400 ticks. The drawn corners lie within 0.0005 unit, and brightness within 1 of 255. Rain hits the same ground as the game's.
 
 How it differs from play:
 
@@ -110,7 +120,7 @@ How it differs from play:
 - Recorded effects that depend on the camera or appear only near Ratchet are drawn for the start. What the code draws in screen space is left out, and so are Ratchet's wrench, Clank and his packs.
 - Created objects are shown in the first frame of their first clip, with the light of the moment they appear.
 - Point lights are added per vertex to everything, as the game does for terrain. Its ties, shrubs and mobys take one merged light an object. The point lights stored in the level files are not drawn: the game only tints Ratchet with them.
-- Recorded water (seas, falls) and other steady surfaces run on over the loop's seam; particles and objects jump there.
+- Recorded steady surfaces run on over the loop's seam; particles and objects jump there.
 
 ## Limits
 
@@ -133,8 +143,8 @@ This decodes every model and texture and poses every clip. `tests/test_ps2_game.
 ## Credits
 
 - [Wrench](https://github.com/chaoticgd/wrench) by chaoticgd and contributors, GPL-3.0-or-later: the disc, level, class, texture and compression formats this reader is written from, and most of the names.
-- [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT, Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets, bangles, gadget banks, ships, scene classes and animation frames, and the terrain, light, fog and sky of levels. They credit ReRAC (ISC).
+- [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT (its `port/`, which the seas' grids follow, GPL-3.0-or-later), Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets, bangles, gadget banks, ships, scene classes and animation frames, and the terrain, light, fog and sky of levels. They credit ReRAC (ISC).
 - [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames, as its `port/uyafmt` describes them.
 - [Replanetizer](https://github.com/RatchetModding/Replanetizer) by the RatchetModding contributors, GPL-3.0: further class names.
-- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's pools and rain, which `effects.py` follows.
+- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's water, falls and rain, which `effects.py` and `liquids.py` follow.
 - [Map-O-Matic](https://github.com/badger41/ratchet-map-o-matic): its documented findings on Deadlocked's light scales and 5-bit colours. No code of it is used.

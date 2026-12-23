@@ -1,11 +1,12 @@
 """Effects of Ratchet & Clank's levels written out by hand, so that they run on without end and follow the viewer's camera where a
-recording (``live``) repeats and shows what the start of the level shows: the water of its pools, and its rain.
+recording (``live``) repeats and shows what the start of the level shows: its water, falls and rain.
 
 The rules follow Lombyte's decompilation (https://github.com/lombyte-project/Lombyte, GPL-3.0): ``props/pool_set_scale.c``,
 ``rendering/render_water_grids.c``, ``rendering/effects/ground_particle_scatter.c``, ``spawn_span_particle.c`` and
 ``register_part_types.c``, and the disassembly of the parts it leaves as such. The collision grid follows OpenRAC's notes
 (https://github.com/OpenRAC/OpenRAC, ``docs/engine/formats/COLLISION.md``, MIT), which credit ReRAC and Wrench. What differs a
-level (the tiles, their textures and strengths, the height map) is read from the running level: ``runtime.Program.own_effects``.
+level (the tiles, their textures and strengths, the height map) is read from the disc by ``liquids``; for a build of the game
+whose tables it does not know, from the running level (``runtime.Program.own_effects``).
 
 Everything is in the games' axes (Z up) and steps in ticks of 1/60 s; ``frame`` gives what ``live_effects`` draws, in the
 viewer's.
@@ -27,6 +28,7 @@ SIDE, CELLS = 17, 16       # a tile's vertices and cells a side; a cell is one u
 
 DAMPED, DAMPING = 0.16, 15 / 16   # heights from here on lose a part each step, lower ones none
 AMBIENT, CONTRAST = 0.573, 4.25
+STIRRED = 2.0, 0.2         # the radius and height of the drops a level's water starts with
 WARM_UP = 30 * 60          # ticks run before the first frame: a level's water starts out flat
 
 
@@ -74,6 +76,14 @@ def splash(heights, shown, tile, x, y, radius, amount):
     heights[at] = shown[at] + amount / np.sqrt(np.maximum(square, 1.0))
 
 
+def stir(heights, tile, x, y, radius, amount):
+    """The drops a level starts with: they are not added, and a higher wave stays."""
+    before = heights[tile].copy()
+    heights[tile] = 0
+    splash(heights, np.zeros_like(heights), tile, x, y, radius, amount)
+    heights[tile] = np.where(np.abs(before) > np.abs(heights[tile]), before, heights[tile])
+
+
 def water_look(heights, corners, eye, light, scale):
     """The place in the reflection's picture (n, 17, 17, 2) and the brightness (1 as full) of the tiles' vertices, seen from
     ``eye``. ``heights``: (n, 19, 19) with borders; ``corners``: the world places of the first vertices."""
@@ -95,7 +105,8 @@ def water_look(heights, corners, eye, light, scale):
 class Water:
     """The pools of a level. ``settings``: ``light`` (3), ``scale`` of the reflection, ``clock`` (the share of a wave's step a tick
     makes) and ``tiles``: dict(position, neighbours, mask, flat, scroll, layers [(texture key, blend)] * 2, odds, radius, amount,
-    heights (2, 16, 16): the last and the ones before)."""
+    heights (2, 16, 16): the last and the ones before), and maybe stirred (True: two large drops fall when the level starts) and bob
+    (middle, half the way, angle, angle a tick): the tile rises and sinks."""
 
     def __init__(self, settings, seed=1):
         tiles = [t for t in settings['tiles'] if t['mask']]
@@ -107,6 +118,11 @@ class Water:
         self.now, self.before = (np.array([t['heights'][k] for t in tiles], np.float64) for k in (0, 1))
         self.scroll = np.array([t['scroll'] for t in tiles], np.float64)
         self.odds, self.radius, self.amount = (np.array([t[k] for t in tiles], np.float64) for k in ('odds', 'radius', 'amount'))
+        for i, t in enumerate(tiles):
+            if t.get('stirred'):
+                for x, y in self.random.uniform(2, 14, (2, 2)):
+                    stir(self.now, i, x, y, *STIRRED)
+        self.bob = np.array([t.get('bob') or (t['position'][2], 0, 0, 0) for t in tiles], np.float64).T
         self.time = 1.0 - self.clock   # the first tick makes a step
         self.shown = self.now
         self.flat = np.zeros((len(tiles), SIDE, SIDE), bool)
@@ -144,6 +160,9 @@ class Water:
         s = self.scroll   # u, v, their steps, two turns, their steps, the size of the turns
         s[:, 0:2] = (s[:, 0:2] + s[:, 2:4]) % 1.0
         s[:, 4:6] = (s[:, 4:6] + s[:, 6:8]) % (2 * math.pi)
+        middle, half, angle, turn = self.bob
+        self.corners[:, 2] = middle + np.cos(angle) * half
+        self.bob[2] = (angle + turn) % (2 * math.pi)
 
     def step(self, ticks, _eye, _forward):
         for _ in range(ticks):
@@ -171,6 +190,255 @@ class Water:
         return dict(positions=np.concatenate([positions, positions]), uvs=np.concatenate([uv[at] for uv in uvs]).astype(np.float32),
                     colours=np.concatenate([colours, colours]),
                     runs=[(*state[:4], state[4] + layer * count, state[5]) for layer, state in self.runs], particles=None)
+
+
+# -- strips, falls and an ocean --------------------------------------------------------------------------------
+
+NO_DEPTH = 1024            # an alpha no vertex reaches: nothing of the surface is written to the depth buffer
+
+
+def strips(counts):
+    """The vertices of the triangles of strips that follow each other, (triangles * 3)."""
+    ends = np.cumsum([0, *counts])
+    return np.concatenate([np.arange(a, b - 2)[:, None] + (0, 1, 2) for a, b in zip(ends[:-1], ends[1:])]).ravel()
+
+
+def tween(a, b, share):
+    """Colours between two (4,) byte colours, ``share`` (n,) of the way."""
+    return np.clip(np.asarray(a) + (np.asarray(b, np.float64) - a) * np.reshape(share, (-1, 1)), 0, 255).astype(np.uint8)
+
+
+def surface(positions, uvs, colours, runs):
+    """What ``frame`` gives, of vertices in the games' axes."""
+    return dict(positions=np.ascontiguousarray(positions[:, _ORDER], np.float32), uvs=np.asarray(uvs, np.float32), colours=colours,
+                runs=runs, particles=None)
+
+
+class Strips:
+    """Strips of running water with two moving textures, whose vertices sway. ``settings``: [dict(vertices (n, 4): x, y and two
+    heights, uvs (n, 2), colour (4,), passes [(texture key, blend)] * 2, moves (2, 2): what a tick adds to each pass's uvs, sway:
+    how far a texture goes about its place, turn: a sway's steps a tick, swell: True where the heights take turns)]."""
+
+    def __init__(self, settings):
+        self.time, self.layers, first = 0, [], 0
+        for one in settings:
+            vertices = np.asarray(one['vertices'], np.float64)
+            order = strips([len(vertices)])
+            words = vertices[:, :2].astype('<f4').view('<u4').astype(np.int64)
+            phase = ((words.sum(1) & 0xFFFFFFFF) >> 16 & 0xFF) << 6
+            self.layers.append((one, vertices, order, phase))
+            first += len(order)
+        self.count = first
+        self.colours = np.concatenate([np.tile(np.array(one['colour'], np.uint8), (2 * len(order), 1)) for one, _v, order, _p in self.layers])
+        self.runs, first = [], 0
+        for one, _vertices, order, _phase in self.layers:
+            for key, blend in one['passes']:
+                self.runs.append((key, blend, (0, 0), 0x60, first, len(order)))
+                first += len(order)
+
+    def step(self, ticks, _eye, _forward):
+        self.time += ticks
+
+    def frame(self, _eye, _forward):
+        positions, uvs = [], []
+        for one, vertices, order, phase in self.layers:
+            turns = self.time * one['turn']
+            swell = math.sin(((self.time & 0x3F) - 32) * math.pi / 32) * 0.5 + 0.5 if one['swell'] else 0.0
+            place = np.column_stack([vertices[:, :2], vertices[:, 2] * swell + vertices[:, 3] * (1 - swell)])[order]
+            angle = (phase + turns << 3 & 0xFFF) * (2 * math.pi / 4096) - math.pi
+            sway = np.stack([np.sin(angle), np.cos(angle)], 1) * one['sway']
+            for move, sign in zip(one['moves'], (1, -1)):
+                positions.append(place)
+                uvs.append((one['uvs'] + np.array(move) * self.time % 1.0 + sway * sign)[order])
+        return surface(np.concatenate(positions), np.concatenate(uvs), self.colours, self.runs)
+
+
+class Sheets:
+    """Falls and running water in strips that several moving textures pass over. ``settings``: [dict(vertices (n, 3), uvs (n, 2),
+    colours (n, 4), counts: the vertices of each strip, passes [dict(texture, blend, keep, start (2,), rate (2,): uvs a second)],
+    fade: None or (a place, near, far))]. A pass may have a swing (two turns a second, how far) for its rate, and ``fades``: its blend's
+    fixed factor goes with the camera's distance from the fade's place."""
+
+    def __init__(self, settings):
+        self.time, self.sheets = 0, []
+        for one in settings:
+            order = strips(one['counts'])
+            self.sheets.append((one, one['uvs'][order]))
+        orders = [(one, strips(one['counts'])) for one in settings for _ in one['passes']]
+        self.positions = np.concatenate([one['vertices'][order] for one, order in orders])[:, _ORDER].astype(np.float32)
+        self.colours = np.concatenate([one['colours'][order] for one, order in orders])
+
+    def step(self, ticks, _eye, _forward):
+        self.time += ticks
+
+    def frame(self, eye, _forward):
+        seconds, uvs, runs, first = self.time * TICK, [], [], 0
+        for one, base in self.sheets:
+            shown = 255
+            if one['fade']:
+                middle, near, far = one['fade']
+                away = math.dist(eye, middle)
+                shown = int(min(max((far - away) / (far - near), 0.0), 1.0) * 255)
+            for part in one['passes']:
+                if part.get('swing'):
+                    *turns, size = part['swing']
+                    move = np.array([math.sin(t * seconds * math.pi) * size for t in turns])
+                else:
+                    move = (np.array(part['start']) + np.array(part['rate']) * seconds) % 1.0
+                blend = part['blend']
+                if part.get('fades'):
+                    blend = blend & 0xFF | ((blend >> 8) * shown >> 8) << 8
+                uvs.append(base + move)
+                if not part.get('fades') or blend >> 8:
+                    runs.append((part['texture'], blend, (0, 0), part['keep'], first, len(base)))
+                first += len(base)
+        return dict(positions=self.positions, uvs=np.concatenate(uvs).astype(np.float32), colours=self.colours, runs=runs, particles=None)
+
+
+def over(shares):
+    """The alphas with which layers drawn over each other come to ``shares`` (layers, n) of the whole."""
+    rest = 1 - np.cumsum(shares[::-1], 0)[::-1] + shares
+    return np.where(rest > 1e-9, shares / np.maximum(rest, 1e-9), 1.0)
+
+
+class Seas:
+    """Seas, lava and lava falls: still surfaces whose texture turns into the next of a row, and that fade to a colour with depth.
+    ``settings``: [dict(vertices (n, 3) of triangles, uvs [(n, 2)], colours (n, 4), frames: texture keys, ticks: how long one lasts, fixed: how
+    much of what lies behind it each of its layers covers, one a ``uvs``, speeds: what a tick adds to each layer's v, fog: None or
+    dict(colour, near, far, near_keep, far_keep), bob: how far it rises and sinks, hides: [(3 axes and a place)] of boxes: it is not
+    drawn while the camera is in one)].
+
+    The game mixes the two textures first; here each is drawn over the other, with alphas that come to the same."""
+
+    def __init__(self, settings):
+        self.time, self.parts = 0, []
+        for one in settings:
+            vertices, count = one['vertices'], len(one['vertices'])
+            layers = [(uvs, fixed, speed) for uvs, fixed, speed in zip(one['uvs'], one['fixed'], one['speeds'])]
+            passes = 3 if one['fog'] else 2
+            uvs = np.concatenate([uv for uv, *_ in layers for _ in range(passes)]).astype(np.float32)
+            colours = np.concatenate([one['colours']] * passes * len(layers))
+            colours[:, 3] = 0
+            if one['fog']:
+                for k in range(len(layers)):
+                    colours[(3 * k + 2) * count:(3 * k + 3) * count, :3] = one['fog']['colour']
+            positions = np.concatenate([vertices] * passes * len(layers))[:, _ORDER].astype(np.float32)
+            self.parts.append((one, layers, passes, count, positions, uvs, colours))
+
+    def step(self, ticks, _eye, _forward):
+        self.time += ticks
+
+    def frame(self, eye, forward):
+        out, runs, first = [], [], 0
+        for one, layers, passes, count, positions, uvs, colours in self.parts:
+            if any(np.abs(np.linalg.solve(np.transpose(box[:3]), np.subtract(eye, box[3]))).max() <= 1 for box in one['hides']):
+                continue
+            step, share = divmod(self.time, one['ticks'])
+            share, frames = share / one['ticks'], one['frames']
+            pair = [frames[step % len(frames)], frames[(step + 1) % len(frames)]]
+            clear = np.ones(1)
+            if one['fog']:
+                fog = one['fog']
+                depth = (one['vertices'] - np.asarray(eye, np.float64)) @ np.asarray(forward, np.float64)
+                clear = fog['near_keep'] + (fog['far_keep'] - fog['near_keep']) * np.clip((depth - fog['near']) / (fog['far'] - fog['near']), 0, 1)
+            positions, uvs, colours = positions.copy(), uvs.copy(), colours.copy()
+            if one['bob']:
+                positions[:, _ORDER.index(2)] += math.sin(self.time % 360 * 0.017444444 - 3.14) * one['bob']
+            for k, (_uvs, fixed, speed) in enumerate(layers):
+                shares = [fixed * (1 - share) * clear, fixed * share * clear, fixed * (1 - clear)][:passes]
+                at = k * passes * count
+                uvs[at:at + passes * count, 1] += self.time * speed % 1.0
+                keep = 0 if fixed > 0.75 else NO_DEPTH   # weaker ones are drawn with a test that their vertices' alpha of 0 fails
+                keep = 0 if k or one['solid'] else keep
+                for i, alpha in enumerate(over(np.array(shares))):
+                    colours[at + i * count:at + (i + 1) * count, 3] = np.round(alpha * 128)
+                    if alpha.max() > 0:
+                        runs.append(((*pair, None)[i], 0x44, (0, 0), keep, first + at + i * count, count))
+            first += len(positions)
+            out.append((positions, uvs, colours))
+        if not out:
+            return surface(np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 4), np.uint8), [])
+        positions, uvs, colours = (np.concatenate(a) if len(out) > 1 else a[0] for a in zip(*out))
+        return dict(positions=positions, uvs=uvs, colours=colours, runs=runs, particles=None)
+
+
+class Reservoirs:
+    """Bodies of water that glow and dim. ``settings``: ``texture``, ``blend``, ``colours`` (2, 4), ``turn``: radians a tick, and
+    ``places``: [(vertices of strips of four (n, 3))]."""
+
+    def __init__(self, settings, seed=1):
+        random = np.random.default_rng(seed)
+        self.angles = random.uniform(-math.pi, math.pi, len(settings['places']))   # each starts at a turn of its own
+        self.turn, self.pair = settings['turn'], settings['colours']
+        order = strips([4] * (len(settings['places'][0]) // 4))
+        self.each, self.positions = len(order), np.concatenate([place[order] for place in settings['places']])
+        self.uvs = np.full((len(self.positions), 2), 0.5)
+        self.runs = [(settings['texture'], settings['blend'], (0, 0), 0x60, 0, len(self.positions))]
+
+    def step(self, ticks, _eye, _forward):
+        self.angles = (self.angles + ticks * self.turn) % (2 * math.pi)
+
+    def frame(self, _eye, _forward):
+        colours = tween(*self.pair, (np.sin(self.angles) + 1) * 0.5)
+        return surface(self.positions, self.uvs, np.repeat(colours, self.each, 0), self.runs)
+
+
+class Ocean:
+    """An ocean without an end: a flat colour ahead of the camera and waves around it. ``settings``: ``level``, ``under`` (it is not
+    drawn from below here), ``near``, ``middle``, ``sky`` (4,): the flat colours, ``inner``, ``outer`` (4,): the waves', ``cell``: a
+    wave cell's size, ``rise``: the haze behind it ends this far below the camera, ``ahead``: how far it goes, ``high``: the waves are
+    gone at this height above it, ``flat``: its texture, ``waves``: [(texture, speed, (u, v) a second)] * 2."""
+
+    def __init__(self, settings):
+        self.s, self.time, self.eye = settings, 0, None
+        self.moves = np.zeros((2, 2))
+
+    def step(self, ticks, eye, _forward):
+        s, eye = self.s, np.asarray(eye, np.float64)
+        moved = eye - self.eye if self.eye is not None else np.zeros(3)
+        self.eye, self.time = eye, self.time + ticks
+        for k, (_texture, speed, drift) in enumerate(s['waves']):   # the waves stay behind as the camera goes, though not quite
+            self.moves[k] = (self.moves[k] + moved[:2] * (2 * speed / (5 * s['cell'])) + np.array(drift) * TICK * ticks) % 1.0
+
+    def frame(self, eye, forward):
+        s, eye = self.s, np.asarray(eye, np.float64)
+        empty = surface(np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 4), np.uint8), [])
+        if eye[2] <= s['under']:
+            return empty
+        level = s['level'] + math.sin(self.time % 360 * 0.017444445 - 3.14) * 0.25
+        ahead = np.array(forward[:2], np.float64)
+        ahead = ahead / np.linalg.norm(ahead) if np.linalg.norm(ahead) > 1e-6 else np.array([1.0, 0.0])
+        side = np.array([-ahead[1], ahead[0]])
+        corner = lambda along, across, z: np.array([*(eye[:2] + ahead * along + side * across), z])
+        near, far = ([corner(along, sign * across, level) for sign in (-1, 1)] for along, across in ((-75, 87), (s['ahead'], 750)))
+        share = np.repeat(np.arange(0, 12, 2) / 10, 2)
+        vertices = np.array([near[i % 2] + (far[i % 2] - near[i % 2]) * share[i] for i in range(12)])
+        positions, colours, order = [vertices], [tween(s['near'], s['middle'], share)], [strips([12])]
+        flat = 30
+        if s['level'] < eye[2] - s['rise']:
+            above = [p * (1, 1, 0) + (0, 0, eye[2] - s['rise']) for p in far]
+            positions.append(np.array([far[0], above[0], far[1], above[1]]))
+            colours.append(np.array([s['middle'], s['sky']] * 2, np.uint8))
+            order.append(12 + strips([4]))
+            flat += 6
+        uvs, runs, count = [np.zeros((sum(map(len, positions)), 2))], [(s['flat'], 0x8044, (0, 0), NO_DEPTH, 0, flat)], flat
+        strength = min(1 - (eye[2] - level) / s['high'], 1.0)
+        if strength >= 0:
+            inner, outer = (tween((0, 0, 0, 0), s[name], strength)[0] for name in ('inner', 'outer'))
+            cell, steps = s['cell'], np.arange(-2, 2)
+            y, x = (a.ravel() for a in np.meshgrid(steps, steps, indexing='ij'))
+            grid = np.stack([x[:, None] + (0, 0, 1, 1), y[:, None] + (0, 1, 0, 1)], -1).reshape(-1, 2) * cell
+            place = np.column_stack([grid + eye[:2] + 1.0, np.full(len(grid), level)])
+            away = np.minimum(np.linalg.norm(place[:, :2] - eye[:2], axis=1) / (cell * 2), 1.0)
+            for (texture, speed, _drift), move in zip(s['waves'], self.moves):
+                order.append(sum(map(len, positions)) + strips([4] * 16))
+                positions.append(place)
+                colours.append(tween(inner, outer, away))
+                uvs.append(grid / (cell * 2) * speed + move)
+                runs.append((texture, 0x8048, (0, 0), NO_DEPTH, count, 96))
+                count += 96
+        order = np.concatenate(order)
+        return surface(np.concatenate(positions)[order], np.concatenate(uvs)[order], np.concatenate(colours)[order], runs)
 
 
 # -- the ground ------------------------------------------------------------------------------------------
@@ -370,11 +638,83 @@ class Rain:
                     runs=[], particles=particles)
 
 
+# -- puffs -------------------------------------------------------------------------------------------------
+
+PUFF_GROWTH, PUFF_FADE = 840 / 210000, 14        # how much a puff grows a tick; the ticks it fades over
+
+
+class Puffs:
+    """Puffs of smoke that rise from a few places. ``settings``: ``texture``, ``speed``: units a second, and ``places``: [(x, y, z,
+    the height a puff stops at)]."""
+
+    weather = True   # drawn with the particles
+
+    def __init__(self, settings, seed=1):
+        self.random, self.texture, self.speed = np.random.default_rng(seed), settings['texture'], settings['speed']
+        self.places = np.array(settings['places'], np.float64)
+        self.puffs = {name: np.zeros((0, 3) if name in ('position', 'speed') else 0) for name in
+                      ('position', 'speed', 'top', 'size', 'grown', 'life', 'alpha', 'turn', 'sway', 'sway_step', 'sway_size')}
+
+    def _more(self):
+        random = self.random
+        made = self.places[random.integers(0, 2, len(self.places)) == 0]   # each place has one every other tick
+        count, draw = len(made), lambda low, high: random.uniform(low, high, len(made))
+        speed = np.zeros((count, 3))
+        speed[:, 2] = draw(0.75, 1.5) * self.speed * TICK
+        new = dict(position=made[:, :3], speed=speed, top=made[:, 3], size=np.full(count, 5250 / 210000), life=random.integers(70, 141, count),
+                   grown=draw(0.06, 0.12) * draw(0.75, 1.25), alpha=np.full(count, 0x88), turn=random.integers(-10, 11, count) / 256 + 0.5,
+                   sway=draw(-math.pi, math.pi), sway_step=draw(1.7453293, 6.981317) * TICK, sway_size=draw(0.5, 1.4) * TICK)
+        self.puffs = {name: np.concatenate([old, new[name]]) for name, old in self.puffs.items()}
+
+    def tick(self, forward):
+        self._more()
+        p = self.puffs
+        p['life'] = p['life'] - 1
+        p = {name: value[p['life'] > 0] for name, value in p.items()}
+        high = p['position'][:, 2]
+        above = high > p['top']
+        p['speed'][above, 2] = 0
+        ending = above | (p['top'] < high + 52 * TICK) & (self.random.integers(0, 20, len(high)) == 0)
+        p['life'] = np.where(ending, np.minimum(p['life'], PUFF_FADE - 2), p['life'])
+        p['alpha'] = np.where(p['life'] < PUFF_FADE, p['alpha'] * p['life'] // PUFF_FADE, p['alpha'])
+        p['size'] = np.minimum(p['size'] + PUFF_GROWTH, p['grown'])
+        p['speed'][:, :2] *= 0.97
+        p['position'] = p['position'] + p['speed']
+        p['speed'][:, 2] += np.clip(1.3 * TICK - p['speed'][:, 2], -5 * TICK * TICK, 5 * TICK * TICK)
+        p['sway'] = p['sway'] + p['sway_step']
+        flat = np.hypot(forward[0], forward[1]) or 1.0                     # they sway across the picture
+        away = np.sin(p['sway']) * p['sway_size']
+        p['position'][:, 0] -= forward[1] / flat * away
+        p['position'][:, 1] += forward[0] / flat * away
+        self.puffs = p
+
+    def step(self, ticks, _eye, forward):
+        for _ in range(ticks):
+            self.tick(forward)
+
+    def frame(self, _eye, _forward):
+        p, count = self.puffs, len(self.puffs['life'])
+        full = lambda value, kind=np.float32: np.full(count, value, kind)
+        colour = np.full((count, 4), 0xA0, np.uint8)
+        colour[:, 3] = p['alpha']
+        place = p['position'][:, _ORDER].astype(np.float32)
+        particles = dict(kind=full(0, np.uint8), texture=full(self.texture, np.uint8), blend=full(0x44, np.uint8), colour=colour,
+                         turn=p['turn'].astype(np.float32), near=full(1.0), far=full(128.0), size=p['size'].astype(np.float32),
+                         colour_end=np.zeros((count, 4), np.uint8), position=place, width=full(0), end=place, width_end=full(0))
+        return dict(surface(np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 4), np.uint8), []), particles=particles)
+
+
+SURFACES = (('ocean', Ocean), ('seas', Seas), ('strips', Strips), ('sheets', Sheets), ('reservoirs', Reservoirs))
+
+
 def made(settings, level=None):
-    """The effects of a level's ``settings`` (``runtime.Program.own_effects``); ``level``: its files, for the collision grid."""
-    found = []
+    """The effects of a level's ``settings`` (``liquids.settings``, ``runtime.Program.own_effects``); ``level``: its files, for the
+    collision grid."""
+    found = [kind(settings[name]) for name, kind in SURFACES if settings.get(name)]
     if settings.get('water') and any(t['mask'] for t in settings['water']['tiles']):
         found.append(Water(settings['water']))
+    if settings.get('puffs'):
+        found.append(Puffs(settings['puffs']))
     if settings.get('rain'):
         collision = None
         if level is not None:
