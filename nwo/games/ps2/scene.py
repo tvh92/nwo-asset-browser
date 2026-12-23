@@ -18,8 +18,9 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import anim, effects, hooks, level as level_mod, live, moby, static, world
+from nwo.games.ps2 import effects, hooks, level as level_mod, live, moby, moby_motion, static, world
 from nwo.games.ps2.mesh import AXES, oriented
+from nwo.levels.level_motion import Motion
 
 PREFIX = 'levels/'
 EFFECT_ZONES = ('effects', 'particles', 'point_lights', 'mobys_spawned')   # nwo.levels.live_effects.ZONES
@@ -93,32 +94,10 @@ def groups(rows):
     return rows, flips, {(bool(flip), ()): _packed(rows[flips == flip]) for flip in np.unique(flips)}
 
 
-def _first_pose(parts, asset, game):
-    """The parts in the first frame of the class's first sequence, as (positions, unit normals) replaced; unchanged for a
-    class without one. A bind pose has its arms spread, which no placed character shows."""
-    skeleton = moby.skeleton(asset.blob, game)
-    offsets = anim.sequence_offsets(asset.blob) if skeleton else []
-    if not offsets:
-        return parts
-    sequence = anim.read(asset.blob, offsets[0][1], len(skeleton['joints']), game, skeleton['inherits'])
-    rig = anim.rig(skeleton, anim.own_joints(sequence, skeleton['joints']))
-    _fps, q, t, s = anim.pose(sequence, rig)
-    skin = anim.worlds(q[:1], t[:1], s[:1], [j['parent'] for j in rig['joints']])[0] @ rig['inverse_binds']
-    if not np.isfinite(skin).all():
-        raise ValueError('its first pose is not finite')
-    out = []
-    for part in parts:
-        if rig['helpers']:
-            part = hooks._onto_scale_joints(part, rig['helpers'])
-        blend = np.einsum('vk,vkij->vij', part['weights'] / 256.0, skin[part['joints']])
-        out.append(dict(part, positions=np.einsum('vij,vj->vi', blend[:, :3, :3], part['positions']) + blend[:, :3, 3],
-                        normals=np.einsum('vij,vj->vi', blend[:, :3, :3], part['normals'])))
-    return out
-
-
-def moby_parts(asset, game):
-    """(the parts a moby is drawn with, notes): its body, else its bangles, else its metal layer, as the Model tab's first
-    look, in its first pose."""
+def moby_look(asset, game, **choice):
+    """(``moby_motion.Pose``, notes) of the parts a moby is drawn with: its body, else its bangles, else its metal layer, as
+    the Model tab's first look. ``choice``: what ``moby_motion.pose`` picks the sequence by. A bind pose has its arms spread,
+    which no placed character shows, so only a class without a sequence is left in it."""
     parts, _notes = moby.parts(asset.blob, game, asset.packets)
     for role in ('body', 'bangle', 'metal'):
         chosen = [p for p in parts if p['role'] == role]
@@ -127,9 +106,27 @@ def moby_parts(asset, game):
     else:
         raise ValueError('the class has no mesh')
     try:
-        return _first_pose(chosen, asset, game), []
+        return moby_motion.pose(chosen, asset.blob, game, **choice), []
     except _ERRORS as error:
-        return chosen, [f'shown in its bind pose: {error}']
+        return moby_motion.Pose(chosen), [f'shown in its bind pose: {error}']
+
+
+def unit_normals(parts):
+    """(V, 3) unit normals of parts in the games' axes, as ``world.lit_moby`` takes them."""
+    normals = np.concatenate([p['normals'] for p in parts])[:, np.argsort(AXES)]
+    return normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+
+
+def moving(look, instances):
+    """The geometry entries that make every instance of a model play its ``Pose``'s clip, from its start as the games do."""
+    part = {k: np.concatenate([p[k] for p in look.bind]) for k in ('positions', 'normals', 'joints', 'weights')}
+    motion = Motion(part, instances, look.clip.shape[1])
+    motion.clip('clip', look.clip, look.rate)
+    for i in range(instances):
+        motion.play(i, 'clip')
+    low, high = motion.bounds()
+    return dict(motion=motion.packed(), bounds=(low.tolist(), high.tolist()),
+                radius=float(np.linalg.norm(np.maximum(np.abs(low), np.abs(high)))))
 
 
 # -- the loader ------------------------------------------------------------------------------------------
@@ -241,8 +238,19 @@ class _Loader:
             return ['mobys'] * len(placed.numbers)
         return ['mobys' if m < 0 else f'mobys_mission_{m:02d}' for m in placed.missions.tolist()]
 
+    def choice(self, number, codes):
+        """What ``moby_motion.pose`` picks a class's sequence by. Ratchet's own sequences lie outside his class."""
+        level, hero = self.source.level(self.number), None
+        if number == 0:
+            hero = next(((level.block(at), 0, slot) for slot, at in level.hero_sequences()), None)
+        return dict(number=number, code=codes is None or number in codes, sequence=hero)
+
     def mobys(self, placed, names):
-        rows, reasons, drawn = self.rows('moby'), Counter(), 0
+        rows, reasons, drawn, codes = self.rows('moby'), Counter(), 0, None
+        try:
+            codes = moby_motion.updates(self.source.level(self.number).section('overlay'))
+        except _ERRORS as error:
+            self.out.put(('note', 'mobys', f'no class table, so every first sequence is assumed: {error}'))
         shown = np.array([self.wanted(name) for name in names], bool)
         for number, count in Counter(placed.numbers[shown].tolist()).most_common():
             if self.cancel.is_set():
@@ -256,14 +264,14 @@ class _Loader:
                 continue
             try:
                 asset = self.source.asset(row['key'], reference)
-                parts, notes = moby_parts(asset, self.game)
-                shape, own = geometry(parts, hooks._namer(self.source, asset.textures)), np.flatnonzero(shown & (placed.numbers == number))
-                back = np.argsort(AXES)
-                normals = np.concatenate([p['normals'] for p in parts])[:, back]
-                normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+                look, notes = moby_look(asset, self.game, **self.choice(number, codes))
+                shape, own = geometry(look.parts, hooks._namer(self.source, asset.textures)), np.flatnonzero(shown & (placed.numbers == number))
+                normals = unit_normals(look.parts)
                 shape['instance_colours'] = np.stack([world.lit_moby(normals, placed.columns[i], int(placed.select[i]),
                                                                      placed.colours[i], self.sets) for i in own])
                 matrices, flips, _all = groups(world.rows(placed.columns[own]))
+                if look.clip is not None:
+                    shape.update(moving(look, len(own)))
             except _ERRORS as error:
                 reasons[f'{row["path"]} does not decode: {error}'] += count
                 continue
@@ -276,7 +284,7 @@ class _Loader:
             for at, i in enumerate(own.tolist()):
                 by_zone.setdefault(names[i], []).append((at, i))
             for zone, members in by_zone.items():
-                actors = [dict(zone=self.zone(zone), name=name, actor_path=f'class {number}', id=f'moby {i}', model=row['path'],
+                actors = [dict(zone=self.zone(zone), name=name, actor_path=f'class {number}{look.note()}', id=f'moby {i}', model=row['path'],
                                matrix_rows=matrices[at].reshape(4, 4).tolist(), group_key=(bool(flips[at]), ()), drawn=True)
                           for at, i in members]
                 ats = np.array([at for at, _i in members])
@@ -340,10 +348,8 @@ class _Loader:
                 continue
             try:
                 asset = self.source.asset(row['key'], reference)
-                parts, _notes = moby_parts(asset, self.game)
-                shape = geometry(parts, hooks._namer(self.source, asset.textures))
-                normals = np.concatenate([p['normals'] for p in parts])[:, np.argsort(AXES)]
-                normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+                look, _notes = moby_look(asset, self.game, moving=False)
+                shape, normals = geometry(look.parts, hooks._namer(self.source, asset.textures)), unit_normals(look.parts)
                 colours, placed = [], [[] for _ in frames]
                 for life, items in enumerate(list(slots.values())):
                     columns = world.euler_columns(*(np.array([item[k] for _at, item in items], np.float64)
