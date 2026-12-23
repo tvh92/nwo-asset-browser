@@ -322,13 +322,13 @@ class Fall:
                 tick += 1
             tick, slow = int(tick), slow
         self.sinking, self.end = tick - len(self.sinks) + 1, tick
-        self.gone = tick if self.lava else tick + 3
+        self.gone = tick + 1 if self.lava else tick + 2
         self.pieces = self.rings = None
         if self.lava:
             place, step = self.at(tick), self.step * self.SLOWS ** len(self.sinks)
             rings += [(tick + k, place + step * k, step, 2) for k in range(1, self.TRAIL + 1)]
             self.rings = self._rings(random, rings, scale)
-        if struck is not None or not self.lava:
+        if struck is not None or aim[2] > self.FREE:
             count, spread = self.PIECES, random.uniform(-2.0, 2.0, (self.PIECES, 3))
             kinds = random.integers(0, len(scales), count)
             self.pieces = (kinds, self.at(tick) + spread, (unit(spread) * 50 / 60 + self.step) * 0.3,
@@ -384,7 +384,7 @@ class Asteroids:
     CLASSES, DRIFTING, FALLING, CYCLES = (263, 264, 265, 266), 50, 23, 32
     REACH, EVERY, LOW = 100.0, 40 / 60, 25.0        # how far one is drawn at most, how often one falls, where the lava is
     MIDDLE, HEIGHT = 256.0, 100.0
-    PIECES, SPREAD, SLOWER, FALLS = 24, 62, 0.98, 20 / 3600   # rows for a class's fragments, how many ticks they last, their speed
+    PIECES, SPREAD, SLOWER, FALLS = 24, 63, 0.98, 20 / 3600   # rows for a class's fragments, how many ticks they last, their speed
 
     def __init__(self, r, maker, seed=1):
         random, n = np.random.default_rng(seed), self.DRIFTING
@@ -448,6 +448,7 @@ class Asteroids:
             after = tick - fall.end
             if fall.pieces and 0 <= after <= self.SPREAD:
                 kinds, starts, going, bulk, spins = fall.pieces
+                bulk = bulk * min(self.REACH / max(np.linalg.norm(fall.at(fall.end) - eye), 1e-6), 1.0)   # of the rock as it was drawn
                 left, slow = self.SLOWER ** after, self.SLOWER / (1 - self.SLOWER)
                 moved = going * slow * (1 - left)
                 moved[:, 2] -= self.FALLS / (1 - self.SLOWER) * (after - slow * (1 - left))

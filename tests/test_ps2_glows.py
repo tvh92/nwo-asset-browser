@@ -142,6 +142,7 @@ class DiscTests(unittest.TestCase):
         for fall in falls:
             self.assertTrue(fall.pieces or fall.rings)
             self.assertEqual(bool(fall.rings), fall.lava)
+            self.assertEqual(fall.gone - fall.end, 1 if fall.lava else 2)
             self.assertLess(np.linalg.norm(fall.at(fall.end) - fall.at(fall.end - 1)), 130 / 60 + 1e-6)
         pieces = seen = 0
         for tick in range(0, 1200, 4):
@@ -152,6 +153,14 @@ class DiscTests(unittest.TestCase):
             pieces = max(pieces, sum(int((found[kind].at(tick / 60, EYE)[1][-rocks.PIECES:] > 0).sum()) for kind in rocks.CLASSES))
         self.assertGreater(seen, 20)
         self.assertGreaterEqual(pieces, 10)
+
+    def test_the_fragments_of_a_far_asteroid_take_the_size_it_was_drawn_in(self):
+        rocks, own = self.groups(9)[263].asteroids, 73
+        began, fall = next((began, fall) for second in range(60) for _row, began, fall, _size in rocks.flights(float(second)) if began > 0 and fall.pieces)
+        clock, at = began + (fall.end + 5) / 60, fall.at(fall.end)
+        size = lambda eye: np.linalg.norm(rocks.all(clock, eye)[0][own:][rocks.all(clock, eye)[1][own:] > 0][:, 0], axis=1).max()
+        near, far = size(at - (0, 0, 20)), size(at - (0, 0, 400))
+        self.assertLess(far, near / 8)          # nearer and smaller, as all that is far, and smaller from the start
 
     def test_the_ships_of_batalia_fly_with_their_parts(self):
         found = self.groups(8)
