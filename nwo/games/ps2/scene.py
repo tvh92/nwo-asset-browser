@@ -6,7 +6,8 @@ for a game whose level programs run (``live``), ('effects', ...): what the runni
 browser's own entry of the class (``Ps2Source``), so a picked one opens in the Model tab. Terrain has no entry there.
 
 ``instance_colours`` of a model's geometry holds a colour per instance and vertex as the game lights it (``world``); the
-fourth number of an instance matrix's first row, which no shader reads as part of the matrix, is the instance's number.
+fourth number of an instance matrix's first row, which no shader reads as part of the matrix, is the instance's number, and
+that of its last row says how it sways (``nwo.levels.sway``).
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from nwo.games.ps2.mesh import AXES, oriented
 PREFIX = 'levels/'
 EFFECT_ZONES = ('effects', 'particles', 'point_lights', 'mobys_spawned')   # nwo.levels.live_effects.ZONES
 SPAWNED = '#spawned'   # nwo.levels.live_effects.SPAWNED
+LEAN = 0.13            # more than the wind moves a vertex, as a share of the model's size
 LIVES = 512            # created objects of a class whose light is told apart
 SOLID = 0.75   # the games' alpha test: texels from 0x60 on write depth, the others only blend
 WRAP, CLAMP = 1, 3   # a texture's sampler address modes (viewport.GL_ADDRESS)
@@ -168,6 +170,7 @@ class _Loader:
         self.world = world.World(source.level(number))
         self.game, self.sets = source.game, self.world.sets
         self.slides = scenery.slides(self.world.gameplay, self.game, number)
+        self.swaying = set()   # paths of the models the wind moves, shared with the viewer's world
         self.models, self.materials, self.cache, self.points = 0, set(), {}, []
         self.entries = {}   # (kind, class table row) -> (model entry, the reference of this level's copy)
         self.by_number = {}
@@ -269,7 +272,14 @@ class _Loader:
                 else:
                     shape['instance_colours'] = np.stack([world.lit_static(
                         part['light'], placed.columns[i], int(placed.select[i]), placed.colours[i], self.sets) for i in own])
-                instances = groups(world.rows(placed.columns[own]))
+                matrices, mode = world.rows(placed.columns[own]), scenery.sway_mode(kind, asset.blob, self.game)
+                if mode:
+                    matrices[:, 15] = scenery.sway_codes(kind, self.game, mode, own.tolist())
+                    self.swaying.add(row['path'])
+                    low, high = (np.array(corner) for corner in shape['bounds'])
+                    room = LEAN * shape['radius']   # its lowest point may lie below its origin, so not its height
+                    shape.update(radius=shape['radius'] + room, bounds=((low - room).tolist(), (high + room).tolist()))
+                instances = groups(matrices)
             except _ERRORS as error:
                 self.error(row['path'], error)
                 continue
@@ -430,7 +440,8 @@ class _Loader:
         out, blocks, placed = self.out, self.world.terrain_blocks(), self.world.mobys()
         names = self.moby_zones(placed)
         every = [name for name, _block in blocks] + ['ties', 'shrubs'] + sorted(set(names) | {'mobys'})
-        view = dict(self.world.settings, sky=None)
+        view = dict(self.world.settings, sky=None,
+                    sway=dict(rate=scenery.frame_rate(self.source.disc.identity.serial), models=self.swaying))
         try:
             view['sky'] = self.world.sky()
         except _ERRORS as error:

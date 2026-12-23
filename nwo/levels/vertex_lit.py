@@ -16,14 +16,15 @@ again with another texture, its own colour instead of the light, and coordinates
 first pass is opaque, so both are drawn in one: picture = first * keep + second * amount, each fogged by itself.
 
 The point lights a level's code makes (nwo.levels.live_effects) are added per vertex as the games light their terrain; their ties,
-shrubs and mobys take one merged light an object instead, so those differ a little. Moving models: nwo.levels.level_motion.
+shrubs and mobys take one merged light an object instead, so those differ a little. Moving models: nwo.levels.level_motion;
+scenery in the wind: nwo.levels.sway.
 """
 from __future__ import annotations
 
 import ctypes
 import math
 
-from nwo.levels import level_motion
+from nwo.levels import level_motion, sway
 
 ROW_WIDTH = 4096
 SOLID = 0.75
@@ -130,7 +131,8 @@ def _put(text, pairs):
     return text
 
 
-SCENERY_VERTEX = _put(VERTEX, [("void main() {", SECOND_VERTEX + "void main() {"),
+SCENERY_VERTEX = _put(VERTEX, [("void main() {", SECOND_VERTEX + sway.VERTEX + "void main() {"),
+                               ("+ aInst3.xyz;\n", "+ aInst3.xyz;\n    p = swayed(p, aInst3);\n"),
                                ("+ uSlide;\n", "+ uSlide;\n    vUV2 = uSecond != 0 ? secondUV() : vec2(0.0);\n")])
 SCENERY_FRAGMENT = _put(FRAGMENT, [("void main() {", SECOND_FRAGMENT + "void main() {"), ("""add ? 0.0 : alpha);
 """, """add ? 0.0 : alpha);
@@ -217,7 +219,7 @@ def set_fog(view, u):
 def outline_selected(view):
     gl, sh, selected = view._gl, view._shading, view._models.get(view.selected)
     if selected is not None and view._visible_groups(selected):
-        if selected.get("motion"):
+        if selected.get("motion") or sway.sways(view, selected):
             program, u = level_motion.pick_program(view)
             sh.glUniform1f(u["uPickCut"], 0.0)
             level_motion.bind(view, u, selected)
@@ -251,7 +253,7 @@ def draw_level(view):
     from nwo.viewer.shading import INSTANCE_ATTRIBUTES
     gl, sh = view._gl, view._shading
     names = {name: at for name, at in INSTANCE_ATTRIBUTES.items() if name.startswith("aInst") or name == "aStaticPackedVector"}
-    program, u = _program(view, "vertex_lit", SCENERY_VERTEX, SCENERY_FRAGMENT, names, UNIFORMS + SECOND_UNIFORMS)
+    program, u = _program(view, "vertex_lit", SCENERY_VERTEX, SCENERY_FRAGMENT, names, UNIFORMS + SECOND_UNIFORMS + sway.UNIFORMS)
     sh.glUseProgram(program)
     sh.glUniform1i(u["uTex"], 0)
     sh.glUniform1i(u["uRows"], 1)

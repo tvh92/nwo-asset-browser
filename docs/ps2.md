@@ -98,6 +98,14 @@ Deadlocked's reflections are faint: its first textures let little through and mo
 
 **Sliding textures** (`scenery.py`): the texture matrices stand still, except where an object of class 3334 moves one. Its speed is in the level's gameplay file. Going Commando's level 26 has a constant in its code instead. Levels with moving ties are Going Commando's 9 and 26, Up Your Arsenal's 7, 8 and 27, and Deadlocked's 11, 14, 31 and 34. **Animate** runs them on the viewer's clock. Speeds are rounded by at most 0.0005 turn a second, so nothing jumps when the clock starts again after 1024 seconds.
 
+### Wind
+
+Plants and hanging pieces lean in the wind: classes of shrubs in all four games, and of ties in the first three. A leaning model shears by a share of its height, at most about an eighth. A slow gust and a small circle add up, from a table of 256 sines, one step a frame. Two bits of the class say whether it sways at half or full strength. The effect fades with the distance from the camera and ends at 77 units.
+
+The rule is OpenRAC's reading of Ratchet & Clank (`nwo/levels/sway.py`). The same instructions, constants and table are in the level programs of the other three games. **Animate** runs it at 60 frames a second, or at 50 for a PAL disc. It repeats after 512 frames, so nothing jumps when the viewer's clock starts again. A level without anything that moves is not redrawn.
+
+Each instance has its own phase, from the memory address of its matrix. The order and spacing of those addresses are known, but the first one is not, so the phases are the game's up to a shared start. That start, taken as 0, is inferred. For Ratchet & Clank's ties the unknown start also changes which neighbours share a phase. In the later games all ties sway together, because their code leaves the phase at one value.
+
 Not shown:
 
 - What level code changes on the objects a level places: colours, positions, visibility and animation. Every mission's mobys are in the list at once.
@@ -151,7 +159,7 @@ This decodes every model and texture and poses every clip. `tests/test_ps2_game.
 ## Credits
 
 - [Wrench](https://github.com/chaoticgd/wrench) by chaoticgd and contributors, GPL-3.0-or-later: the disc, level, class, texture and compression formats this reader is written from, and most of the names.
-- [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT, Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets, bangles, gadget banks, ships, scene classes and animation frames, and the terrain, light, fog and sky of levels. They credit ReRAC (ISC).
+- [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT, Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets, bangles, gadget banks, ships, scene classes and animation frames, the terrain, light, fog and sky of levels, and the wind. They credit ReRAC (ISC).
 - [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames and where a tie keeps its second texture pass, as its `port/uyafmt` describes them, and what the ties' VU0 program computes.
 - [Replanetizer](https://github.com/RatchetModding/Replanetizer) by the RatchetModding contributors, GPL-3.0: further class names.
 - [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's pools and rain, which `effects.py` follows.

@@ -17,6 +17,8 @@ import ctypes
 
 import numpy as np
 
+from nwo.levels import sway
+
 WIDTH = 4096
 JOINTS = 8           # per vertex
 PACK = 512
@@ -67,11 +69,11 @@ void move(int instance, inout vec3 p, inout vec3 n) {
     }
 }
 """
-PICK_VERTEX = "#version 130\nin vec4 aInst0; in vec4 aInst1; in vec4 aInst2; in vec4 aInst3;\nout vec2 vUV;\n" + VERTEX + """
+PICK_VERTEX = "#version 130\nin vec4 aInst0; in vec4 aInst1; in vec4 aInst2; in vec4 aInst3;\nout vec2 vUV;\n" + VERTEX + sway.VERTEX + """
 void main() {
     vec3 p = gl_Vertex.xyz, n = gl_Normal;
     if (uMoves > 0) move(int(aInst0.w + 0.5), p, n);
-    p = p.x * aInst0.xyz + p.y * aInst1.xyz + p.z * aInst2.xyz + aInst3.xyz;
+    p = swayed(p.x * aInst0.xyz + p.y * aInst1.xyz + p.z * aInst2.xyz + aInst3.xyz, aInst3);
     vUV = gl_MultiTexCoord0.xy;
     gl_Position = gl_ModelViewProjectionMatrix * vec4(p, 1.0);
 }
@@ -230,6 +232,8 @@ def bind(view, u, model):
     """Hand the bound program a model's movement at the level's clock."""
     gl, sh, motion = view._gl, view._shading, model.get('motion')
     sh.glUniform1i(u["uMoves"], motion['instances'] if motion else 0)
+    if "uSway" in u:
+        sway.bind(view, u, model)
     if motion:
         sh.glUniform1i(u["uJoints"], motion['joints'])
         sh.glUniform1f(u["uClock"], view.game_time())
@@ -239,7 +243,7 @@ def bind(view, u, model):
 
 
 def moves(view):
-    return view.vertex_lit() and any(model.get('motion') for model in view._models.values())
+    return view.vertex_lit() and any(model.get('motion') or sway.sways(view, model) for model in view._models.values())
 
 
 def pick_program(view):
@@ -248,7 +252,7 @@ def pick_program(view):
     sh = view._shading
     if "pick_moving" not in sh.programs:
         names = {name: at for name, at in INSTANCE_ATTRIBUTES.items() if name.startswith("aInst")}
-        sh.programs["pick_moving"] = sh._link(PICK_VERTEX, PICK_FRAGMENT, names, ("uPickColour", "uTexC", "uPickCut", *UNIFORMS))
+        sh.programs["pick_moving"] = sh._link(PICK_VERTEX, PICK_FRAGMENT, names, ("uPickColour", "uTexC", "uPickCut", *UNIFORMS, *sway.UNIFORMS))
     program, u = sh.programs["pick_moving"]
     sh.glUseProgram(program)
     sh.glUniform1i(u["uMotion"], UNIT)

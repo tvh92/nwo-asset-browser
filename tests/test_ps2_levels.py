@@ -14,6 +14,7 @@ import numpy as np
 
 from nwo import games
 from nwo.games.ps2 import disc, level, scene, scenery, static, world
+from nwo.levels import level_motion, sway, vertex_lit
 
 ISOS = {game: os.environ.get(f'{game.upper()}_ISO', '') for game in ('rac1', 'rac2', 'rac3', 'rac4')}
 
@@ -158,6 +159,43 @@ class LayerTests(unittest.TestCase):
         self.assertAlmostEqual(slide(1)[0], 0.2, 3)
         self.assertAlmostEqual(slide(1)[1], 0.96, 3)
         self.assertLess(max(min(v, 1 - v) for v in slide(scenery.PERIOD - 1e-6)), 1e-6)
+
+
+class SwayTests(unittest.TestCase):
+    def test_a_class_names_its_mode(self):
+        data = bytearray(0x40)
+        for kind, game, at in (('shrub', 'rac1', 0x14), ('shrub', 'rac4', 0x14), ('tie', 'rac1', 0x24), ('tie', 'rac3', 0x3C)):
+            for flags, mode in ((0x11, 0), (2, 1), (4, 2), (6, 0)):
+                struct.pack_into('<H', data, at, flags)
+                self.assertEqual(scenery.sway_mode(kind, bytes(data), game), mode)
+            struct.pack_into('<H', data, at, 0)
+
+    def test_an_instance_carries_its_mode_and_phase(self):
+        self.assertEqual(sway.code(0, 77), 1)
+        self.assertEqual(scenery.sway_codes('shrub', 'rac2', 2, [0, 1, 9]), [1025, 1089, 1089])
+        self.assertEqual(scenery.sway_codes('tie', 'rac1', 1, [0, 1, 2]), [513, 513, 514])
+        self.assertEqual(scenery.sway_codes('tie', 'rac3', 1, [0, 1, 2]), [513] * 3)
+
+    def test_the_wind_repeats_when_the_clock_starts_again(self):
+        for serial, rate in (('SCUS_971.99', 60), ('SCES_516.07', 50)):
+            self.assertEqual(scenery.frame_rate(serial), rate)
+            self.assertEqual(scenery.PERIOD * rate % sway.PHASES, 0)
+
+    def test_only_a_swaying_model_asks_for_the_clock(self):
+        view = mock.Mock(world=dict(sway=dict(rate=60, models={'a'})))
+        view.game_time.return_value = 2.0
+        sway.bind(view, dict(uSway=5), dict(path='b'))
+        view.game_time.assert_not_called()
+        view._shading.glUniform1i.assert_called_with(5, -1)
+        sway.bind(view, dict(uSway=5), dict(path='a'))
+        view._shading.glUniform1i.assert_called_with(5, 120)
+        self.assertFalse(sway.sways(mock.Mock(world=None), dict(path='a')))
+
+    def test_drawing_and_picking_sway_alike(self):
+        for shader in (vertex_lit.SCENERY_VERTEX, level_motion.PICK_VERTEX):
+            self.assertEqual(shader.count(sway.VERTEX), 1)
+            self.assertEqual(shader.count('swayed('), 2)
+        self.assertNotIn('swayed', vertex_lit.VERTEX)   # Size Matters draws with this one
 
 
 class PlacementTests(unittest.TestCase):
