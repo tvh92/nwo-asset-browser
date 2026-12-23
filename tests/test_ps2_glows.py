@@ -64,7 +64,7 @@ class GroupTests(unittest.TestCase):
 
     def test_rings_fall_behind_their_ship(self):
         where = lambda tick: (np.array([[tick * 0.1, 0.0, 5.0], [tick * 0.9, 0.0, 5.0]]), np.tile(np.eye(3), (2, 1, 1)))   # the second is too fast
-        group = spawned.Rings(75, 2, where, (-1.0, 0, 0))
+        group = spawned.Hoops(75, 2, where, (-1.0, 0, 0))
         found, alphas = group.at(5.0, np.array([30.0, 0, 0]))
         rings = found[alphas > 0, 3]
         self.assertTrue(3 <= len(rings) <= 4)
@@ -149,10 +149,49 @@ class DiscTests(unittest.TestCase):
 
     def test_the_asteroids_of_gaspar_stay_around_the_camera(self):
         rocks = [group for number, group in self.groups(9).items() if 263 <= number <= 266]
-        self.assertEqual(sum(len(rock.matrices) for rock in rocks), 73)
+        self.assertEqual(sum(len(rock.matrices) for rock in rocks), 73 + 4 * rocks[0].asteroids.PIECES)
         near, far = (np.concatenate([rock.at(3.0, eye)[0][:, 3] for rock in rocks]) for eye in (EYE, EYE + 50))
         drifts = np.concatenate([rock.which < 50 for rock in rocks])
         self.assertTrue(np.allclose((far - near)[drifts], 50))
+
+    def test_what_falls_on_gaspar_ends_in_fragments_or_spray(self):
+        found = self.groups(9)
+        rocks, spray = found[263].asteroids, found[417]
+        falls = [rocks.fall(row, cycle)[0] for row in range(8) for cycle in range(4)]
+        for fall in falls:
+            self.assertTrue(fall.pieces or fall.rings)
+            self.assertEqual(bool(fall.rings), fall.lava)
+            self.assertLess(np.linalg.norm(fall.at(fall.end) - fall.at(fall.end - 1)), 130 / 60 + 1e-6)
+        pieces = seen = 0
+        for tick in range(0, 1200, 4):
+            places, alphas = spray.at(tick / 60, EYE)
+            self.assertEqual(len(places), len(spray.matrices))
+            seen = max(seen, int((alphas > 0).sum()))
+            self.assertTrue((np.abs(places[alphas > 0][:, 3, 2] - rocks.LOW) < 3).all())
+            pieces = max(pieces, sum(int((found[kind].at(tick / 60, EYE)[1][-rocks.PIECES:] > 0).sum()) for kind in rocks.CLASSES))
+        self.assertGreater(seen, 20)
+        self.assertGreaterEqual(pieces, 10)
+
+    def test_the_ships_of_batalia_fly_with_their_parts(self):
+        found = self.groups(8)
+        self.assertEqual({444, 462, 463} - set(found), set())
+        self.assertLessEqual({444, 462, 463}, spawned.replaced(level(8)))
+        self.assertEqual((len(found[462].matrices), len(found[566].matrices), len(found[1808].matrices)), (2, 2, 1))
+        for number in (444, 462, 463):
+            before, after = (found[number].at(clock, EYE)[0][:, 3] for clock in (10.0, 11.0))
+            gone = np.linalg.norm(after - before, axis=1)
+            self.assertTrue(((gone > 3) & (gone < 5.01)).all(), gone)       # 5 units a second, less where the path bends
+
+    def test_the_vessels_of_quartu_ride_to_the_gap(self):
+        vessels = self.groups(15)[1257]
+        self.assertEqual(vessels.at(0.0, EYE)[1].sum(), 1)
+        self.assertTrue(np.allclose(vessels.at(5.0, EYE)[0][0, 3], (224.213, 308.67, 48.96), atol=0.03))
+        self.assertEqual(max(vessels.at(tick / 60, EYE)[1].sum() for tick in range(0, 900, 5)), 3)      # the belts run out of step
+
+    def test_the_rails_of_aridia_are_drawn_in(self):
+        found = self.groups(2)
+        for number in (1057, 1058):
+            self.assertTrue(np.allclose(found[number].matrices[0, 3], (264.40, 253.43, 19.75), atol=0.01))
 
 
 class ViewerTests(unittest.TestCase):
