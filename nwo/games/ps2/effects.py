@@ -493,6 +493,28 @@ class Collision:
                 return float(height[hit].max())
         return None
 
+    def line(self, start, end):
+        """The share of the way from ``start`` to ``end`` at which the first face is met, or None."""
+        start = np.asarray(start, np.float64)
+        way = np.asarray(end, np.float64) - start
+        steps = start + np.linspace(0, 1, int(np.abs(way).max() // 0.5) + 2)[:, None] * way
+        first = None
+        for key in dict.fromkeys(map(tuple, (steps // 4).astype(int).tolist())):   # the cells on the way
+            tris = self.cell(*key)
+            if tris is None:
+                continue
+            a, u, v = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+            normal, off = np.cross(u, v), start - a
+            along = normal @ way
+            with np.errstate(divide='ignore', invalid='ignore'):
+                share = -(normal * off).sum(1) / along
+                turned = np.cross(off, way)
+                s, t = -(v * turned).sum(1) / along, (u * turned).sum(1) / along
+                hit = (along > 0) & (s >= 0) & (t >= 0) & (s + t <= 1) & (share >= 0) & (share <= 1)
+            if hit.any() and (first is None or share[hit].min() < first):
+                first = float(share[hit].min())
+        return first
+
 
 class Ground:
     """The height map a level keeps for its weather: a byte a unit, 0 the highest."""
