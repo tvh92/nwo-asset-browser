@@ -491,6 +491,79 @@ class Drips(Group):
         return self._matrices(), np.ones(self.MOST)
 
 
+class Wire:
+    """l10/mobys/path_spark_emitter.c, class 947: the runs of a spark along a wire and the rests between them, and the balls it leaves
+    (path_spark_effect.c, class 1090). All of it follows from the time, so that the light (``lights.Runner``), the balls and the glows
+    around them (``particles.Glowing``) go together. A tick or two that the game's spark waits at the end by chance is left out."""
+
+    SPEED, REST, LIFE = 5 / 60, 120, 119       # the game's 10 / (5 / 60) ticks come out just below 120
+
+    def __init__(self, points, number=0):
+        self.points, self.number, self.kept = points, number, {}
+        self.apart = np.linalg.norm(points[1] - points[0])
+        self.ticks = math.ceil((len(points) - 1) * self.apart / self.SPEED)
+
+    def along(self, distances):
+        """path_sample_at_distance: the places that far along, which counts every piece as long as the first."""
+        at = np.clip(np.asarray(distances) / self.apart, 0, len(self.points) - 1)
+        first = np.minimum(at.astype(int), len(self.points) - 2)
+        way = self.points[first + 1] - self.points[first]
+        over = (at - first)[..., None] * self.apart / np.maximum(np.linalg.norm(way, axis=-1, keepdims=True), 1e-9)
+        return self.points[first] + way * np.where(at[..., None] < len(self.points) - 1, over, 1.0)
+
+    def run(self, tick):
+        """(the number of the run, how many ticks it has gone on: more than ``ticks`` in the rest after it)."""
+        turn, since = divmod(tick - 2, self.ticks + self.REST)
+        return turn, since + 1
+
+    def births(self, turn):
+        """The balls of a run: (the ticks of it at which they start, what a tick leaves of their speed)."""
+        if turn not in self.kept:
+            random = np.random.default_rng((self.number, turn & 0xFFFFFFFF))
+            ticks, slows = np.arange(1, self.ticks + 1), random.uniform(0.97, 0.999, self.ticks)
+            odd = (turn * (self.ticks + self.REST) + 1 + ticks) % 2 == 1
+            shown = odd & (random.integers(0, 2, self.ticks) == 0)
+            self.kept = {turn: (ticks[shown], slows[shown])}
+        return self.kept[turn]
+
+
+def wires(r):
+    """The ``Wire``s of a level; ``r``: anything with its ``level``, ``placed`` and ``gameplay``."""
+    if r.level.number != 10:
+        return []
+    ways = [struct.unpack_from('<i', thing['settings'])[0] for thing in r.placed if thing['number'] == 947]
+    return [Wire(path(r.gameplay, way), k) for k, way in enumerate(ways) if way >= 0]
+
+
+class Balls(Group):
+    """l10/mobys/path_spark_effect.c, class 1090: they run on after the spark ever slower, grow, and shrink in their last second."""
+
+    moves, MOST, GROWN = True, 60, 0.5          # one of two ticks can start one, and it lives for 119
+
+    def __init__(self, wires):
+        self.wires = wires
+        super().__init__(1090, np.zeros((self.MOST * len(wires), 4, 3)))
+        self.colours = [(0x7F, 0x40, 0)] * len(self.matrices)
+
+    def at(self, clock, _eye):
+        tick = round(clock * 60)
+        found = np.zeros((len(self.wires), self.MOST, 4, 3))
+        for wire, rows in zip(self.wires, found):
+            turn, since = wire.run(tick)
+            starts, slows = wire.births(turn)
+            ages = since - starts
+            living = (ages > 0) & (ages < wire.LIFE)
+            starts, slows, ages = starts[living], slows[living], ages[living]
+            places = wire.along(wire.SPEED * (starts + (1 - slows ** ages) / (1 - slows)))
+            half, quarter = wire.LIFE // 2, wire.LIFE // 4
+            sizes = self.GROWN * np.minimum(np.minimum(ages, wire.LIFE - quarter * 3 - 1) / quarter,
+                                            np.where(wire.LIFE - ages < half, (wire.LIFE - ages) / half, 9))
+            turns = np.random.default_rng(tick & 0xFFFFFFFF).uniform(-math.pi, math.pi, places.shape)
+            rows[:len(places)] = world.euler_columns(places, turns, sizes)[:, :, :3]
+        found = found.reshape(-1, 4, 3)
+        return found, np.full(len(found), 0.5)
+
+
 class Gunship:
     """l08/mobys/gunship.c: the parts of the gunship. Three of them turn, and carry the rest. The one with the gun looks at the
     camera, which stands for Ratchet."""
@@ -716,6 +789,11 @@ def path(gameplay, index):
     return np.frombuffer(gameplay, '<f4', points * 4, at + 16).reshape(-1, 4)[:, :3].astype(np.float64)
 
 
+def balls(r):
+    found = wires(r)
+    return [Balls(found)] if found else []
+
+
 def movers(r):
     things = [thing for thing in r.objects(899) if struct.unpack_from('<i', thing['settings'])[0] >= 0] if r.number == 3 else []
     return [Movers(898, [path(r.gameplay, struct.unpack_from('<i', thing['settings'])[0]) for thing in things], things)] if things else []
@@ -758,7 +836,7 @@ def replaced(level):
 
 
 MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
-          gunship, swarms, asteroids, tankers)
+          gunship, swarms, asteroids, tankers, balls)
 
 
 def made(level, reader):

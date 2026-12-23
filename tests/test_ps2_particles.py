@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from nwo.games.ps2 import effects, glows, lights, liquids, particles
+from nwo.games.ps2 import effects, glows, lights, liquids, particles, spawned
 from nwo.levels import live_effects
 
 ISO = os.environ.get('RAC1_ISO', '')
@@ -130,11 +130,27 @@ class LightTests(unittest.TestCase):
         self.assertIsNone(self.flicker(box).tick(np.array([2.1, 0, 0])))
 
     def test_a_runner_rests_at_the_end_of_its_wire(self):
-        runner = lights.Runner(np.array([[0.0, 0, 0], [1, 0, 0], [2, 0, 0]]))
-        places = [runner.tick(None) for _ in range(300)]
+        made = lights.Lights([lights.Runner(spawned.Wire(np.array([[0.0, 0, 0], [1, 0, 0], [2, 0, 0]])))])
+        places = []
+        for tick in range(1, 301):
+            made.level_time = tick * effects.TICK
+            made.step(1, None, None)
+            places.append(made.lit[0][0] if made.lit else None)
         self.assertIsNone(places[0])
-        self.assertAlmostEqual(places[12][0][0], 1.0)
-        self.assertEqual(sum(p is None for p in places[1:160]), lights.Runner.REST)
+        self.assertAlmostEqual(places[12][0], 1.0)
+        self.assertEqual(sum(place is None for place in places[1:160]), spawned.Wire.REST)
+
+    def test_balls_and_their_glows_go_together(self):
+        wire = spawned.Wire(np.array([[0.0, 0, 0], [3, 0, 0], [6, 0, 0], [6, 3, 0]]))
+        group, engine = spawned.Balls([wire]), particles.Particles([particles.Glowing([wire])], lambda _kind: [7])
+        engine.eye = np.zeros(3)
+        for tick in range(1, 140):
+            engine.step(1, (0, 0, 0), AHEAD)
+        matrices = group.at(tick * effects.TICK, None)[0]
+        balls = matrices[np.abs(matrices[:, :3]).sum((1, 2)) > 0, 3]
+        glows_ = engine.frame(None, None)['particles']['position'][:, np.argsort(effects._ORDER)]
+        self.assertGreater(len(balls), 5)
+        self.assertTrue(all(np.linalg.norm(glows_ - ball, axis=1).min() < 0.1 for ball in balls))
 
     def test_the_viewer_keeps_the_eight_nearest(self):
         effects = live_effects.Effects.__new__(live_effects.Effects)

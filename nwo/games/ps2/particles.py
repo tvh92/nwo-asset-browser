@@ -21,7 +21,7 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import anim, effects, glows, liquids, moby, world
+from nwo.games.ps2 import anim, effects, glows, liquids, moby, spawned, world
 from nwo.games.ps2.effects import TICK, _ORDER
 from nwo.games.ps2.mesh import AXES
 
@@ -278,6 +278,20 @@ def glowing(p, _e):
     return over
 
 
+def following(p, e):
+    """Kind 26, update_source_attached_fading_effect_particle: a glow around an object. The objects here are ``spawned.Balls``, whose
+    way along their wire is kept in words the game leaves unused."""
+    over = timer(p.h[:, 18])
+    left, whole = p.h[:, 18].astype(np.int64), p.i[:, 10]
+    p.colour[:] = np.where(left < whole // 5, alpha(p.colour, p.i[:, 11] * left // np.maximum(whole // 3, 1)), p.colour)
+    p.f[:, 12] += p.f[:, 13]
+    p.f[:, 13] *= p.f[:, 14]
+    for number in np.unique(p.i[:, 8]).tolist():
+        own = p.i[:, 8] == number
+        p.position[own] = e.wires[number].along(p.f[own, 12])
+    return over
+
+
 def smoking(p, _e):
     """Kind 23, update_moving_spinning_fade_in_out_effect_particle, as class 760 makes it: half a second to come in (3), then its
     life to go out (2)."""
@@ -437,7 +451,7 @@ def blowing(p, _e):
     return timer(p.life)
 
 
-UPDATES = {1: splash, 2: spark, 6: driven, 15: shrinking, 16: debris, 22: exhaust, 23: smoking, 40: flame, 43: glowing, 41: ageing, 45: rippling, 59: ageing, 60: drifting, 64: bursting, 71: seeking,
+UPDATES = {1: splash, 2: spark, 6: driven, 15: shrinking, 16: debris, 22: exhaust, 23: smoking, 26: following, 40: flame, 43: glowing, 41: ageing, 45: rippling, 59: ageing, 60: drifting, 64: bursting, 71: seeking,
            73: snowflake, 77: blowing}
 
 
@@ -1185,6 +1199,31 @@ class Beams(Emitter):
                    [np.array(first)[own], np.full(own.sum(), 15), times[own]], kind)
 
 
+class Glowing(Emitter):
+    """l10/mobys/path_spark_emitter.c, class 947: the glows around the balls that a spark leaves on its wire."""
+
+    reach = 224.0
+
+    def __init__(self, wires):
+        super().__init__([wire.points.mean(0) for wire in wires])
+        self.wires = wires
+
+    def start(self, engine):
+        engine.wires = self.wires
+
+    def tick(self, e, on):
+        for k in on.tolist():
+            wire = self.wires[k]
+            turn, since = wire.run(e.now)
+            starts, slows = wire.births(turn)
+            new = starts == since
+            if new.any():
+                p = e.make(26, 1, colour=0x1F4F7F7F, life=0, size=126000.0, position=wire.along(since * wire.SPEED)[None], far=224,
+                           blend=BLENDED, spin=e.random.integers(0, 256))
+                p.i[:, 8], p.h[:, 18], p.i[:, 10], p.i[:, 11] = k, wire.LIFE, wire.LIFE, 0x1F
+                p.f[:, 12], p.f[:, 13], p.f[:, 14] = since * wire.SPEED, wire.SPEED, slows[new]
+
+
 class Veils(Emitter):
     """shared/props/linked_spark_emitter.c, class 78: the field of sparks that closes a way, 10 units wide and 5 high."""
 
@@ -1383,7 +1422,7 @@ SHARED = {1134: rays(sparks=bolt_sparks), 750: waiting, 803: targets, 78: standi
 directed = lambda _r, things: [Directed(things)]
 GIVERS = {0: {760: smoke}, 2: {1479: vents}, 6: {1512: cables, 911: lambda r, t: [Gas(t, r.program.words(0x161CEC, '4f2I5i3f'))]},
           8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)]},
-          10: {702: lambda _r, t: [Torches(t)], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners)},
+          10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda _r, t: [Torches(t)], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners)},
           14: {1224: beams}}
 
 
@@ -1431,7 +1470,7 @@ class Reader:
 MADE = {0: (0x272F68, 0x26D000), 1: (0x288410, 0x3089F0), 2: (0x2E0450, 0x2EF020, 0x274530, 0x2EBA88), 3: (0x2D0BD8, 0x261458, 0x2DDED8),
         4: (0x2D9A58, 0x265A30, 0x2E2C88), 5: (0x3098D8, 0x29D258, 0x31A9B0), 6: (0x2E6270, 0x2F3AD8, 0x308C68, 0x281DF8,
         0x3060F8, 0x2F7628), 7: (0x302238, 0x29B3F8, 0x31C340), 8: (0x2F5830, 0x308C90, 0x27D448, 0x3040C0), 9: (0x2F8C70,
-        0x291A80, 0x303040), 10: (0x2C7A20, 0x2C74B8, 0x2C9590, 0x2E5BE0, 0x2BE858, 0x2EA1F0, 0x265FB0, 0x2DE630, 0x2D98F0), 11: (0x300010,
+        0x291A80, 0x303040), 10: (0x2C7A20, 0x2C74B8, 0x2C9590, 0x2E5BE0, 0x2BE858, 0x2EA1F0, 0x265FB0, 0x2DE630, 0x2D98F0, 0x2DD270), 11: (0x300010,
         0x2983A0, 0x30C480), 12: (0x308BE0, 0x28B8A8, 0x300B00), 13: (0x2FA708, 0x27EB58, 0x3046A0), 14: (0x2F2CB8, 0x27ABF8,
         0x300968, 0x3017F8), 15: (0x2DB100, 0x262888, 0x2E54C0, 0x2647F0), 16: (0x2D6378, 0x26E3A8, 0x2DFF38), 17: (0x26CA50, 0x2E4D48,
         0x26E978, 0x2E3A30), 18: (0x2E19D8, 0x274FD8, 0x2ED990)}

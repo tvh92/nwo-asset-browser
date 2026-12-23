@@ -17,7 +17,7 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import liquids, particles, world
+from nwo.games.ps2 import liquids, particles, spawned, world
 from nwo.games.ps2.effects import TICK, _ORDER
 
 
@@ -52,23 +52,14 @@ class Flicker:
 class Runner:
     """l10/mobys/path_spark_emitter.c, class 947: a spark that runs along a wire, and again two seconds later."""
 
-    RADIUS, COLOUR, SPEED, REST = 3.0, np.array([1.0, 1.0, 0.5]), 5 * TICK, 120
+    RADIUS, COLOUR = 3.0, np.array([1.0, 1.0, 0.5])
 
-    def __init__(self, path):
-        self.path, self.apart, self.at, self.wait = path, np.linalg.norm(path[1] - path[0]), 0.0, 1
+    def __init__(self, wire):
+        self.wire, self.now = wire, 0
 
     def tick(self, _eye):
-        if self.wait:
-            self.wait -= 1
-            self.at = 0.0
-            return None
-        self.at += self.SPEED
-        k, share = divmod(self.at / self.apart, 1)
-        k = int(k)
-        if k >= len(self.path) - 1:
-            self.wait = self.REST
-            return self.path[-1], self.RADIUS, self.COLOUR, 0.0
-        return self.path[k] + (self.path[k + 1] - self.path[k]) * share, self.RADIUS, self.COLOUR, 0.0
+        since = self.wire.run(self.now)[1]
+        return (self.wire.along(since * self.wire.SPEED), self.RADIUS, self.COLOUR, 0.0) if 1 <= since <= self.wire.ticks else None
 
 
 class Shocks:
@@ -92,10 +83,13 @@ class Lights:
     """The lights of a level as one effect of ``effects``' kind, which draws nothing."""
 
     def __init__(self, sources):
-        self.sources, self.lit = sources, []
+        self.sources, self.lit, self.level_time = sources, [], None     # the viewer's level time in seconds
 
     def step(self, ticks, eye, _forward):
-        for _ in range(ticks):
+        end = round((self.level_time or 0.0) / TICK)
+        for now in range(end - ticks + 1, end + 1):
+            for source in self.sources:
+                source.now = now
             self.lit = [light for light in (source.tick(eye) for source in self.sources) if light]
 
     def frame(self, _eye, _forward):
@@ -113,7 +107,7 @@ def made(level):
         return []
     liquids.Program(level)   # the classes are these in the known build only
     gameplay, random, found = level.gameplay(), np.random.default_rng(1), []
-    boxes, ways = None, None
+    boxes = None
 
     def box(number):
         nonlocal boxes
@@ -129,16 +123,12 @@ def made(level):
                 colours = np.frombuffer(own, '<f4', count * 4).reshape(-1, 4)[:, :3] / 256
                 found.append(Flicker(place, colours, struct.unpack_from('<2i', own, 0x50), *struct.unpack_from('<2f', own, 0x5C),
                                      struct.unpack_from('<f', own, 0x4C)[0], box(within) if within >= 0 else None, random))
-        elif number == 947 and level.number == 10:
-            ways = ways or particles.paths(gameplay)
-            path = struct.unpack_from('<i', own)[0]
-            if path >= 0:
-                found.append(Runner(ways[path][:, :3].astype(float)))
         elif number == 655:
             lines = [[box(k)[3] for k in line if k >= 0] for line in struct.iter_unpack('<8i', own[0x90:0xF0])]
             within = struct.unpack_from('<i', own, 0x124)[0]
             if any(len(line) > 1 for line in lines):
                 found.append(Shocks([line for line in lines if len(line) > 1], box(within) if within >= 0 else None, random))
+    found += [Runner(wire) for wire in spawned.wires(particles.Reader(level))]
     return [Lights(found)] if found else []
 
 

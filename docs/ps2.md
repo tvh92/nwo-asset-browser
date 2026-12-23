@@ -194,6 +194,7 @@ Pools and rain were checked against the game's code in the emulator. The setting
 **What a level creates** (`spawned.py`). `Group.at` gives the places of the objects of one class at any time; `live_effects.Effects.refresh` asks for them each frame, all at one time. The recording's objects of those classes are not shown.
 
 - **Still**: the other parts of round doors, split doors, gates and drawbridges as they stand at the start, teleporter leaves, locks, the gadgebots' pads, turret stands.
+- **Balls on wires** of Orxon (class 1090): what the sparks of class 947 leave behind. `spawned.Wire` tells from the time alone where a spark and its balls are, so the light of `lights.py`, the balls and the glows around them in `particles.py` go together.
 - **Turning**: energy spheres, and the parts of Batalia's gunship, whose place is the placed ship's.
 - **Path movers** of Kerwan (class 898, launched by the placed 899): rows along paths.
 - **Butterflies** of Eudora (class 85, launched by 86): each swarm follows an invisible middle along a path; they keep apart and stay above the ground. The game also turns them away from walls, which is left out.
@@ -214,20 +215,20 @@ Inferred: an object that takes Ratchet's light and colour in the game takes its 
 - **Sparks:** Nebula G34's broken cables (1512) and Oltanis' beams (1224). `glows.Strikes` tells when and where a beam strikes, from its number and the time alone, so the beam and its sparks are of the same strike.
 - **Ships' trails:** the smoke of Novalis' jets (660 with 27), the sparks of the ships over Batalia (438), Aridia, Gaspar (1212 and 1213) and Orxon (1973), and the smoke of Kerwan's traffic (115 to 118, 120 and 132). `made` takes a function for each class that tells where its ships are at a tick. Without it they trail nothing, and the recording leaves them out as well.
 - **Water and weather:** the foam below Batalia's falls (1641), Orxon's bubbles (1544) and drops (1240), and Hoven's snow (1400).
-- **Glows made of particles:** the rays around gold bolts (1134, with sparks), infobots that stand (750), energy balls (1038) and the gadgets and items that lie in the levels (470, 18, 1005, 1016, 1120, 1290, 1354, 1388 and 1428); Orxon's scanners (1301), the targets of class 803 and the veils of class 78.
+- **Glows made of particles:** the rays around gold bolts (1134, with sparks), infobots that stand (750), energy balls (1038) and the gadgets and items that lie in the levels (470, 18, 1005, 1016, 1120, 1290, 1354, 1388 and 1428); Orxon's scanners (1301), the glows around the balls on its wires (947), the targets of class 803 and the veils of class 78.
 
 The glows of things to pick up are hidden with the objects (`Particles.tied`).
 
 The game makes them near the camera and Ratchet only. Here an object starts when the camera is within the distance at which its particles have faded out, plus 16 units, whichever way the camera looks. After a jump of the camera, 150 ticks run at once so that the air is not empty. From 6,000 living particles on, the objects furthest away stop, and 8,000 is the most; the game's pool holds 2,048. The levels stay below 2,000.
 
-`lights.py` makes the point lights: the flickering ones of Novalis and Nebula G34 (class 1504), the two sparks that run along wires in Orxon (947), and the flashes over the electric water (655) of Quartu and Veldin Orbit. The game has eight lights and gives them to who asks first. Here each object holds its light by the camera's place, and the eight whose reach is nearest to the camera are drawn.
+`lights.py` makes the point lights: the flickering ones of Novalis and Nebula G34 (class 1504), the two sparks that run along wires in Orxon (947, which show as balls they leave behind), and the flashes over the electric water (655) of Quartu and Veldin Orbit. The game has eight lights and gives them to who asks first. Here each object holds its light by the camera's place, and the eight whose reach is nearest to the camera are drawn.
 
 What is not the game's, or is missing:
 
 - The flashes over electric water never pause: the length of the pause is nought in the program, and the first wait of 200 ticks is left out. They show from inside the object's volume, as in the game, but for the camera instead of Ratchet.
 - Orxon's flames go through walls; the game stops them there.
 - The rays stay at the place in the gameplay file. The game lifts and rocks some of these objects.
-- What only a fight, Ratchet or a switch starts is left out. So are, for now: the glowing balls on the wires (947) in Orxon, the bubbles of class 1524 in Pokitaru, the sparks of Kerwan's traffic of classes 75 and 119, which are objects of their own, and those of the platforms of class 240 in Hoven. The recording still shows those of them that it caught.
+- What only a fight, Ratchet or a switch starts is left out. So are, for now: the sparks of Kerwan's traffic of classes 75 and 119, which are objects of their own, and those of the platforms of class 240 in Hoven. The recording still shows those of them that it caught.
 
 The update rules were compared with the game's own functions in the emulator, from equal records: every kind but the one of the targets and one that no emitter uses ends at the same tick, with places and sizes equal up to rounding and colours within one step. The targets' places stay within 0.0005 unit. Random numbers differ, so for the emitters the rates and ranges were compared, and they agree where the game's pool is not full. Nebula G34's light has the game's colours, place and radius.
 
