@@ -124,13 +124,16 @@ def metal_mask(parts):
     return np.concatenate([np.full(len(p['positions']), p['role'] == 'metal') for p in parts])
 
 
-def moving(look, instances):
-    """The geometry entries that make every instance of a model play its ``Pose``'s clip, from its start as the games do."""
+def moving(look, instances, paces=None):
+    """The geometry entries that make every instance of a model play its ``Pose``'s clip, from its start as the games do.
+    ``paces``: how fast each plays it."""
     part = {k: np.concatenate([p[k] for p in look.bind]) for k in ('positions', 'normals', 'joints', 'weights')}
     motion = Motion(part, instances, look.clip.shape[1])
     motion.clip('clip', look.clip, look.rate)
     for i in range(instances):
         motion.play(i, 'clip')
+        if paces is not None:
+            motion.speed(i, paces[i])
     low, high = motion.bounds()
     return dict(motion=motion.packed(), bounds=(low.tolist(), high.tolist()),
                 radius=float(np.linalg.norm(np.maximum(np.abs(low), np.abs(high)))))
@@ -319,6 +322,8 @@ class _Loader:
         except _ERRORS as error:
             self.out.put(('note', 'mobys', f'no class table, so every first sequence is assumed: {error}'))
         shown = np.array([self.wanted(name) for name in names], bool)
+        if self.effect_zones():     # ``spawned`` draws these where they fly
+            shown &= ~np.isin(placed.numbers, list(spawned.replaced(self.source.level(self.number))))
         for number, count in Counter(placed.numbers[shown].tolist()).most_common():
             if self.cancel.is_set():
                 return None
@@ -453,7 +458,8 @@ class _Loader:
                 continue
             try:
                 asset = self.source.asset(row['key'], reference)
-                look, _notes = moby_look(asset, self.game, moving=False)
+                paces = getattr(group, 'paces', None)
+                look, _notes = moby_look(asset, self.game, number=number, moving=paces is not None)
                 shape, normals = geometry(look.parts, hooks._namer(self.source, asset.textures)), unit_normals(look.parts)
                 shape['metal_sphere'], metal = look.sphere, metal_mask(look.parts)
                 colours, placed = [], [[] for _ in frames]
@@ -471,6 +477,8 @@ class _Loader:
                     for (at, _item), matrix in zip(items, matrices):
                         placed[at].append(matrix)
                 shape['instance_colours'] = np.stack(colours)
+                if paces is not None and look.clip is not None:
+                    shape.update(moving(look, len(paces), paces))
             except _ERRORS as error:
                 self.error(row['path'], error)
                 continue

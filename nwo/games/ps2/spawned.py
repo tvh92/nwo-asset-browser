@@ -117,6 +117,7 @@ class Group:
     ``selects`` say how each is lit."""
 
     moves, owners = False, ()
+    paces = None        # how fast each plays its sequence, for a class that keeps moving
 
     def __init__(self, number, matrices, makers=None):
         self.number, self.matrices = number, np.asarray(matrices, np.float64).reshape(-1, 4, 3)
@@ -225,6 +226,7 @@ class Swarms(Group):
         self.of, self.middles, total = np.repeat(np.arange(len(makers)), self.counts), np.array(middles, np.float64), sum(self.counts)
         self.legs, self.clock = [0] * len(makers), None
         pace = (random.uniform(0.6, 1.2, total) + 1.0) * 0.5
+        self.paces = pace * 2.0 - 1.0
         self.speed, self.turn = np.array(speeds) * pace, np.array(speeds) * pace * 0.05 * pace
         self.pull = np.array(self.counts)[self.of] * 2.073
         spread = unit(random.normal(size=(total, 3))) * random.uniform(0.6, 0.9, (total, 1))
@@ -413,6 +415,21 @@ class Tankers(Group):
                 sized[:3] *= self.SIZE
                 found.append(sized)
         return np.stack(found), np.ones(len(found))
+
+
+class Fronts(Group):
+    """The tankers themselves, which fly ahead of their parts from the start of the level on."""
+
+    moves = True
+
+    def __init__(self, parts, makers):
+        self.parts, self.sizes = parts, [maker['scale'] for maker in makers]
+        super().__init__(1264, self.at(0.0, None)[0], makers)
+
+    def at(self, clock, _eye):
+        found = np.stack([matrix(*self.parts.front(k, clock)) for k in range(len(self.sizes))])
+        found[:, :3] *= np.array(self.sizes)[:, None, None]
+        return found, np.ones(len(found))
 
 
 class Gunship:
@@ -662,7 +679,15 @@ def asteroids(r):
 
 def tankers(r):
     things = r.objects(1264) if r.number == 11 else []
-    return [Tankers(r, things)] if things else []
+    if not things:
+        return []
+    parts = Tankers(r, things)
+    return [parts, Fronts(parts, things)]
+
+
+def replaced(level):
+    """The classes of placed objects that a group here draws instead, where it takes them."""
+    return frozenset({1264}) if liquids.supported(level) and level.number == 11 else frozenset()
 
 
 MAKERS = (halos, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
