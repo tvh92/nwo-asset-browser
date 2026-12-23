@@ -29,7 +29,7 @@ from nwo.games.ps2 import disc as disc_mod
 from nwo.games.ps2 import level as level_mod
 from nwo.games.ps2 import moby
 
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 DATA = Path(__file__).resolve().parent / 'data'
 LEVELS_KEPT = 3
 CLANK = 10

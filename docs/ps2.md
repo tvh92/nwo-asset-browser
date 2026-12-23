@@ -74,7 +74,7 @@ The Level type lists the disc's levels and loads one as a scene (`scene.py`, `wo
 | --- | --- |
 | `terrain`, `terrain_chunk_<n>` | The ground and large structures. The chunks are the parts the later games stream while Ratchet moves |
 | `ties`, `shrubs` | Level pieces and small scenery, one instance per placement |
-| `mobys`, `mobys_mission_<nn>` | Characters, crates and other objects where the level places them, in the first frame of their first clip. The later games tie some to a mission |
+| `mobys`, `mobys_mission_<nn>` | Characters, crates and other objects where the level places them, [moving](#what-placed-mobys-play). The later games tie some to a mission |
 | `effects`, `particles`, `point_lights`, `mobys_spawned` | Ratchet & Clank only: what the running level makes ([below](#what-a-running-level-makes)) |
 
 A picked model opens in the Model tab, except terrain, which has no entry there.
@@ -108,11 +108,11 @@ Each instance has its own phase, from the memory address of its matrix. The orde
 
 Not shown:
 
-- What level code changes on the objects a level places: colours, positions, visibility and animation. Every mission's mobys are in the list at once.
+- What level code changes on the objects a level places: colours, positions, visibility, and any animation past the one they start in. Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
 - Water, particles, point lights and created objects of Going Commando, Up Your Arsenal and Deadlocked.
 - The star sprites of one Going Commando level (2) and of some Deadlocked levels.
-- A blend of two light sets on a moby (its first set is used).
+- The fades between two light sets that level code gives a moby. The placed record has room for one, but none of the four discs uses it, so the set a moby is placed with is the one it starts in.
 
 ### The moving sky
 
@@ -127,6 +127,34 @@ The sky is up to eight shells around the camera, drawn one over the other. `sky.
 - The angles turn about Z first, then Y, then X.
 - In Going Commando's two Aranos levels (0 and 14) the game multiplies the speed by how far the camera looks along the level's X axis. The viewer does the same with its own camera. In one camera state of level 0 the game takes the Y axis instead; that is not applied.
 - **Stars** (Ratchet & Clank levels 0, 2, 5, 6, 7, 13, 15 and 17): 128 or 256 sprites between two shells, added to the picture. Most stand still and flicker, 8 to 16 cross the sky, and six in level 6 glow in turn. Numbers, sizes, colours, paths and pictures are the game's. The places and the flicker are random in the game and depend on all that happened before, so here they are one possible sky, the same every time.
+
+### What placed mobys play
+
+`moby_motion.py` picks one sequence a class and `nwo/levels/level_motion.py` plays it on the video card. **Animate** holds it. No file names an idle. The games start every moby on its class's sequence 0 at the first key, all in step, and repeat it at 60 ticks a second until the class's update function changes it. That start is read in Ratchet & Clank's decompiled code and Deadlocked's, and taken to hold for the two games between them. A picked moby's `class` line names the sequence and whose choice it is:
+
+| Note | Meaning |
+| --- | --- |
+| class without code | The level program's class table gives the class no update function, so sequence 0 simply repeats. Read from the disc, all four games |
+| its code's start | Ratchet & Clank only: Lombyte's C of the class never changes the animation (`KEEPS`), or its first state sets this sequence (`STARTS`) |
+| assumed | Sequence 0, because nothing readable says otherwise. This is most classes, and all with code in the later three games |
+| held | Also assumed, but the sequence does not run back into its start, like a door that opens. The moby stands in its first key |
+
+The held rule is this browser's own: the step from the last key to the first must turn a joint by over 30 degrees, or move one by over half a model unit, and be over 2.5 times the largest step between two keys. Classes the first two notes cover are never held.
+
+Approximate or left out:
+
+- The stored light of a vertex is computed for the first pose and does not follow the moving normal.
+- A clip of over 240 sampled frames is sampled more thinly, evenly over its loop.
+- Speeds other than 1 that a few classes' code sets, and blends between sequences.
+- Ratchet at the level's start plays the first of his own sequences, which is assumed to be his idle.
+
+### Metal layers and bangles
+
+A class's metal layer is drawn over its body under **Game vertex light**, as OpenRAC's notes and rac-rs2 describe the console's pass. The other lightings leave it out. A vertex's normal looks up the level's chrome (128 x 128) or glass (64 x 64) map, turned to the line from the camera to the object. Each light adds a quarter of what it adds to the body to a grey of 0x70, and the layer fades out between 8 and 24 units from the object's sphere, which is the first 16 bytes of its sequence. The maps are the first two pictures of the stash of moby textures in the later three games. Deadlocked's are not swizzled, unlike its other textures, and equal Up Your Arsenal's. The formula is read from Ratchet & Clank and Up Your Arsenal and taken to hold for the other two games. The console pulls the layer a hair towards the camera; the amount used here (0.2% of the distance) is this browser's.
+
+Bangles stay off on a class with a body. Going Commando and Up Your Arsenal keep the shown ones in a word of the moby that starts at zero, which means the body alone; pieces of a broken crate are objects of their own that show one bangle. Deadlocked's word is not identified, so its default is assumed to be the same. Ratchet & Clank places no class with bangles.
+
+Not drawn: the glow colour that makes some packets of a class unlit (lamps, eyes).
 
 ### What a running level makes
 
@@ -169,7 +197,7 @@ How it differs from play:
 - Texels under half alpha are cut out where at least a tenth of a texture is solid. A mostly see-through texture is drawn solid.
 - Some classes have no texture on the disc because the game binds one while it runs (Going Commando's ship). They are drawn untextured, with a note.
 - Up Your Arsenal's Clank takes the first of his two skins. For the class scenes load this is inferred.
-- Deadlocked's chrome map is not found, so its metal layers are untextured.
+- The Model tab shows a metal layer without its reflection; the [level viewer](#metal-layers-and-bangles) draws it.
 - The Model tab and the exports leave out a tie's second texture pass; the model's notes say so. The [level viewer](#the-ties-second-texture-pass) draws it under **Game vertex light**.
 - A flat card seen edge-on gives an empty thumbnail.
 
@@ -184,9 +212,10 @@ This decodes every model and texture and poses every clip. `tests/test_ps2_game.
 ## Credits
 
 - [Wrench](https://github.com/chaoticgd/wrench) by chaoticgd and contributors, GPL-3.0-or-later: the disc, level, class, texture and compression formats this reader is written from, and most of the names.
-- [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT (its `port/`, which the seas' grids follow, GPL-3.0-or-later), Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets, bangles, gadget banks, ships, scene classes and animation frames, the terrain, light, fog and sky of levels, and the wind. They credit ReRAC (ISC).
+- [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT (its `port/`, which the seas' grids follow, GPL-3.0-or-later), Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets and how they are lit, bangles, gadget banks, ships, scene classes and animation frames, the terrain, light, fog and sky of levels, and the wind. They credit ReRAC (ISC).
 - [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames and where a tie keeps its second texture pass, as its `port/uyafmt` describes them, what the ties' VU0 program computes, and the turning of the sky shells.
 - [Replanetizer](https://github.com/RatchetModding/Replanetizer) by the RatchetModding contributors, GPL-3.0: further class names.
-- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's water, falls and rain, which `effects.py` and `liquids.py` follow, and of its sky, which `sky.py` follows.
-- [rac-rs2](https://github.com/AsobiCodes/rac-rs2), GPL-3.0: the corners and blending of Ratchet & Clank's star sprites.
+- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's water, falls and rain, which `effects.py` and `liquids.py` follow, and of its sky, which `sky.py` follows, and how its mobys start and which of its classes keep or set their animation (`moby_motion.py`).
+- [rac-rs2](https://github.com/AsobiCodes/rac-rs2), GPL-3.0: the corners and blending of Ratchet & Clank's star sprites, and how the metal layer's map is turned to the camera, which the shader in `nwo/levels/vertex_lit.py` follows.
+- [rac4-decomp](https://github.com/OpenRAC/rac4-decomp), GPL-3.0: how Deadlocked's constructor starts a moby. No code of it is used.
 - [Map-O-Matic](https://github.com/badger41/ratchet-map-o-matic): its documented findings on Deadlocked's light scales and 5-bit colours. No code of it is used.

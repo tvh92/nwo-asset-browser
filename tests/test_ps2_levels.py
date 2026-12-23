@@ -35,9 +35,21 @@ class LightTests(unittest.TestCase):
         out = world.lit(one_light(-0.5), 0, np.array([[0, 0, -1.0]]), np.full((1, 3), 100))
         self.assertEqual(out[0].tolist(), [164, 164, 164])
 
+    def test_a_metal_layer_takes_a_quarter_of_the_light_over_a_fixed_grey(self):
+        normals = np.array([[0, 0, 1.0], [0, 0, -1], [0, 0, 1]])
+        out = world.lit_moby(normals, np.eye(4), 0, (10, 10, 10), one_light(-0.5), np.array([False, True, True]))
+        self.assertEqual(out.tolist(), [[138, 138, 138, 128], [112, 112, 112, 128], [144, 144, 144, 128]])
+
     def test_a_selector_blends_two_sets(self):
         out = world.lit(one_light(), 0x80 << 8 | 1 << 4, np.array([[0, 0, 1.0]]), np.zeros((1, 3)))
         self.assertEqual(out[0].tolist(), [64, 64, 64])
+
+    def test_a_moby_names_its_sets_and_their_blend_in_bytes(self):
+        self.assertEqual(world.moby_select(0x0F0F), 0xFF)   # no share: the first set alone
+        blend = world.moby_select(0x800100)
+        self.assertEqual(blend, 0x80 << 8 | 1 << 4)
+        out = world.lit_moby(np.array([[0, 0, 1.0]]), np.eye(4), blend, (0, 0, 0), one_light())
+        self.assertEqual(out[0].tolist(), [64, 64, 64, 128])
 
     def test_only_deadlocked_repeats_the_high_bits(self):
         self.assertEqual(world.unpack_5551([0x801F]).tolist(), [[248, 0, 0, 128]])
