@@ -12,6 +12,7 @@ characters a group belongs to, for leaving it out with them.
 """
 from __future__ import annotations
 
+import collections
 import math
 import struct
 
@@ -54,6 +55,14 @@ def whole(matrices):
 
 def own(thing, scale=1.0):
     return matrix(thing['position'], thing['rotation'], scale)
+
+
+def shared(level, name, make):
+    """What two makers of a level's effects ask for, made once, so that they go together."""
+    kept = level.__dict__.setdefault('shared', {})
+    if name not in kept:
+        kept[name] = make()
+    return kept[name]
 
 
 # -- joints ------------------------------------------------------------------------------------------------
@@ -732,16 +741,24 @@ class Drips(Group):
         self.falls, self.sinks, self.slows, self.enters = (float(v) for v in r.array(0x162400, '<f4', 4))
         self.places, self.going, self.turns = (np.zeros((self.MOST, 3)) for _ in range(3))
         self.sizes, self.wet = np.zeros(self.MOST), np.zeros(self.MOST, bool)      # a size of 0 is a free one
+        self.news = collections.deque(maxlen=256)       # ('falls', 'enters' or 'sinks', place, speed) for ``particles.Drippings``
+        self.sparks, self.ticks = int(r.array(0x162410, '<i4', 1)[0]), 0
         super().__init__(1524, self._matrices())
 
     def _matrices(self):
         return world.euler_columns(self.places, self.turns, self.sizes)[:, :, :3]
 
     def _tick(self, matrices, moved, eye):
-        second = self.TICKS
+        second, sinks = self.TICKS, self.wet & (self.sizes > 0)
+        high = np.flatnonzero((self.sizes > 0) & ~self.wet & (self.places[:, 2] > self.sea + 3))
+        self.ticks += 1
+        self.news += [('falls', self.places[k].copy(), self.going[k].copy()) for k in high if self.random.integers(0, self.sparks) == 0]
+        if self.ticks & 3 == 0:
+            self.news += [('sinks', self.places[k].copy(), None) for k in np.flatnonzero(sinks)]
         self.going[:, 2] -= np.where(self.wet, self.sinks, self.falls) / second ** 2
         enters = (self.sizes > 0) & ~self.wet & (self.places[:, 2] < self.sea)
         self.going[enters] *= self.enters
+        self.news += [('enters', self.places[k].copy(), None) for k in np.flatnonzero(enters)]
         self.sizes = np.where(self.wet, np.maximum(self.sizes - 1 / second, 0.0), self.sizes)
         self.wet |= enters
         self.places += self.going
@@ -1147,11 +1164,13 @@ def bars(r):
 
 def shields(r):
     """l13/mobys/forcefield_tower.c, hit_proxy.c"""
+    return [Group(1632, [matrix(place, (0, 0, 0), 2.7) for place in places + (0, 0, 0.6)]) for places in tops(r)]
+
+
+def tops(r):
+    """[where the glows of the forcefield towers are, half a unit above their first points]"""
     things = r.objects(170) if r.number == 13 else []
-    if not things:
-        return []
-    places = Joints(r, things, 0)(0.0) + (0, 0, 1.1)
-    return [Group(1632, [matrix(place, (0, 0, 0), 2.7) for place in places])]
+    return [Joints(r, things, 0)(0.0) + (0, 0, 0.5)] if things else []
 
 
 def column(r):
@@ -1267,8 +1286,14 @@ def tankers(r):
     if not things:
         return []
     parts = Tankers(r, things)
-    sea = liquids.ocean(r.program, r.placed, r.picture)
-    return [parts, Fronts(parts, things), *([Drips(r, parts, sea['level'])] if sea else [])]
+    return [parts, Fronts(parts, things), *drips(r)]
+
+
+def drips(r):
+    """[the ``Drips``], one for the drops and their splashes."""
+    things = r.objects(1264) if r.number == 11 else []
+    sea = liquids.ocean(r.program, r.placed, lambda *_: None) if things else None
+    return [shared(r.level, 'drips', lambda: Drips(r, Tankers(r, things), sea['level']))] if sea else []
 
 
 def replaced(level):

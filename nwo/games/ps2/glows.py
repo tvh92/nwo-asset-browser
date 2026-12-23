@@ -713,7 +713,7 @@ class Lightning(Part):
 
     def __init__(self, path, textures, colours, seed=1):
         self.random, self.path, self.textures, self.colours = np.random.default_rng(seed), path, textures, colours
-        self.left, self.wait = 0, 1
+        self.left, self.wait, self.hits = 0, 1, []      # ``hits``: where it met the ground, a tick each, for ``particles.Crackles``
 
     def _strike(self, eye, forward):
         random = self.random
@@ -761,6 +761,8 @@ class Lightning(Part):
                     flash = int(math.sin(self.pulse * math.pi / 10) * 128) & 0xFF
                     self.pulse += 1
                 self.fade = flash + int(255 - self.left / (self.life - self.GROW) * 255)
+                if self.fade < 50:
+                    self.hits = [*self.hits[-9:], self.end]
             if self.left == 0:
                 self.wait = self.WAIT
 
@@ -1195,13 +1197,22 @@ def screens(r):
     return {0x2F5E58: [Screens(sheets, r.picture(textures.pop()))]} if sheets else {}
 
 
+def arcs(r):
+    """[the ``Lightning`` of a level], one for the arc and its sparks."""
+    things = r.objects(684) if r.number == 14 else []
+
+    def make():
+        path = spawned.path(r.gameplay, struct.unpack_from('<i', things[0]['settings'])[0])
+        return Lightning(path, (None, None), (rgba(0x7F7F7F), rgba(0x7F4040)))
+    return [spawned.shared(r.level, 'lightning', make)] if things else []
+
+
 def lightning(r):
     """l14/mobys/path_lightning_controller.c, class 684."""
-    things = r.objects(684) if r.number == 14 else []
-    if not things:
-        return {}
-    path = spawned.path(r.gameplay, struct.unpack_from('<i', things[0]['settings'])[0])
-    return {0x2EDC18: [Lightning(path, (r.picture(0x2D), r.picture(0x2C)), (rgba(0x7F7F7F), rgba(0x7F4040)))]}
+    found = arcs(r)
+    for arc in found:
+        arc.textures = r.picture(0x2D), r.picture(0x2C)         # of whoever draws it
+    return {0x2EDC18: found} if found else {}
 
 
 def ship(r):

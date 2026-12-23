@@ -203,7 +203,7 @@ Pools and rain were checked against the game's code in the emulator. The setting
 - **Path movers** of Kerwan (class 898, launched by the placed 899): rows along paths.
 - **Butterflies** of Eudora (class 85, launched by 86): each swarm follows an invisible middle along a path; they keep apart and stay above the ground. The game also turns them away from walls, which is left out.
 - **Asteroids** of Gaspar (classes 263 to 266, launched by the placed one with a path): 50 drift along a path that moves with the camera, and one falls about every 0.7 seconds. A falling one ends on what stands in its way, on the ground or in the lava, by the level's collision. An impact gives ten fragments that fade in a second; the lava slows a rock and throws up spray (class 417, which plays its sequence once). Each of 23 rows of falling rocks has 32 flights and then starts over. `particles.py` makes the fire of an impact.
-- **Oil tankers** of Pokitaru (parts 1265 behind the placed fronts 1264): four fly along their paths from the start. The placed fronts are drawn here instead of with the other placed objects (`spawned.replaced`). What drips from them falls and dissolves in the sea; the game lets only parts in view drip, here the 64 drips go to the parts nearest the camera.
+- **Oil tankers** of Pokitaru (parts 1265 behind the placed fronts 1264): four fly along their paths from the start. The placed fronts are drawn here instead of with the other placed objects (`spawned.replaced`). What drips from them falls and dissolves in the sea; the game lets only parts in view drip, here the 64 drips go to the parts nearest the camera. `particles.py` makes the splashes.
 
 Still parts are where the running level has them, to 0.001 unit, except the forcefield proxies of Oltanis Orbit (0.11) and the locks of Drek's ship (0.28), whose ground is found a little differently. The parts of the tankers and of Batalia's ships are within a tick's movement of the game's, and the vessels within 0.03 unit. Random starts, sizes and drifts follow the game's ranges, not its numbers.
 
@@ -216,10 +216,10 @@ Inferred: an object that takes Ratchet's light and colour in the game takes its 
 `particles.py` gives particles off without a loop, from the objects in the gameplay file and the numbers in the level's program:
 
 - **Smoke and fire:** Veldin's fires (class 760, the smoke only), the embers and smoke of Batalia's screens of fire (671, whose sheets `glows.py` draws), Orxon's flames that blow by turns (702), the fire of the asteroids that strike something on Gaspar (263 to 266) and of Quartu's bursting vessels (1257), Aridia's vents (1479), the exhaust of the platform of Hoven that waits (240), the smoke columns of Batalia and Orxon (648) and Nebula G34's gas (911).
-- **Sparks:** Nebula G34's broken cables (1512) and Oltanis' beams (1224). `glows.Strikes` tells when and where a beam strikes, from its number and the time alone, so the beam and its sparks are of the same strike.
+- **Sparks:** Nebula G34's broken cables (1512), and Oltanis' beams (1224) and the lightning (684) where it meets the ground, of the same arc as `glows.Lightning`. `glows.Strikes` tells when and where a beam strikes, from its number and the time alone, so the beam and its sparks are of the same strike.
 - **Ships' trails:** the smoke of Novalis' jets (660 with 27), the sparks of the ships over Batalia (438), Aridia, Gaspar (1212 and 1213) and Orxon (1973), and the smoke of Kerwan's traffic (115 to 118, 120 and 132). `made` takes a function for each class that tells where its ships are at a tick. Without it they trail nothing, and the recording leaves them out as well.
-- **Water and weather:** the foam below Batalia's falls (1641), Orxon's bubbles (1544) and drops (1240), and Hoven's snow (1400).
-- **Glows made of particles:** the rays around gold bolts (1134, with sparks), infobots that stand (750), energy balls (1038) and the gadgets and items that lie in the levels (470, 18, 1005, 1016, 1120, 1290, 1354, 1388 and 1428); Orxon's scanners (1301), the glows around the balls on its wires (947), the targets of class 803 and the veils of class 78.
+- **Water and weather:** the foam below Batalia's falls (1641), what drips from Pokitaru's tankers (1524: its sparks, splashes, rings and bubbles), Orxon's bubbles (1544) and drops (1240), and Hoven's snow (1400).
+- **Glows made of particles:** the jets of the hoverboards that wait in Rilgar and Kalebo III (439), the tops of Oltanis Orbit's forcefield towers (170), the rays around gold bolts (1134, with sparks), infobots that stand (750), energy balls (1038) and the gadgets and items that lie in the levels (470, 18, 1005, 1016, 1120, 1290, 1354, 1388 and 1428); Orxon's scanners (1301), the glows around the balls on its wires (947), the targets of class 803 and the veils of class 78.
 
 The glows of things to pick up are hidden with the objects (`Particles.tied`).
 
@@ -233,7 +233,15 @@ What is not the game's, or is missing:
 - Orxon's flames stop at the walls of the collision grid, as in the game, but go through placed objects, which the game's stop at.
 - Of Hoven's platforms (240) only the one that waits for another object gives something off, as in the game. The others do so in no state they reach without Ratchet.
 - The rays stay at the place in the gameplay file. The game lifts and rocks some of these objects.
+- The drops of Pokitaru's splashes meet the sea at one height, and all of those that look for it end there. In the game about a quarter went through, and the height moves by 0.2 unit.
 - What only a fight, Ratchet or a switch starts is left out.
+
+Background effects that still come from the recording alone:
+
+- **Novalis:** the jets that bomb (688) and their bombs (686), the debris these throw up (700, with the rocks 696), and what drips into the pools (787 and the rings 775, made by 751).
+- **Rilgar:** the glows and trails of the ships in the background (79).
+- **Batalia:** the rockets of the warships (435, with the pieces 782 and 783).
+- **Nebula G34 and Orxon:** the glow of some door locks (1302), which shows now and then; what starts it is not known.
 
 The update rules were compared with the game's own functions in the emulator, from equal records: every kind but the one of the targets and one that no emitter uses ends at the same tick, with places and sizes equal up to rounding and colours within one step. The targets' places stay within 0.0005 unit. Random numbers differ, so for the emitters the rates and ranges were compared, and they agree where the game's pool is not full. Nebula G34's light has the game's colours, place and radius.
 
