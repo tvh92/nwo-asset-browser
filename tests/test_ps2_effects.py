@@ -2,6 +2,7 @@
 
 The real-disc tests read RAC1_ISO and skip without it.
 """
+import math
 import os
 from pathlib import Path
 import struct
@@ -10,7 +11,7 @@ import unittest
 
 import numpy as np
 
-from nwo.games.ps2 import effects
+from nwo.games.ps2 import effects, liquids
 from nwo.levels import live_effects
 
 ISO = os.environ.get('RAC1_ISO', '')
@@ -66,6 +67,20 @@ class WaterTests(unittest.TestCase):
         self.assertTrue((z[:, 0] == 5.0).all())
         self.assertFalse((z[:, 1] == 5.0).all())
 
+    def test_a_tile_can_rise_and_sink(self):
+        water = pools(tile(0, bob=(5.0, 2.0, 0.0, math.pi / 60)))   # half a turn a second
+        turned = lambda: water.surface((0, 0, 20))[0][:, 2].mean()
+        start = turned()
+        water.step(60, None, None)
+        self.assertAlmostEqual(abs(turned() - start), 4.0, places=1)
+
+    def test_the_first_drops_do_not_add_up(self):
+        heights = np.zeros((1, 16, 16))
+        for _ in range(2):
+            effects.stir(heights, 0, 8.0, 8.0, 2.0, 0.2)
+        self.assertAlmostEqual(heights.max(), 0.2)
+        self.assertGreater(np.abs(pools(tile(0, stirred=True)).shown).max(), 0.01)
+
     def test_only_the_shown_parts_are_drawn_in_both_layers(self):
         water = pools(tile(0, mask=0b101), tile(1, 16.0, mask=0))
         made = water.frame(np.array([8.0, 8.0, 20.0]), None)
@@ -73,6 +88,31 @@ class WaterTests(unittest.TestCase):
         self.assertEqual(len(made['positions']), 384)
         self.assertTrue(np.allclose(made['positions'][:, 1], 5.0))   # the viewer's up
         self.assertEqual(made['positions'][:, 0].min(), -8.0)
+
+
+class SettingsTests(unittest.TestCase):
+    def test_neighbours(self):
+        places = [(0.0, 0.0), (16.0, 0.0), (0.0, 16.0), (16.0, 16.0)]
+        self.assertEqual(liquids._neighbours(places)[0].tolist(), [-1, -1, 2, 1, -1, -1, -1, 3])
+        self.assertEqual(liquids._neighbours(places)[3].tolist(), [1, 2, -1, -1, 0, -1, -1, -1])
+        self.assertEqual(liquids._neighbours(places, slip=True)[3].tolist(), [1, 2, -1, -1, -1, 0, -1, -1])   # as Rilgar's code errs
+
+    def test_another_build_is_refused(self):
+        level = types.SimpleNamespace(game='rac1', number=1, section=lambda _name: bytes(64))
+        self.assertTrue(liquids.supported(level))
+        with self.assertRaises(ValueError):
+            liquids.Program(level)
+
+    def test_objects_have_their_settings(self):
+        row = bytearray(0x78)
+        struct.pack_into('<i', row, 0x18, 1400)
+        struct.pack_into('<6f', row, 0x30, 1, 2, 3, 0, 0, 0.5)
+        struct.pack_into('<i', row, 0x58, 1)
+        gameplay = bytearray(0x80) + struct.pack('<4i', 1, 0, 0, 0) + row + struct.pack('<4i', 0, 4, 4, 8) + b'....settings'
+        struct.pack_into('<i', gameplay, 0x44, 0x80)
+        struct.pack_into('<2i', gameplay, 0x54, 0x108, 0x118)
+        thing, = liquids.objects(bytes(gameplay))
+        self.assertEqual((thing['number'], thing['position'], thing['settings']), (1400, (1.0, 2.0, 3.0), b'settings'))
 
 
 class CollisionTests(unittest.TestCase):
@@ -141,31 +181,47 @@ class ViewerTests(unittest.TestCase):
 
 
 class DiscTests(unittest.TestCase):
-    def program(self, number):
+    def level(self, number):
         if not Path(ISO or '\0').is_file():
             self.skipTest('RAC1_ISO is not set')
-        from nwo.games.ps2 import disc, level, runtime
+        from nwo.games.ps2 import disc, level
         opened = disc.Disc(ISO)
         self.addCleanup(opened.close)
-        found = level.Level(opened, number)
-        return found, runtime.Program(found)
+        return level.Level(opened, number)
 
-    def test_the_pools_of_novalis(self):
-        _level, program = self.program(1)
-        found = program.own_effects()
-        self.assertIsNone(found['rain'])
-        tiles = [t for t in found['water']['tiles'] if t['mask']]
-        self.assertEqual((len(tiles), len(found['water']['tiles'])), (18, 21))
-        self.assertEqual({t['odds'] for t in tiles}, {200, 2000})
-        self.assertTrue(all(program.picture(texture).shape == (128, 128, 4) for t in tiles for texture, _blend in t['layers']))
+    def settings(self, number):
+        from nwo.games.ps2 import world
+        level = self.level(number)
+        return level, *liquids.settings(level, world.World(level).sets[0, 1])
+
+    def test_the_pools_of_novalis_are_as_the_running_level_has_them(self):
+        from nwo.games.ps2 import live, runtime
+        level, found, pictures = self.settings(1)
+        running, shown = live.own_effects(runtime.Program(level))
+        self.assertEqual((found['rain'], running['rain']), (None, None))
+        self.assertEqual(pictures.keys(), shown.keys())
+        ours, theirs = (s['water']['tiles'] for s in (found, running))
+        self.assertEqual((len(ours), sum(1 for t in ours if t['mask'])), (21, 18))
+        for a, b in zip(ours, theirs):
+            self.assertEqual([a[k] for k in ('mask', 'neighbours', 'flat', 'odds', 'layers')],
+                             [b[k] for k in ('mask', 'neighbours', 'flat', 'odds', 'layers')])
+            self.assertTrue(np.allclose(a['position'] + a['scroll'][2:4] + [a['amount']], b['position'] + b['scroll'][2:4] + [b['amount']]))
+        self.assertTrue(np.allclose(found['water']['light'], running['water']['light'], atol=1e-6))
         water, = effects.made(found)
         self.assertGreater(np.abs(water.shown).max(), 0.01)
 
+    def test_the_pools_of_the_other_levels(self):
+        for number, shown, height in ((5, 20, 42.0), (7, 36, 71.5), (11, 14, 136.929), (12, 16, None), (13, 22, 289.0)):
+            tiles = [t for t in self.settings(number)[1]['water']['tiles'] if t['mask']]
+            self.assertEqual(len(tiles), shown)
+            if height is not None:
+                self.assertAlmostEqual(tiles[0]['position'][2], height, places=2)
+
     def test_the_rain_of_batalia(self):
-        found, program = self.program(8)
-        settings = program.own_effects()
+        level, settings, _pictures = self.settings(8)
         self.assertIsNone(settings['water'])
-        rain, = effects.made(settings, found)
+        self.assertEqual((settings['rain']['streaks'], settings['rain']['splashes']), ([0, 1], list(range(2, 12))))
+        rain, = effects.made(settings, level)
         rain.step(1, (143.9, 197.4, 40.6), (0.99, -0.09, -0.1))
         self.assertGreater(len(rain.drops['far']), 300)
         self.assertGreater(len(rain.splashes['life']), 50)

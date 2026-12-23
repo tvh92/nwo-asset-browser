@@ -18,7 +18,7 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import anim, effects, hooks, level as level_mod, live, moby, static, world
+from nwo.games.ps2 import anim, effects, hooks, level as level_mod, liquids, live, moby, static, world
 from nwo.games.ps2.mesh import AXES, oriented
 
 PREFIX = 'levels/'
@@ -141,6 +141,7 @@ class _Loader:
         self.world = world.World(source.level(number))
         self.game, self.sets = source.game, self.world.sets
         self.models, self.materials, self.cache, self.points = 0, set(), {}, []
+        self.pools, self.rain = 0, False   # triangles of the computed pools; whether it rains
         self.entries = {}   # (kind, class table row) -> (model entry, the reference of this level's copy)
         self.by_number = {}
         for row in source.index['models']:
@@ -293,10 +294,32 @@ class _Loader:
     def effect_zones(self):
         return [name for name in EFFECT_ZONES if self.wanted(name)] if live.supported(self.game) else []
 
-    def effects(self, recorder):
-        """Pass a recording on to the viewer, with the objects of its loop once it is complete."""
+    def own_effects(self):
+        """Post the effects that need no running level; True when their settings could be read from the disc."""
+        level = self.world.level
+        if not liquids.supported(level):
+            return False
+        try:
+            settings, pictures = liquids.settings(level, self.world.sets[0, 1])
+            made = effects.made(settings, level)
+        except _ERRORS as error:
+            self.error('effects', error)
+            return False
+        self.show_made(made, pictures)
+        return True
+
+    def show_made(self, made, pictures):
+        from nwo.games.ps2 import runtime
+        self.pools = sum(len(m.vertices) // 3 for m in made if isinstance(m, effects.Water))
+        self.rain = any(isinstance(m, effects.Rain) for m in made)
+        if self.rain:
+            self.out.put(('effects', ('particle_textures', runtime.particle_pictures(self.world.level))))
+        self.out.put(('effects', ('made', made, pictures)))
+
+    def effects(self, recorder, own):
+        """Pass a recording on to the viewer, with the objects of its loop once it is complete. ``own``: the effects it leaves out
+        are there already."""
         text = lambda name, words: self.out.put(('zone_text', self.zone(name), words))
-        pools, rain = 0, ''
         for message in recorder.messages(self.cancel):
             if self.cancel.is_set():
                 return
@@ -309,10 +332,8 @@ class _Loader:
                 for name in EFFECT_ZONES:
                     text(name, f'recording {message[3]:.0%}')
             if message[0] == 'own':
-                made = effects.made(message[1], self.world.level)
-                pools = sum(len(m.vertices) // 3 for m in made if isinstance(m, effects.Water))
-                rain = ', and rain' if any(isinstance(m, effects.Rain) for m in made) else ''
-                self.out.put(('effects', ('made', made, message[2])))
+                if not own:
+                    self.show_made(effects.made(message[1], self.world.level), message[2])
                 continue
             self.out.put(('effects', message))
             if message[0] != 'done':
@@ -322,8 +343,8 @@ class _Loader:
                 self.out.put(('note', 'effects', note))
             drawn = self.spawned(frames)
             most = lambda count: max(map(count, frames), default=0)
-            text('effects', f"{most(lambda f: len(f['positions']) // 3) + pools:,} triangles")
-            text('particles', f"up to {most(lambda f: 0 if f['particles'] is None else len(f['particles']['kind'])):,}{rain}")
+            text('effects', f"{most(lambda f: len(f['positions']) // 3) + self.pools:,} triangles")
+            text('particles', f"up to {most(lambda f: 0 if f['particles'] is None else len(f['particles']['kind'])):,}{', and rain' * self.rain}")
             text('point_lights', f"up to {most(lambda f: len(f['lights']))}")
             text('mobys_spawned', f'up to {drawn:,} drawn')
 
@@ -374,7 +395,7 @@ class _Loader:
         try:
             self.level(zones)
             if recorder is not None and not self.cancel.is_set():
-                self.effects(recorder)
+                self.effects(recorder, self.own_effects())
         finally:
             if recorder is not None:
                 recorder.close()

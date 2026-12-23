@@ -5,7 +5,8 @@ The rules follow Lombyte's decompilation (https://github.com/lombyte-project/Lom
 ``rendering/render_water_grids.c``, ``rendering/effects/ground_particle_scatter.c``, ``spawn_span_particle.c`` and
 ``register_part_types.c``, and the disassembly of the parts it leaves as such. The collision grid follows OpenRAC's notes
 (https://github.com/OpenRAC/OpenRAC, ``docs/engine/formats/COLLISION.md``, MIT), which credit ReRAC and Wrench. What differs a
-level (the tiles, their textures and strengths, the height map) is read from the running level: ``runtime.Program.own_effects``.
+level (the tiles, their textures and strengths, the height map) is read from the disc by ``liquids``; for a build of the game
+whose tables it does not know, from the running level (``runtime.Program.own_effects``).
 
 Everything is in the games' axes (Z up) and steps in ticks of 1/60 s; ``frame`` gives what ``live_effects`` draws, in the
 viewer's.
@@ -27,6 +28,7 @@ SIDE, CELLS = 17, 16       # a tile's vertices and cells a side; a cell is one u
 
 DAMPED, DAMPING = 0.16, 15 / 16   # heights from here on lose a part each step, lower ones none
 AMBIENT, CONTRAST = 0.573, 4.25
+STIRRED = 2.0, 0.2         # the radius and height of the drops a level's water starts with
 WARM_UP = 30 * 60          # ticks run before the first frame: a level's water starts out flat
 
 
@@ -74,6 +76,14 @@ def splash(heights, shown, tile, x, y, radius, amount):
     heights[at] = shown[at] + amount / np.sqrt(np.maximum(square, 1.0))
 
 
+def stir(heights, tile, x, y, radius, amount):
+    """The drops a level starts with: they are not added, and a higher wave stays."""
+    before = heights[tile].copy()
+    heights[tile] = 0
+    splash(heights, np.zeros_like(heights), tile, x, y, radius, amount)
+    heights[tile] = np.where(np.abs(before) > np.abs(heights[tile]), before, heights[tile])
+
+
 def water_look(heights, corners, eye, light, scale):
     """The place in the reflection's picture (n, 17, 17, 2) and the brightness (1 as full) of the tiles' vertices, seen from
     ``eye``. ``heights``: (n, 19, 19) with borders; ``corners``: the world places of the first vertices."""
@@ -95,7 +105,8 @@ def water_look(heights, corners, eye, light, scale):
 class Water:
     """The pools of a level. ``settings``: ``light`` (3), ``scale`` of the reflection, ``clock`` (the share of a wave's step a tick
     makes) and ``tiles``: dict(position, neighbours, mask, flat, scroll, layers [(texture key, blend)] * 2, odds, radius, amount,
-    heights (2, 16, 16): the last and the ones before)."""
+    heights (2, 16, 16): the last and the ones before), and maybe stirred (True: two large drops fall when the level starts) and bob
+    (middle, half the way, angle, angle a tick): the tile rises and sinks."""
 
     def __init__(self, settings, seed=1):
         tiles = [t for t in settings['tiles'] if t['mask']]
@@ -107,6 +118,11 @@ class Water:
         self.now, self.before = (np.array([t['heights'][k] for t in tiles], np.float64) for k in (0, 1))
         self.scroll = np.array([t['scroll'] for t in tiles], np.float64)
         self.odds, self.radius, self.amount = (np.array([t[k] for t in tiles], np.float64) for k in ('odds', 'radius', 'amount'))
+        for i, t in enumerate(tiles):
+            if t.get('stirred'):
+                for x, y in self.random.uniform(2, 14, (2, 2)):
+                    stir(self.now, i, x, y, *STIRRED)
+        self.bob = np.array([t.get('bob') or (t['position'][2], 0, 0, 0) for t in tiles], np.float64).T
         self.time = 1.0 - self.clock   # the first tick makes a step
         self.shown = self.now
         self.flat = np.zeros((len(tiles), SIDE, SIDE), bool)
@@ -144,6 +160,9 @@ class Water:
         s = self.scroll   # u, v, their steps, two turns, their steps, the size of the turns
         s[:, 0:2] = (s[:, 0:2] + s[:, 2:4]) % 1.0
         s[:, 4:6] = (s[:, 4:6] + s[:, 6:8]) % (2 * math.pi)
+        middle, half, angle, turn = self.bob
+        self.corners[:, 2] = middle + np.cos(angle) * half
+        self.bob[2] = (angle + turn) % (2 * math.pi)
 
     def step(self, ticks, _eye, _forward):
         for _ in range(ticks):
@@ -371,7 +390,8 @@ class Rain:
 
 
 def made(settings, level=None):
-    """The effects of a level's ``settings`` (``runtime.Program.own_effects``); ``level``: its files, for the collision grid."""
+    """The effects of a level's ``settings`` (``liquids.settings``, ``runtime.Program.own_effects``); ``level``: its files, for the
+    collision grid."""
     found = []
     if settings.get('water') and any(t['mask'] for t in settings['water']['tiles']):
         found.append(Water(settings['water']))
