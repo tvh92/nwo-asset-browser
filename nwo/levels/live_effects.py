@@ -212,6 +212,8 @@ class Effects:
         """Put the frame's objects in their models' instance buffers. Before the frame's draws and picking."""
         ext = view._ext
         shown = view.show_actors and not hidden(view, OBJECTS)
+        if any(self.groups.values()):    # one time for all, since some hang on others
+            now, eye = view.game_time(), np.array([-view._eye[1], view._eye[0], view._eye[2]], np.float64)
         for path, frames in self.objects.items():
             model = view._models.get(path)
             if model is None:
@@ -229,8 +231,7 @@ class Effects:
                 view._draw_list = None
             rows = frames[self.at % len(frames)] if shown and frames else ()
             if len(rows) and self.groups[path] is not None:
-                eye = view._eye
-                rows = np.ascontiguousarray(self.groups[path].rows(view.game_time(), np.array([-eye[1], eye[0], eye[2]], np.float64)))
+                rows = np.ascontiguousarray(self.groups[path].rows(now, eye))
             view._cull_counts[self.buffers[path]] = len(rows)
             if len(rows):
                 ext["glBindBuffer"](view.GL_ARRAY_BUFFER, self.buffers[path])

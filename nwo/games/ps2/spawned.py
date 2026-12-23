@@ -455,9 +455,9 @@ class Gunship:
 
     def parts(self, clock, eye):
         """{part: its (4, 3) matrix}."""
-        if self.clock == clock and self.found:
+        if self.found and self.clock == (clock, *(() if eye is None else eye)):
             return self.found
-        yaw, found = self.ship['rotation'][2], {0: own(self.ship)}
+        yaw, found, turned = self.ship['rotation'][2], {0: own(self.ship)}, {}
         for part, (number, on, point, at, mirrored) in self.LINKS.items():
             holder = found[on]
             holding = self.local[self.ship['number'] if on == 0 else self.LINKS[on][0], at] @ holder[:3] + holder[3]
@@ -466,10 +466,12 @@ class Gunship:
                 turn = (self.TURNS[part] * self.SPIN * clock, 0.0, yaw)
             elif part == 3 and eye is not None:
                 turn = (0.0, 0.0, math.atan2(eye[1] - holding[1], eye[0] - holding[0]))
-            frame = matrix((0, 0, 0), turn, mirrored=mirrored)
+            if (turn, mirrored) not in turned:
+                turned[turn, mirrored] = matrix((0, 0, 0), turn, mirrored=mirrored)
+            frame = turned[turn, mirrored].copy()
             frame[3] = holding - self.local[number, point] @ frame[:3]
             found[part] = frame
-        self.clock, self.found = clock, found
+        self.clock, self.found = (clock, *(() if eye is None else eye)), found
         return found
 
 
