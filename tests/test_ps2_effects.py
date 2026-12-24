@@ -351,6 +351,18 @@ class DiscTests(unittest.TestCase):
         self.assertGreater(len(rain.drops['far']), 300)
         self.assertGreater(len(rain.splashes['life']), 50)
 
+    def test_a_ring_of_long_drops_falls_near_its_emitter(self):
+        for number, middle, reach in ((8, (178.2, 299.2), 18), (14, (364.6, 349.1), 35)):
+            level, settings, _pictures = self.settings(number)
+            for away, falls in ((reach - 1, True), (reach + 1, False)):
+                rain = next(m for m in effects.made(settings, level) if isinstance(m, effects.Rain))
+                rain.step(60, (middle[0] + away, middle[1], 60.0), (1.0, 0, 0))
+                long = rain.drops['far'] == 2
+                self.assertEqual(bool(long.any()), falls, (number, away))
+                if falls:
+                    lengths = np.linalg.norm(rain.drops['end'][long] - rain.drops['position'][long], axis=1)
+                    self.assertTrue((lengths > 19).all() and (lengths < 31).all())
+
 
 if __name__ == '__main__':
     unittest.main()

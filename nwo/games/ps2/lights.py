@@ -17,7 +17,7 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import attacks, glows, liquids, particles, spawned, world
+from nwo.games.ps2 import attacks, glows, liquids, nearby, particles, spawned, world
 from nwo.games.ps2.effects import TICK, _ORDER
 
 
@@ -87,19 +87,16 @@ class Flashes:
 
 class Shocks:
     """shared/props/electric_water.c, class 655: the light of the sparks over electric water, each tick at another place of the line
-    of them that is nearest to the camera. The game starts them again every two seconds without a pause; it shows them only from
-    within ``box``."""
+    that ``nearby.Shocks`` tells."""
 
     RADIUS, COLOUR = 8.0, np.array([1.0, 1.0, 0.5])
 
-    def __init__(self, lines, box, random):
-        self.lines, self.box, self.random = lines, box, random
+    def __init__(self, shocks):
+        self.shocks, self.now = shocks, 0
 
     def tick(self, eye):
-        if not inside(eye, self.box):
-            return None
-        line = min(self.lines, key=lambda line: np.linalg.norm(line[0] - eye))
-        return line[int(self.random.integers(0, len(line) - 1))], self.RADIUS, self.COLOUR, 0.0
+        found = self.shocks.at(self.now, eye)
+        return found and (found[0], self.RADIUS, self.COLOUR, 0.0)
 
 
 class Lights:
@@ -146,11 +143,7 @@ def made(level):
                 colours = np.frombuffer(own, '<f4', count * 4).reshape(-1, 4)[:, :3] / 256
                 found.append(Flicker(place, colours, struct.unpack_from('<2i', own, 0x50), *struct.unpack_from('<2f', own, 0x5C),
                                      struct.unpack_from('<f', own, 0x4C)[0], box(within) if within >= 0 else None, random))
-        elif number == 655:
-            lines = [[box(k)[3] for k in line if k >= 0] for line in struct.iter_unpack('<8i', own[0x90:0xF0])]
-            within = struct.unpack_from('<i', own, 0x124)[0]
-            if any(len(line) > 1 for line in lines):
-                found.append(Shocks([line for line in lines if len(line) > 1], box(within) if within >= 0 else None, random))
+    found += [Shocks(own) for own in nearby.shocks(level, gameplay, liquids.objects(gameplay))]
     found += [Runner(wire) for wire in spawned.wires(particles.Reader(level))]
     if level.number in FLASH:
         r, at = glows.Reader(level, None), FLASH[level.number]
@@ -163,8 +156,8 @@ def made(level):
 
 FLASH = {8: 0x1B0A50, 15: 0x1B0850}     # default_explosion_flash_descriptor in a level's program
 
-# {level: the functions of these classes}: a recording leaves them out, class 655's aside, which draws its sparks as well.
-MADE = {1: (0x30B618,), 6: (0x308868,)}
+# {level: the functions of these classes}: a recording leaves them out.
+MADE = {1: (0x30B618,), 6: (0x308868,), 15: (0x2D6810,), 17: (0x2D4E88,)}
 
 
 def drawn(level):
