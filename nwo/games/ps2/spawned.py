@@ -1396,13 +1396,24 @@ def dripping(r):
     return [group for own in pools(r) for group in (PoolDrop(own), PoolRing(own))]
 
 
+def ship(r):
+    """Ratchet's ship, where the level's settings (OpenRAC, port/assets/world/gameplay.h) have it land. Which of his three ships that is,
+    the saved game says: here the green one up to Nebula G34, the red one from Umbris and the purple one from Oltanis. Veldin's stands
+    at a corner of the level, out of sight, because the one he builds there is a placed object."""
+    at = struct.unpack_from('<i', r.gameplay, 0)[0] + 0x2C
+    *place, yaw = struct.unpack_from('<4f', r.gameplay, at)
+    if place[0] <= 0 or place == [20, 20, 20]:
+        return []
+    return [Group(531 if r.number < 7 else 532 if r.number < 14 else 533, matrix(place, (0, 0, yaw)))]
+
+
 def replaced(level):
     """The classes of placed objects that a group here draws instead, where it takes them."""
     return frozenset({8: (*Gunship.LINKS, 435), 11: (1264,)}.get(level.number, ()) if liquids.supported(level) else ())
 
 
 MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
-          gunships, cannon, rails, vessels, explosions, swarms, asteroids, tankers, balls, dripping)
+          gunships, cannon, rails, vessels, explosions, swarms, asteroids, tankers, balls, dripping, ship)
 
 
 def made(level, reader, moving=None):

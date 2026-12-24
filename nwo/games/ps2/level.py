@@ -316,6 +316,18 @@ def ship_files(disc):
     return bodies, pictures
 
 
+def own_ships(disc):
+    """[(class number, class, its picture)] of Ratchet's ships in Ratchet & Clank: four files (OpenRAC, port/assets/world/spaceships.h)
+    of the offsets of a ship, its picture and another class with one, which is left out."""
+    found = []
+    for i in range(4 if disc.game == 'rac1' else 0):
+        sector, count = struct.unpack_from('<2i', disc.toc, 0x12C8 + i * 8)
+        data = disc.image.sectors(sector, count)
+        blob, pictures, end = struct.unpack_from('<3i', data)
+        found.append((530 + i, data[blob:end], gs.pif_list(data, pictures)))
+    return found
+
+
 def clank_skins(disc):
     """Up Your Arsenal: Clank's pictures, which the class loader binds over every class whose table word +8 is 2."""
     table = _global_table(disc, (0x398,))

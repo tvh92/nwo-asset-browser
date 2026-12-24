@@ -29,7 +29,7 @@ from nwo.games.ps2 import disc as disc_mod
 from nwo.games.ps2 import level as level_mod
 from nwo.games.ps2 import moby
 
-INDEX_VERSION = 3
+INDEX_VERSION = 4
 DATA = Path(__file__).resolve().parent / 'data'
 LEVELS_KEPT = 3
 CLANK = 10
@@ -283,6 +283,12 @@ class Ps2Source:
         except _ERRORS as error:
             errors.append(f'ship files: {error}')
         try:
+            for number, blob, pictures in level_mod.own_ships(self.disc):
+                rows.append(('moby', number, ('own_ship', number), hashlib.sha1(blob).hexdigest(), [signature(p) for p in pictures],
+                             _drawn(blob), blob[8], [(p.width, p.height) for p in pictures]))
+        except _ERRORS as error:
+            errors.append(f"Ratchet's ships: {error}")
+        try:
             skins = [(p.width, p.height) for p in level_mod.clank_skins(self.disc)]
         except _ERRORS as error:
             skins, errors = [], errors + [f'Clank skins: {error}']
@@ -450,6 +456,9 @@ class Ps2Source:
         if what == 'ship':
             hulls, paints = self.remember(('ship',), lambda: level_mod.ship_files(self.disc))
             return hulls[reference[1]], paints
+        if what == 'own_ship':
+            rows = self.remember((what,), lambda: level_mod.own_ships(self.disc))
+            return next((b, p) for number, b, p in rows if number == reference[1])
         reader = level_mod.armor_packs if what == 'armor' else level_mod.gadget_banks
         rows = self.remember((what,), lambda: list(reader(self.disc)))
         return next((b, p) for number, b, p in rows if number == reference[1])

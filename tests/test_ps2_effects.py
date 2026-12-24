@@ -337,18 +337,18 @@ class DiscTests(unittest.TestCase):
                 self.assertAlmostEqual(tiles[0]['position'][2], height, places=2)
 
     def test_the_liquids_of_the_other_levels(self):
-        for number, kinds in ((2, ['Seas']), (3, ['Seas']), (5, ['Seas', 'Water']), (7, ['Seas', 'Water']), (9, ['Seas']), (14, ['Seas', 'Rain']), (15, ['Puffs']), (11, ['Ocean', 'Sheets', 'Water']), (12, ['Sheets', 'Reservoirs', 'Water']), (16, ['Ocean'])):
+        for number, kinds in ((2, ['Seas']), (3, ['Seas']), (5, ['Seas', 'Water']), (7, ['Seas', 'Water']), (9, ['Seas']), (14, ['Seas', 'Ice', 'Rain']), (15, ['Puffs']), (11, ['Ocean', 'Sheets', 'Water']), (12, ['Sheets', 'Reservoirs', 'Ice', 'Water']), (16, ['Ocean'])):
             _level, settings, pictures = self.settings(number)
             made = effects.made(settings)
             self.assertEqual([type(m).__name__ for m in made], kinds)
-            for effect in made[:3 if number != 14 else 1]:
+            for effect in made[:3 if number != 14 else 2]:
                 frame = effect.frame((400.0, 400.0, 240.0), (1.0, 0.0, 0.0))
                 self.assertLessEqual({run[0] for run in frame['runs']} - {None}, pictures.keys())
                 self.assertTrue(np.isfinite(frame['positions']).all() and len(frame['positions']) == len(frame['uvs']) == len(frame['colours']))
 
     def test_which_liquids_come_before_the_objects(self):
-        for number, kinds in ((2, ['Seas']), (3, []), (5, ['Seas']), (7, ['Seas']), (8, []), (9, ['Seas']), (11, []), (12, ['Sheets']),
-                              (14, []), (16, [])):
+        for number, kinds in ((2, ['Seas']), (3, []), (5, ['Seas']), (7, ['Seas']), (8, []), (9, ['Seas']), (11, []), (12, ['Sheets', 'Ice']),
+                              (14, ['Ice']), (16, [])):
             level, settings, _pictures = self.settings(number)
             self.assertEqual([type(m).__name__ for m in effects.made(settings, level) if getattr(m, 'first', False)], kinds)
 

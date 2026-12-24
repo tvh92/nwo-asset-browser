@@ -225,6 +225,8 @@ A class's metal layer is drawn over its body under **Game vertex light**, as Ope
 
 Bangles stay off on a class with a body. Going Commando and Up Your Arsenal keep the shown ones in a word of the moby that starts at zero, which means the body alone; pieces of a broken crate are objects of their own that show one bangle. Deadlocked's word is not identified, so its default is assumed to be the same. Ratchet & Clank places no class with bangles.
 
+**Fog that changes by place** (`fog_zones.py`): Novalis, Rilgar, Nebula G34, Gaspar, Orxon and Quartu have gateways, boxes with a fog for each end. Inside one the fog runs from one to the other along the box, and beyond it stays as it was last, as in the game. After a jump of the camera the nearest gateway in sight within 70 units says which side holds, or else the level's own fog does; that part is this browser's.
+
 **Glowing parts** (lamps, eyes): a class's header names the first packet that glows (byte 0x0A) and its colour (0x40). From there on the body has that colour whatever the light. Read for Ratchet & Clank only; the later games' are lit like the rest. Colours that a class's code changes while the level runs, such as a pulse, stay as the file has them.
 
 ### What a running level makes
@@ -247,6 +249,7 @@ The console's alpha test counts an object's own alpha, so a fading object writes
 - **Running water** (Novalis: the river and streams of classes 676, 678, 761 and 1225): strips with two textures that move and sway, some with a swell.
 - **Falls** (Batalia, Pokitaru and Hoven): strips that up to three moving textures pass over. Two of the passes fade with the camera's distance, as in the game. In Pokitaru and Hoven the game leaves some falls out unless the camera is high enough or inside a volume; here they always show.
 - **Seas and lava** (Aridia, Kerwan's haze, Rilgar, Umbris, Batalia, Gaspar and Oltanis): grids of blocks with stored vertex colours. Their texture turns into the next of a row of up to 64, and they fade to a colour of their own with depth. Gaspar also has lava falls, and ten pieces of lava in a hole of its grid. The game gives those one colour and a smaller texture, which shows as a straight edge; here they go on with the grid's (`liquids._continued`). The program mixes the two textures itself and takes their palettes in stored order; the viewer draws one over the other with alphas that come to the same. The game leaves out blocks past 400 units and, in Aridia, parts of the swamp by where the camera is; here all are shown. Rilgar's and Umbris' seas vanish from inside the same boxes as in the game.
+- **Frozen lakes** (Hoven and Oltanis): strips with their own picture and, half through, one that mirrors the surroundings, placed by the view (`effects.Ice`). Hoven's program draws them only while Ratchet is near; here they always show.
 - **Hoven's reservoirs** (class 384): they stand full, as they do until a switch empties them. Each starts at a random point of its glow, as in the game.
 - **The oceans of Pokitaru and Kalebo III** (class 1111): a flat colour that reaches 600 units ahead of the camera and waves within 100 units around it, both of which follow the camera. From far above, its edge is visible.
 - **Puffs** (class 1425 of Quartu): six places give a small bubble about every other tick. The height set for them lies below the places, so they go within a fifth of a second, as in the running level.
@@ -278,6 +281,7 @@ Pools and rain were checked against the game's code in the emulator. The setting
 
 **What a level creates** (`spawned.py`). `Group.at` gives the places of the objects of one class at any time; `live_effects.Effects.refresh` asks for them each frame, all at one time. The recording's objects of those classes are not shown.
 
+- **Ratchet's ship** (531 to 533): on its landing place, which the level's settings give and the level's own program uses too. The ships are files of their own on the disc (`level.own_ships`). Which one he has is part of a saved game, so the split is this browser's: the green ship up to Nebula G34, the red one from Umbris, the purple one from Oltanis.
 - **Still**: the other parts of round doors, split doors, gates as they stand at the start, the drawbridge of Nebula G34, unfolded, teleporter leaves, locks, the gadgebots' pads, turret stands.
 - **Rings behind ships** of Kerwan (class 235, thrown by the traffic of classes 75 and 119): they follow the ships of `ambient.py`. The colour changes in four steps, the game's every tick.
 - **Balls on wires** of Orxon (class 1090): what the sparks of class 947 leave behind. `spawned.Wire` tells from the time alone where a spark and its balls are, so the light of `lights.py`, the balls and the glows around them in `particles.py` go together.

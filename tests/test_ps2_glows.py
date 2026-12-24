@@ -97,6 +97,11 @@ class DiscTests(unittest.TestCase):
         self.assertEqual(notes, [])
         return {group.number: group for group in found}
 
+    def test_ratchets_ship_stands_where_the_running_level_has_it(self):
+        ship = self.groups(9)[532]
+        self.assertTrue(np.allclose(ship.matrices[0], [(-0.3525, -0.9358, 0), (0.9358, -0.3525, 0), (0, 0, 1), (312, 400, 36.75)], atol=1e-3))
+        self.assertFalse({531, 532} & set(self.groups(0)))
+
     def test_every_level_gives_its_glows(self):
         for number, owners in ((6, {501, spawned.GADGEBOT}), (14, {501}), (17, None)):
             with self.subTest(level=number):

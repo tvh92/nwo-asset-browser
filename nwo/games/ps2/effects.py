@@ -302,6 +302,32 @@ class Sheets:
         return dict(positions=self.positions, uvs=np.concatenate(uvs).astype(np.float32), colours=self.colours, runs=runs, particles=None)
 
 
+class Ice:
+    """Frozen lakes: shared/rendering/effects/draw_textured_effect_list.c, with OpenRAC's port of the two functions that it leaves as
+    disassembly (rac1-ntsc/hand/functional, FUN_L12_002667fc and FUN_L01_0021fa98). Strips are drawn with their own picture and then,
+    half through, with one that mirrors the surroundings. ``settings``: dict(vertices, uvs, normals, counts: the vertices of each strip,
+    textures (2,))."""
+
+    def __init__(self, settings):
+        order = strips(settings['counts'])
+        self.places, self.uvs, self.normals = (np.asarray(settings[k], np.float64)[order] for k in ('vertices', 'uvs', 'normals'))
+        self.positions = np.concatenate([self.places] * 2)[:, _ORDER].astype(np.float32)
+        self.colours, count = np.full((2 * len(order), 4), 0x80, np.uint8), len(order)
+        own, mirrored = settings['textures']
+        self.runs = [(own, 0x64 | 0x80 << 8, (0, 0), 0, 0, count), (mirrored, 0x64 | 0x40 << 8, (0, 0), 0, count, count)]
+
+    def step(self, _ticks, _eye, _forward):
+        pass
+
+    def frame(self, eye, _forward):
+        view = self.places - np.asarray(eye, np.float64)
+        view *= 0.45 / np.maximum(np.linalg.norm(view, axis=1, keepdims=True), 1e-9)
+        along = (view * self.normals).sum(1, keepdims=True)
+        mirrored = np.where(along > 0, -view, 2 * along * self.normals - view)
+        return dict(positions=self.positions, uvs=np.concatenate([self.uvs, mirrored[:, :2] + 0.5]).astype(np.float32),
+                    colours=self.colours, runs=self.runs, particles=None)
+
+
 def over(shares):
     """The alphas with which layers drawn over each other come to ``shares`` (layers, n) of the whole."""
     rest = 1 - np.cumsum(shares[::-1], 0)[::-1] + shares
@@ -756,11 +782,12 @@ class Puffs:
         return dict(surface(np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 4), np.uint8), []), particles=particles)
 
 
-SURFACES = (('ocean', Ocean), ('seas', Seas), ('strips', Strips), ('sheets', Sheets), ('reservoirs', Reservoirs))
+SURFACES = (('ocean', Ocean), ('seas', Seas), ('strips', Strips), ('sheets', Sheets), ('reservoirs', Reservoirs),
+            ('ice', Ice))
 # What a level draws before its shrubs and mobys, by its name in ``SURFACES``: the frame function (Lombyte's
 # rendering/debug/draw_debug_profiler.c) runs four lists of draw callbacks, one after the ties, one after the shrubs, one after
 # the mobys and one after the particles. These are put in the first; all other surfaces here come after the mobys.
-FIRST = {2: 'seas', 5: 'seas', 7: 'seas', 9: 'seas', 12: 'sheets'}
+FIRST = {2: ('seas',), 5: ('seas',), 7: ('seas',), 9: ('seas',), 12: ('sheets', 'ice'), 14: ('ice',)}
 
 
 def made(settings, level=None):
@@ -768,7 +795,7 @@ def made(settings, level=None):
     collision grid."""
     found = [kind(settings[name]) for name, kind in SURFACES if settings.get(name)]
     for effect in found:
-        effect.first = level is not None and isinstance(effect, dict(SURFACES).get(FIRST.get(level.number), ()))
+        effect.first = level is not None and isinstance(effect, tuple(dict(SURFACES)[name] for name in FIRST.get(level.number, ())))
     if settings.get('water') and any(t['mask'] for t in settings['water']['tiles']):
         found.append(Water(settings['water']))
         if level is not None:

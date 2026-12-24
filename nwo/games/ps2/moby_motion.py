@@ -33,7 +33,8 @@ KEEPS = {'rac1': frozenset((
     903, 924, 998, 1012, 1110, 1172, 1190, 1259, 1283, 1377, 1410, 1455, 1474))}
 STARTS = {'rac1': {52: 1, 133: 0, 193: 2, 252: 0, 491: 0, 578: 0, 623: 0, 749: 1, 918: 0, 1023: 2, 1075: 1, 1105: 1, 1109: 2,
                    1130: 1, 1144: 1, 1199: 3, 1229: 0, 1231: 0, 1445: 2, 1454: 1,
-                   432: 1}}   # l04/mobys/eudora_bridge.c: out, as its crank leaves it
+                   432: 1,   # l04/mobys/eudora_bridge.c: out, as its crank leaves it
+                   531: 1, 532: 1, 533: 1}}   # Ratchet's ship: closed, as the running levels have it
 
 
 def updates(program):

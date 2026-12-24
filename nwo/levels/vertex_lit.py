@@ -257,6 +257,8 @@ def delete_textures(view, names):
 
 def set_fog(view, u):
     sh, fog = view._shading, view.world.get("fog") if view.fog_enabled else None
+    if view.fog_enabled and view.world.get("fog_zones"):   # by where the camera is, in the game's axes
+        fog = view.world["fog_zones"].at((-view._eye[1], view._eye[0], view._eye[2]))
     sh.glUniform4f(u["uFogColour"], *(fog["colour"] if fog else (0.0, 0.0, 0.0)), 1.0 if fog else 0.0)
     if fog:
         sh.glUniform4f(u["uFogRange"], fog["near"], fog["far"], fog.get("near_keep", 1.0), fog.get("far_keep", 0.0))

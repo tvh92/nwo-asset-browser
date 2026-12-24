@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import (ambient, effects, glows, hidden, hooks, kinds, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
+from nwo.games.ps2 import (ambient, effects, fog_zones, glows, hidden, hooks, kinds, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
                            scenery, spawned, static, world, walkers)
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
@@ -609,6 +609,10 @@ class _Loader:
             view['sky'] = self.world.sky()
         except _ERRORS as error:
             self.error('sky', error)
+        try:
+            view['fog_zones'] = fog_zones.zones(self.world.level, self.world.gameplay, view['fog'])
+        except (*_ERRORS, np.linalg.LinAlgError) as error:
+            self.error('fog zones', error)
         out.put(('world', view))
         listed = [name for name in every if self.wanted(name)]
         out.put(('zones', [self.zone(name) for name in listed + effect_zones],

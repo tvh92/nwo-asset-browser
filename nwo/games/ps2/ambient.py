@@ -575,6 +575,12 @@ def _settled_crates(room):
     return {o['index']: at[o['index']] for o in crates if max(abs(a - b) for a, b in zip(at[o['index']], o['position'])) > 1e-3}
 
 
+def alarm(_room, o):
+    """shared/enemies/sentrybot_alarm.c: raised where it waits to give the alarm, sunk where it only lets robots out."""
+    from nwo.games.ps2 import walkers
+    return walkers.stands(o, 4 if _numbers(o, 'i', 0)[0] == 2 else 2)
+
+
 def hitbox(_room, o):
     """l10/mobys/linked_moby_hitbox.c: as large as its own numbers say."""
     return put(o, scale=max(_numbers(o, '2f', 0)))
@@ -918,8 +924,8 @@ def waiting_shuttle(room, o):
 
 
 def swing_gate(room, o):
-    """l08/mobys/swing_gate.c: hangs 30 units out from its hinge, at the angle of a crank that is not turned yet."""
-    turned = (o['rotation'][0], math.radians(_numbers(o, 'f', 8)[0]), o['rotation'][2])
+    """l08/mobys/swing_gate.c: a bridge that hangs 30 units out from its hinge: out, as its turned crank leaves it."""
+    turned = (o['rotation'][0], math.radians(_numbers(o, 'f', 4)[0]), o['rotation'][2])
     out = _columns(dict(o, rotation=turned, scale=1.0))[2, :3] * 30
     return put(o, *out, rotation=turned)
 
@@ -1440,7 +1446,7 @@ RULES = {
     13: sized(0.65),   # shared/pickups/bolt.c
     14: sized(0.7), 148: sized(2.0), 255: sized(2.0), 432: sized(1.0), 671: sized(1.5),   # measured in the running levels
     18: sized(0.667), 29: sized(1.5), 1248: sized(2.0), 1428: sized(1.0),   # magnetboots.c, blarg_turret.c, two_door_gate.c, codebot.c
-    794: hitbox, **dict.fromkeys(CRATES, crate),
+    408: alarm, 794: hitbox, **dict.fromkeys(CRATES, crate),
 }
 _FAST = 4 * math.pi
 # {class: ((joint, axis, radians a second), ...)}: joints that the class's code turns, over its sequence, by the numbers it gives

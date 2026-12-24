@@ -360,6 +360,21 @@ def sheets(program, pictures):
     return found or None
 
 
+# {level: (the strips of its frozen lakes, how many, their two textures)}: shared/rendering/effects/draw_textured_effect_list.c
+ICE = {12: (0x1F5480, 47, (0x2C, 0x2D)), 14: (0x1F5F80, 19, (0x2E, 0x2F))}
+
+
+def ice(program, pictures):
+    """``effects.Ice``'s settings of a level, or None. In Hoven the game draws them only while Ratchet is near."""
+    if program.level.number not in ICE:
+        return None
+    at, count, textures = ICE[program.level.number]
+    rows = [program.words(at + i * 0x20 + 0x10, '4i') for i in range(count)]
+    vertices, uvs, normals = (np.concatenate([program.array(row[k], '<f4', row[3] * width).reshape(-1, width) for row in rows])
+                              for k, width in ((0, 3), (1, 2), (2, 3)))
+    return dict(vertices=vertices, uvs=uvs, normals=normals, counts=[row[3] for row in rows], textures=[pictures(n) for n in textures])
+
+
 RESERVOIR, SURFACE, CURVE = 384, 0x1F5B20, 0x161A24         # l12/mobys/water_reservoir.c: its class, a slice's corners, its top's bend
 
 
@@ -559,8 +574,8 @@ def puffs(program, placed):
 
 # {level: the functions that draw, or make the particles of, what ``settings`` gives besides pools and rain}: a recording leaves them out.
 DRAWN = {1: (0x2F60F8, 0x2F6150, 0x2FEB28, 0x309BF8), 2: (0x2EA048,), 3: (0x2DC990,), 5: (0x316070,), 7: (0x2F8038, 0x30D420),
-         8: (0x2DA0D0, 0x2F0DC8, 0x309030, 0x3085F0), 9: (0x2EF750,), 11: (0x30A908, 0x31DB50, 0x31E930), 12: (0x2ECAC0, 0x30BE68),
-         14: (0x303350, 0x3088B0), 15: (0x2EB928,), 16: (0x2DE3C0,)}
+         8: (0x2DA0D0, 0x2F0DC8, 0x309030, 0x3085F0), 9: (0x2EF750,), 11: (0x30A908, 0x31DB50, 0x31E930), 12: (0x2ECAC0, 0x30BE68, 0x2E71B0),
+         14: (0x303350, 0x3088B0, 0x307A28), 15: (0x2EB928,), 16: (0x2DE3C0,)}
 
 
 def drawn_here(level):
@@ -585,4 +600,4 @@ def settings(level, sun):
     return dict(water=pools(program, placed, pictures, sun), rain=rain(level, placed), strips=strips(program, pictures),
                 sheets=sheets(program, pictures), reservoirs=reservoirs(program, placed, pictures),
                 ocean=ocean(program, placed, pictures), seas=seas(program, gameplay, placed, pictures),
-                puffs=puffs(program, placed)), pictures.named
+                puffs=puffs(program, placed), ice=ice(program, pictures)), pictures.named

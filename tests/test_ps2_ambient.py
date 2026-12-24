@@ -202,6 +202,10 @@ class DiscTests(unittest.TestCase):
             for i, z in places.items():
                 self.assertAlmostEqual(settled[i].position[2], z, delta=0.05)
 
+    def test_alarms_are_raised_where_they_wait_to_go_off(self):
+        found, _notes = ambient.movements(level.Level(self.disc, 17))
+        self.assertEqual([found[i].plays[0] for i in range(124, 134)], [2, 2, 2, 2, 2, 4, 4, 4, 4, 2])
+
     def test_planet_buster_brings_its_parts(self):
         source = level.Level(self.disc, 12)
         found, _notes = ambient.movements(source)
