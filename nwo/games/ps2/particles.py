@@ -760,9 +760,12 @@ def orbiting(p, _e):
 
 
 def running(p, _e):
-    """Kind 79 of l17/mobys/fleet_beam.c: goes straight on and does not fade."""
+    """Kind 79, update_moving_fading_particle: goes straight on and fades."""
     p.position[:] += p.f[:, 8:11]
-    return timer(p.life)
+    over = timer(p.life)
+    left = p.life.astype(np.float32)
+    p.colour[:] = tween(p.colour & np.uint32(0xFFFFFF), p.colour, (left - 1) / np.maximum(left, 1))
+    return over
 
 
 UPDATES = {1: splash, 2: spark, 4: trailing, 5: swelling, 6: driven, 8: puffing_up, 11: blazing, 15: shrinking, 16: debris, 21: flaring, 22: exhaust, 23: smoking, 26: following,
@@ -1711,10 +1714,11 @@ class Sweeping(Emitter):
 
 
 class Running(Emitter):
-    """l17/mobys/fleet_beam.c, class 99: the lights that run along a beam both ways, and those that fly off where it ends. The game makes
-    them once Ratchet is in the beam's box."""
+    """l17/mobys/fleet_beam.c, class 99: the lights that run along a beam from its end, and those that fly off there. The game makes
+    them once Ratchet is in the beam's box. It also makes seven a tick that should run from the beam's start, but leaves out where the beam
+    is as it places them, so they are never seen."""
 
-    reach, OUT, BACK, SIZE, COLOUR = 32.0, 7, 8, 42000.0, 0x604040FF
+    reach, MANY, SIZE, COLOUR = 32.0, 8, 42000.0, 0x604040FF
 
     def __init__(self, beams):
         super().__init__(beams.places)
@@ -1723,17 +1727,17 @@ class Running(Emitter):
     def tick(self, e, on):
         if not len(on):
             return
-        r, (starts, ends), many = e.random, self.beams.reaches(e.now), self.OUT + self.BACK
-        way, back = (ends - starts)[np.repeat(on, many)], np.tile(np.arange(many) >= self.OUT, len(on))
-        count, long, sign = len(way), np.linalg.norm(way, axis=1), np.where(back, -1.0, 1.0)
-        spots = np.where(back[:, None], ends[np.repeat(on, many)], starts[np.repeat(on, many)]) + way * (sign * r.uniform(0, 0.9, count))[:, None]
-        self.give(e, spots, along(way, sign * r.uniform(10 * TICK, long / 20)), r.integers(2, 7, count))
+        r, (starts, ends) = e.random, self.beams.reaches(e.now)
+        way = np.repeat((starts - ends)[on], self.MANY, 0)
+        count, long = len(way), np.linalg.norm(way, axis=1)
+        self.give(e, np.repeat(ends[on], self.MANY, 0) + way * r.uniform(0, 0.9, (count, 1)), along(way, r.uniform(-10 * TICK, long / 20)),
+                  r.integers(2, 7, count))
         off = along((starts - ends)[on], r.uniform(0.5 * TICK, TICK, len(on))) + r.uniform(-0.01, 0.01, (len(on), 3))
         self.give(e, ends[on], off, r.integers(2, 7, len(on)) * 4)
 
     def give(self, e, spots, ways, life):
-        p = e.make(79, len(spots), colour=self.COLOUR, life=life, size=self.SIZE, position=spots, far=64, blend=ADDED, texture=e.pictures(53)[0],
-                   spin=e.random.integers(0, 255, len(spots)))
+        p = e.make(79, len(spots), colour=self.COLOUR, life=life, size=self.SIZE, position=spots, far=64, near=0.25, blend=ADDED,
+                   texture=e.pictures(53)[0], spin=e.random.integers(0, 255, len(spots)))
         p.f[:, 8:11] = ways
 
 

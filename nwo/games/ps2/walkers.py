@@ -943,6 +943,71 @@ def sharkigator(room, o):
     return wanders(room, o, _set(o, 0x60), None, 1, 3.0, math.pi, 3.0, math.pi, dip=room.words(0x161388)[0] + 0.5)
 
 
+def _within(x, y, points):
+    """point_in_path_xy: whether a spot is inside the outline that a path's points make."""
+    ax, ay = points[:, 0], points[:, 1]
+    bx, by = np.roll(ax, -1), np.roll(ay, -1)
+    crossed = (ay > y) != (by > y)
+    return bool(np.count_nonzero(x < ax[crossed] + (y - ay[crossed]) / (by - ay)[crossed] * (bx - ax)[crossed]) & 1)
+
+
+def pool_sharkigator(room, o):
+    """l07/mobys/sharkigator.c: swims halfway between the ground and the water of its pool, straight on until what is 5.2 units ahead is
+    outside its path or behind a wall, and rests now and then. It wades on the ground of one with low water, and sits in one with less."""
+    ahead, wide = 5.2, 1.5       # how far ahead it looks, and the room it needs there
+    path, water = _set(o, 0x110), _set(o, 0x118)
+    if path < 0 or water < 0:
+        return None
+    points, random, (x, y, z, yaw) = room.path(path)[:, :2], room.random(o), _placed(o)
+    high, low, raised = struct.unpack_from('<2fi', room.objects[water]['settings'])       # l07/mobys/water.c
+    top, bottom, floor = high if raised else low, room.ground((x, y, z)), Floor(room, 1.0, 3.0)
+    if top - bottom < 0.41:
+        return stands(o, 9)
+    wades = top - bottom <= 0.68
+    # The sequences in which it rests and goes; its turning; how nearly it faces its way to speed up, and how little to slow down.
+    rest, go, strength, damping, faces, slow = (3, 4, math.pi / 4, math.pi / 2, math.pi / 9, math.pi / 3) if wades else (
+        0, 1, 1.7453293, 4.5378561, math.pi / 15, math.pi / 6)
+    gain, brake, least, most = (3.0, 9.0, 1.0, 1.0) if wades else (6.0, 4.0, 3.0, 7.0)
+    middle = points.mean(0)
+    walls = Walls(room, (*middle, bottom), float(np.linalg.norm(points - middle, axis=1).max()) + ahead + wide)
+
+    def free(angle):
+        ax, ay = math.cos(angle), math.sin(angle)
+        px, py = x + ax * ahead, y + ay * ahead
+        if not _within(px, py, points):
+            return False
+        return walls.clear((x, y, z), (px + ax * wide, py + ay * wide, z)) and walls.clear((px - ay * wide, py + ax * wide, z),
+                                                                                           (px + ay * wide, py - ax * wide, z))
+    z, step = bottom if wades else (top + bottom) / 2, math.copysign(math.radians(20), random.random() - 0.5)
+    target, vt, speed, vz, swims, left, rows, track = yaw, 0.0, 0.0, 0.0, False, int(random.integers(0, 120)), [], Track(room, 1059, rest)
+    for tick in range(5400):
+        rows.append((x, y, z, 0.0, 0.0, yaw))
+        track.step()
+        left -= 1
+        if swims:
+            vt, yaw = spring_turn(vt, yaw, target, strength * STEP2, damping * STEP2, strength * STEP)
+            if tick % CHECK == 0 and not free(yaw):
+                target = next((angle for angle in (yaw + step * k for k in range(1, 19)) if free(angle)), heading(*(middle - (x, y))))
+            off = abs(wrapped(target - yaw))
+            speed += gain * STEP2 if off < faces else -brake * STEP2 if off > slow else 0.0
+            speed = max(least * STEP, min(most * STEP, speed))
+            if left <= 0 and off < faces:
+                swims, left = False, int(random.integers(60, 180))
+                track.blend(rest, 10)
+        else:
+            speed *= 0.95
+            if left <= 0:
+                swims, left, target = True, int(random.integers(300, 500)), random.uniform(-math.pi, math.pi)
+                track.blend(go, 10)
+        x, y = x + math.cos(yaw) * speed, y + math.sin(yaw) * speed
+        if tick % CHECK == 0:
+            ground = floor(x, y, bottom)
+            bottom = bottom if ground is None else ground
+        z, vz = approach(z, vz, bottom if wades else (top + bottom) / 2, 15.0 * STEP2, 50.0 * STEP2, 8.0 * STEP)
+    first = next((tick for tick in range(120, 2400) if _within(*rows[tick][:2], points)), 120)      # one is placed outside
+    return repeats(rows, track, o['scale'], first=first, low=1200, high=5000, ground=(floor, 0.0) if wades else None)
+
+
 def large_amoeboid(room, o):
     """shared/enemies/large_amoeboid.c: circles its place at half its speed, turning toward it."""
     (hx, hy, z, yaw), track, rows, vt = _placed(o), Track(room, o['number'], 1), [], 0.0
@@ -1329,6 +1394,21 @@ def veldin_robot(room, o):
     return found
 
 
+def woodcut_bot(room, o):
+    """l04/mobys/woodcut_bot.c: one that its settings give a tree chops at it; the others idle, and do something else once in six rounds."""
+    random = room.random(o)
+    if o['settings'][0x3C0]:
+        return stands(o, 12, random.uniform(0, lasts(room, 563, 12)), random.uniform(0.8, 1.2))
+    track = Track(room, 563, 0, random.uniform(0, lasts(room, 563, 0)))
+    for _tick in range(3000):
+        track.step()
+        if track.wrapped:
+            track.blend(1 if random.random() < 1 / 6 else 0, 20, again=True)
+    found = stands(o, 0)
+    found.plays, found.span = track.rows, (0, len(track.rows) - 1)
+    return found
+
+
 def waiting(room):
     """The rows of the objects that only show later: they stay as they are."""
     if 'waiting' not in room.kept:
@@ -1349,13 +1429,14 @@ RULES = {
     625: extermitank, 1454: rocket_tank, 253: bomber_tank, 123: spiderbot,
     # in the air and in the water
     1319: blarg_ship, 1843: blarg_ship, 252: scoutbot, 638: commando, 63: robosquawker, 577: peckbot, 1199: darter, 336: helicopter,
-    8: interceptor, 580: sand_shark, 133: amoeboid, 35: sharkigator, 572: large_amoeboid, 865: large_amoeboid, 866: large_amoeboid,
+    8: interceptor, 580: sand_shark, 133: amoeboid, 35: sharkigator, 1059: pool_sharkigator,
+    572: large_amoeboid, 865: large_amoeboid, 866: large_amoeboid,
     # in place
     1112: mine_train, 933: thief_mine, 1110: homing_mine, 643: path_mine, 835: floating_mine, 101: rocket_attacker, 1126: turret,
     1356: armed_transport, 1388: bolt_grabber, 52: seeker, 631: hovering_helicopter,
     # standing
     28: at_path(0x240, along=False), 578: at_path(0x134, along=False),      # the plasmabot and the mine layer; compared with the running levels only
-    1048: snapper, 452: thief, 1401: plays(4), 573: robot_dog, 1440: veldin_robot,
+    1048: snapper, 452: thief, 1401: plays(4), 573: robot_dog, 1440: veldin_robot, 563: woodcut_bot,
     574: at_path(0x290),     # l03/mobys/kerwan_path_enemy.c
     1202: ambient.sized(0.8), 1231: ambient.sized(2.0), 1262: ambient.sized(2.5),   # l10/mobys/toxic_crab.c, l11/mobys/psytcopus.c, l13/mobys/blarg_space_commando.c
 }

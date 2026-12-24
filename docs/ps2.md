@@ -185,10 +185,10 @@ The places were compared with all 19 levels running in the emulator, at their st
 `walkers.py` holds the same kind of rules for Ratchet & Clank's characters: what each does while Ratchet is far away or unnoticed. Chasing and attacking are left out. A rule runs the class's own steps, 60 a second (Lombyte, each rule names its file; the ships of classes 1319 and 1843 are read from the level's program itself, `FUN_L11_0031a438`), with the sequence that plays at each tick and its blends (`Track`).
 
 - **Roam around their place:** horny toads (749), frogs (827), puffoids (1246), extermibots (623), constructorbots (612), anklebiters (238), sentrybots (44), sand sharks (580), and in the air scoutbots (252), peckbots (577), robosquawkers (63) and Orxon's darters (1199).
-- **Follow a path:** tanks (253, 625, 1454), amoeboids (133, 572, 865, 866), sharkigators (35), commandos (638), interceptors (8), the spiderbots of Quartu (123), Hoven's helicopters (336), Blarg ships (1319, 1843), and the mines 643 and 1112.
+- **Follow a path:** tanks (253, 625, 1454), amoeboids (133, 572, 865, 866), sharkigators (35, and 1059 in the pools of Umbris: they swim where the water is high, else wade), commandos (638), interceptors (8), the spiderbots of Quartu (123), Hoven's helicopters (336), Blarg ships (1319, 1843), and the mines 643 and 1112.
 - **Hover or turn in place:** 52, 101, 631, 835, 933, 1110, 1126, 1356, 1388.
-- **Stand, but elsewhere, in another size or with another sequence than placed:** 28, 452, 573, 574, 578, 1048, 1202, 1231, 1262, 1401, 1440.
-- **Stand still in the game too:** the people, and the classes 29, 30, 77, 193, 217, 294, 340, 347, 455, 563, 621, 857, 1023, 1041, 1068, 1196, 1201, 1267, 1818 and 1885, until Ratchet comes.
+- **Stand, but elsewhere, in another size or with another sequence than placed:** 28, 452, 573, 574, 578, 1048, 1202, 1231, 1262, 1401, 1440, and Eudora's woodcut bots (563), which chop where their settings give them a tree.
+- **Stand still in the game too:** the people, and the classes 29, 30, 77, 193, 217, 294, 340, 347, 455, 621, 857, 1023, 1041, 1068, 1196, 1201, 1267, 1818 and 1885, until Ratchet comes.
 
 A character that plays one sequence shares it with its class. One that changes gets a clip of its own, 15 keys a second. Speeds, turning, heights and the share of each sequence agree with the recordings of the running levels, mostly within a tenth. What differs from the game, or is assumed:
 

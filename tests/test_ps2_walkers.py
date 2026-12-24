@@ -153,6 +153,11 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(found.position, (0, 0, 0))
         self.assertAlmostEqual(found.rotation[2], 0.0)
 
+    def test_a_spot_is_inside_a_path(self):
+        points = np.array([[0, 0], [4, 0], [4, 4], [0, 4]], np.float64)
+        self.assertTrue(walkers._within(1, 3, points))
+        self.assertFalse(walkers._within(5, 3, points) or walkers._within(-1, 1, points))
+
     def test_what_shows_later_stays_as_placed(self):
         o = placed(574, settings(0x300, x290=0))
         made = room(o, [SQUARE])
@@ -225,6 +230,20 @@ class DiscTests(unittest.TestCase):
         rows = [i for i, o in enumerate(ambient.liquids.objects(source.gameplay())) if o['number'] == 252 and i in found]
         self.assertEqual(walkers.slots(found, rows), [0, 2])
         self.assertEqual(sorted(walkers.acts(found, rows)), list(range(len(rows))))
+
+    def test_sharkigators_go_by_the_water_of_their_pool(self):
+        found = self.found(7, 1059)
+        heights = [one.place(np.arange(0, one.seconds, 0.5))[0][:, 2] for one in found]
+        swim = [height.min() > 67 for height in heights]                  # the others wade on the ground, at 66 and a little
+        self.assertEqual((sum(swim), len(found)), (7, 14))
+        for one, swims in zip(found, swim):
+            self.assertLessEqual(one.slots(), {0, 1} if swims else {3, 4})
+            self.assertLess(jump(one), 0.2)
+
+    def test_woodcut_bots_chop_where_they_have_a_tree(self):
+        slots = [sorted(one.slots()) for one in self.found(4, 563)]
+        self.assertEqual(slots.count([12]), 7)
+        self.assertTrue(all(12 not in one for one in slots if one != [12]))
 
     def test_nothing_that_waits_is_moved(self):
         source = level.Level(self.disc, 15)

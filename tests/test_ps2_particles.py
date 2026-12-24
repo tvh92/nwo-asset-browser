@@ -213,6 +213,21 @@ class DiscTests(unittest.TestCase):
                 engine, = particles.made(self.level(number))
                 self.assertLessEqual(names, {type(emitter).__name__ for emitter in engine.emitters})
 
+    def test_the_lights_of_the_fleets_beams_run_from_their_ends_and_fade(self):
+        engine, = particles.made(self.level(17))
+        engine.emitters = [emitter for emitter in engine.emitters if isinstance(emitter, particles.Running)]
+        beams, engine.now, engine.random = engine.emitters[0], 0, np.random.default_rng(1)
+        beams.tick(engine, np.array([0]))
+        rows = particles.Rows(np.concatenate(engine.new[79]))
+        self.assertEqual(len(rows.w), beams.MANY + 1)
+        starts, ends = beams.beams.reaches(0)
+        way = starts[0] - ends[0]
+        share = (rows.position - ends[0]) @ way / (way @ way)
+        self.assertTrue(((share > -0.001) & (share < 0.901)).all())
+        before = rows.colour >> 24
+        particles.running(rows, engine)
+        self.assertTrue(((rows.colour >> 24) < before).all())
+
     def test_the_sparks_of_a_beam_start_on_it(self):
         level = self.level(14)
         engine, = particles.made(level)
