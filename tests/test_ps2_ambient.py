@@ -185,6 +185,14 @@ class DiscTests(unittest.TestCase):
             for index, place in places.items():
                 np.testing.assert_allclose(found[index].position, place, atol=0.05, err_msg=f'level {number}, object {index}')
 
+    def test_sizes_that_the_code_sets_are_those_of_the_running_levels(self):
+        for number, sizes in {4: {432: {1.0}}, 10: {18: {0.667}, 794: {6.0, 8.0, 10.0, 10.5}}, 11: {14: {0.7}, 1248: {2.0}}, 13: {29: {1.5}}}.items():
+            source = level.Level(self.disc, number)
+            found, _notes = ambient.movements(source)
+            objects = ambient.liquids.objects(source.gameplay())
+            for wanted, scales in sizes.items():
+                self.assertEqual({found[i].scale for i, o in enumerate(objects) if o['number'] == wanted}, scales, (number, wanted))
+
     def test_planet_buster_brings_its_parts(self):
         source = level.Level(self.disc, 12)
         found, _notes = ambient.movements(source)

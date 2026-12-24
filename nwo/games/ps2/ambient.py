@@ -539,6 +539,11 @@ def sized(scale):
     return lambda room, o: put(o, scale=scale)
 
 
+def hitbox(_room, o):
+    """l10/mobys/linked_moby_hitbox.c: as large as its own numbers say."""
+    return put(o, scale=max(_numbers(o, '2f', 0)))
+
+
 def undrawn(_room, o):
     """One whose model is not drawn at any time. What only waits to be shown is for ``hidden.py``."""
     return Still(o['position'], o['rotation'], o['scale'], hidden=True)
@@ -1397,6 +1402,9 @@ RULES = {
     1021: round_door, 911: swinging_vent, 1035: beam_barrier, 1054: split_door, 1118: pressed_button, 1061: ring_elevator, 1083: sized(0.7),
     1123: sized(2.5), 1048: sized(0.8), 1068: sized(2.5), **dict.fromkeys((*range(1091, 1099), 1103), warship_piece),
     13: sized(0.65),   # shared/pickups/bolt.c
+    14: sized(0.7), 148: sized(2.0), 255: sized(2.0), 432: sized(1.0), 671: sized(1.5),   # measured in the running levels
+    18: sized(0.667), 29: sized(1.5), 1248: sized(2.0), 1428: sized(1.0),   # magnetboots.c, blarg_turret.c, two_door_gate.c, codebot.c
+    794: hitbox,
 }
 _FAST = 4 * math.pi
 # {class: ((joint, axis, radians a second), ...)}: joints that the class's code turns, over its sequence, by the numbers it gives
