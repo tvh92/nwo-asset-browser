@@ -127,6 +127,14 @@ def metal_mask(parts):
     return np.concatenate([np.full(len(p['positions']), p['role'] == 'metal') for p in parts])
 
 
+def glowing(parts):
+    """What ``world.lit_moby`` takes for ``glow``, or None."""
+    found = [p['glow'] for p in parts if 'glow' in p]
+    if not found:
+        return None
+    return np.concatenate([p['glow'][0] if 'glow' in p else np.zeros(len(p['positions']), bool) for p in parts]), found[0][1]
+
+
 def moving(look, instances, group=None, tracks=None, acts=None):
     """The geometry entries that make every instance of a model play its ``Pose``'s clip, from its start as the games do, and those
     of ``tracks`` {instance: (matrices, keys a second, the first key)} move. ``group``: a ``spawned.Group`` that says how fast and
@@ -297,6 +305,7 @@ class _Loader:
                 else:
                     shape['instance_colours'] = np.stack([world.lit_static(
                         part['light'], placed.columns[i], int(placed.select[i]), placed.colours[i], self.sets) for i in own])
+                shape['light_centre'] = (*static.centre(kind, asset.blob, self.game), 1.0) if self.game == 'rac1' else None
                 matrices, mode = world.rows(placed.columns[own]), scenery.sway_mode(kind, asset.blob, self.game)
                 if mode:
                     matrices[:, 15] = scenery.sway_codes(kind, self.game, mode, own.tolist())
@@ -360,8 +369,10 @@ class _Loader:
                 look, notes = moby_look(asset, self.game, **self.choice(number, codes), others=walkers.slots(does, own.tolist()))
                 shape = geometry(look.parts, hooks._namer(self.source, asset.textures))
                 shape['metal_sphere'], normals, metal = look.sphere, unit_normals(look.parts), metal_mask(look.parts)
+                glow = glowing(look.parts)
                 shape['instance_colours'] = np.stack([world.lit_moby(normals, placed.columns[i], int(placed.select[i]),
-                                                                     placed.colours[i], self.sets, metal) for i in own])
+                                                                     placed.colours[i], self.sets, metal, glow) for i in own])
+                shape['light_centre'] = (*look.sphere[:3], 2.0) if look.sphere else None
                 matrices, flips, _all = groups(world.rows(placed.columns[own]))
                 reach = min(max(float(np.linalg.norm(p['positions'], axis=1).max()) for p in look.parts), REACH)
                 tracks = {at: movements[i].track(matrices[at], reach * float(np.linalg.norm(placed.columns[i][0, :3])))
@@ -546,7 +557,8 @@ class _Loader:
                 paces = getattr(group, 'paces', None)
                 look, _notes = moby_look(asset, self.game, number=number, moving=paces is not None)
                 shape, normals = geometry(look.parts, hooks._namer(self.source, asset.textures)), unit_normals(look.parts)
-                shape['metal_sphere'], metal = look.sphere, metal_mask(look.parts)
+                shape['metal_sphere'], metal, glow = look.sphere, metal_mask(look.parts), glowing(look.parts)
+                shape['light_centre'] = (*look.sphere[:3], 2.0) if look.sphere else None
                 colours, placed = [], [[] for _ in frames]
                 for life, items in enumerate(list(slots.values())):
                     columns = (np.array([item['columns'] for _at, item in items]) if 'columns' in items[0][1] else
@@ -554,7 +566,8 @@ class _Loader:
                                                      for k in ('position', 'rotation', 'scale'))))
                     if life < LIVES:
                         first = items[0][1]
-                        colours.append(world.lit_moby(normals, columns[0], world.moby_select(first['select']), first['colour'], self.sets, metal))
+                        colours.append(world.lit_moby(normals, columns[0], world.moby_select(first['select']), first['colour'], self.sets, metal,
+                                                     glow))
                     matrices = world.rows(columns)
                     matrices[:, 3] = life % LIVES
                     matrices[:, 7] = [min(item['alpha'], 0x80) / 0x80 for _at, item in items]

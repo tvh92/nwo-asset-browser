@@ -206,6 +206,13 @@ def _second(data, start, entry, vertices, setups, game):
     return layers, vectors
 
 
+def centre(kind, data, game):
+    """The middle of a Ratchet & Clank class's bounding sphere, in Y-up model units."""
+    at, scale = (0x30, 0x40) if kind == 'tie' else (0x00, 0x20)
+    unit = struct.unpack_from('<f', data, scale)[0]
+    return tuple(float(v) for v in to_y_up([struct.unpack_from('<3f', data, at)])[0] * unit)
+
+
 def tie(data, game):
     """(parts, notes, texture slots drawn opaque) of a tie class."""
     packets_at, textures_at, setups_at, normals_at = _TIE.get(game, _TIE_LATER)

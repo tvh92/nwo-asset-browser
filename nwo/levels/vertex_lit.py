@@ -19,9 +19,9 @@ A material's ``vertex_lit`` entry may name a ``second`` texture pass (the PS2 ti
 again with another texture, its own colour instead of the light, and coordinates that are stored or follow the view. The
 first pass is opaque, so both are drawn in one: picture = first * keep + second * amount, each fogged by itself.
 
-The point lights a level's code makes (nwo.levels.live_effects) are added per vertex as the games light their terrain; their ties,
-shrubs and mobys take one merged light an object instead, so those differ a little. Moving models: nwo.levels.level_motion;
-scenery in the wind: nwo.levels.sway.
+The point lights a level's code makes (nwo.levels.live_effects) are added per vertex to the terrain. A model with a ``light_centre`` (x, y,
+z, kind) takes one light merged from those that reach its middle, as the games light ties and shrubs (kind 1) and mobys (2). Moving
+models: nwo.levels.level_motion; scenery in the wind: nwo.levels.sway.
 """
 from __future__ import annotations
 
@@ -58,6 +58,7 @@ in vec4 aInst0; in vec4 aInst1; in vec4 aInst2; in vec4 aInst3;
 uniform sampler2D uRows; uniform int uVertices;
 uniform int uLights; uniform vec4 uLightAt[8];   // place, radius
 uniform vec4 uLightColour[8];                    // w: the share faces turned away get, negative
+uniform vec4 uLightCentre;                       // the model's middle; w: 0 each vertex by itself, 1 a tie or shrub, 2 a moby
 out vec2 vUV; out vec4 vColour; out float vDepth;
 flat out vec2 vFade;     // an object a running level creates: its own alpha, and whether it adds to the picture
 uniform vec2 uSlide;     // how far the texture has slid
@@ -70,12 +71,33 @@ void main() {
     vColour = texelFetch(uRows, ivec2(at % 4096, at / 4096), 0) * (255.0 / 128.0);
     if (uLights > 0) {   // the level code's point lights, over the stored light
         vec3 n = normalize(normal.x * aInst0.xyz + normal.y * aInst1.xyz + normal.z * aInst2.xyz);
+        vec3 from = p, way = vec3(0.0), sum = vec3(0.0);
+        float back = 0.0;
+        int reached = 0;
+        if (uLightCentre.w > 0.0) {
+            from = uLightCentre.xyz;
+            if (uMoves > 0) from = carried(int(aInst0.w + 0.5), from);
+            from = aInst3.xyz + from.x * aInst0.xyz + from.y * aInst1.xyz + from.z * aInst2.xyz;
+        }
         for (int i = 0; i < uLights; i++) {
-            vec3 to = uLightAt[i].xyz - p;
+            vec3 to = uLightAt[i].xyz - from;
             float far = length(to);
             if (far >= uLightAt[i].w || far < 1e-6) continue;
+            if (uLightCentre.w > 0.0) {
+                float share = 1.0 - far / uLightAt[i].w;
+                way += to / far * (uLightCentre.w > 1.5 ? share : 1.0);
+                sum += uLightColour[i].rgb * share;
+                back += uLightColour[i].w * share;
+                reached++;
+                continue;
+            }
             float d = dot(n, to) / far * (1.0 - far / uLightAt[i].w);
             vColour.rgb = min(vColour.rgb + uLightColour[i].rgb * max(d, d * uLightColour[i].w), vec3(255.0 / 128.0));
+        }
+        if (reached > 0) {
+            if (reached > 1 || uLightCentre.w > 1.5) way = normalize(way + vec3(1e-9));
+            float d = dot(n, way);
+            vColour.rgb = min(vColour.rgb + sum * max(d, uLightCentre.w > 1.5 ? 0.0 : d * back), vec3((uLightCentre.w > 1.5 ? 255.0 : 243.0) / 128.0));
         }
     }
     vFade = vec2(aInst1.w > 0.0 ? aInst1.w : 1.0, aInst2.w);
@@ -181,7 +203,7 @@ uniform sampler2D uTex; uniform int uHasTex;
 void main() { gl_FragColor = uHasTex != 0 ? texture2D(uTex, vUV) * vColour : vColour; }
 """
 UNIFORMS = ("uTex", "uRows", "uVertices", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange",
-            "uFogReciprocal", "uFogPlanes", "uBlend", "uLights", "uSlide", "uMetal", "uMetalSphere", *level_motion.UNIFORMS,
+            "uFogReciprocal", "uFogPlanes", "uBlend", "uLights", "uSlide", "uMetal", "uMetalSphere", "uLightCentre", *level_motion.UNIFORMS,
             *(f"{name}[{i}]" for name in ("uLightAt", "uLightColour") for i in range(8)))
 SECOND_UNIFORMS = ("uSecond", "uSecondSlide", "uSecondTex", "uSecondColour", "uSecondShare")
 SECOND_UNIT = 3
@@ -353,6 +375,7 @@ def draw_models(view, drawn, last=True):
                     gl.glBindTexture(view.GL_TEXTURE_2D, light["texture"])
                     sh.glUniform1i(u["uVertices"], light["vertices"])
                     level_motion.bind(view, u, model)
+                    sh.glUniform4f(u["uLightCentre"], *model.get("light_centre") or (0.0, 0.0, 0.0, 0.0))
                 if flags.get("metal"):
                     sh.glUniform4f(u["uMetalSphere"], *model.get("metal_sphere") or (0.0, 0.0, 0.0, 0.0))
                 view._draw_span(model, span, instances)

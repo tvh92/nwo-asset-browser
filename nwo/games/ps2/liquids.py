@@ -444,7 +444,8 @@ def grid(program, pictures, at, scale, fixed, order, places):
 
 
 def _gaspar(program, pictures, lava):
-    """The lava falls of Gaspar, and the pieces of lava beside the grid."""
+    """The lava falls of Gaspar, and the pieces of lava in the grid's hole. The game draws the pieces in one colour and with a smaller
+    texture than the grid's, which shows as a straight edge around them; here they go on with what the grid has around the hole."""
     falls, (at, count) = [], FALLS
     for i in range(count):
         points, uvs, _none, strips, *starts = program.words(at + i * 0x40 + 0x10, '4I16h')
@@ -457,16 +458,27 @@ def _gaspar(program, pictures, lava):
     points, uvs = (np.concatenate([fall[k] for fall in falls])[order] for k in (0, 1))
     found = [dict(lava, vertices=points, uvs=[uvs, uvs + (0, 0.5)], colours=tint.astype('<u4').view('u1').reshape(-1, 4)[order],
                   frames=lava['frames'], ticks=20, fixed=[1.0, 0x60 / 0x80], speeds=[-1 / 2048, -2 / 2048], fog=None, solid=True)]
-    points, uvs, counts, (at, count) = [], [], [], PIECES
+    points, counts, (at, count) = [], [], PIECES
     for i in range(count):
-        where, places, _none, size = program.words(at + i * 0x20 + 0x10, '4I')
+        where, _places, _none, size = program.words(at + i * 0x20 + 0x10, '4I')
         points.append(program.array(where, '<f4', size * 3).reshape(-1, 3))
-        uvs.append(program.array(places, '<f4', size * 2).reshape(-1, 2) * 0.5)
         counts.append(size)
-    order = effects.strips(counts)
-    found.append(dict(lava, vertices=np.concatenate(points)[order], uvs=[np.concatenate(uvs)[order]],
-                      colours=np.tile(np.array([0x8E, 0x7C, 0x75, 0], np.uint8), (len(order), 1))))
+    points = np.concatenate(points)
+    found.append(dict(lava, **{name: value[effects.strips(counts)] if name != 'uvs' else [value[effects.strips(counts)]]
+                               for name, value in _continued(lava, points).items()}))
     return found
+
+
+def _continued(lava, points):
+    """``points`` (n, 3) with the texture places and colours that the grid ``lava`` would have there: a block holds a whole number of
+    repeats, so the places go on evenly from its first corner's; a colour is the mean of the grid's, the nearest counting the most."""
+    flat, places = lava['vertices'][:, :2], lava['uvs'][0]
+    around, rows = np.unique(flat, axis=0, return_index=True)
+    cell = np.array([np.diff(np.unique(axis)).min() for axis in flat.T])
+    weights = 1 / np.maximum(np.linalg.norm(points[:, None, :2] - around[None], axis=2), 1e-3) ** 4
+    colours = weights @ lava['colours'][rows].astype(np.float64) / weights.sum(1, keepdims=True)
+    return dict(vertices=points, uvs=places.min(0) + (points[:, :2] - flat.min(0)) / (cell * BLOCK) * np.ptp(places, axis=0),
+                colours=np.round(colours).astype(np.uint8))
 
 
 def seas(program, gameplay, placed, pictures):

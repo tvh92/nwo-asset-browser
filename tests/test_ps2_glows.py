@@ -309,10 +309,15 @@ class DiscTests(unittest.TestCase):
         shards.flights = {}
         self.assertEqual(shards.at(when + 0.02, place + (20, 0, 0))[1].sum(), 0)
 
-    def test_the_rails_of_aridia_are_drawn_in(self):
+    def test_the_rails_of_aridias_pod_and_the_nebulas_drawbridge_are_out(self):
         found = self.groups(2)
-        for number in (1057, 1058):
-            self.assertTrue(np.allclose(found[number].matrices[0, 3], (264.40, 253.43, 19.75), atol=0.01))
+        for number, height in ((1057, 28.75), (1058, 22.75)):
+            np.testing.assert_allclose(found[number].matrices[0, 3], (264.404, 253.431, height), atol=0.01)
+        rails, plates = (self.groups(6)[number].matrices for number in (1029, 1030))
+        self.assertEqual((len(rails), len(plates)), (40, 20))
+        for place in ((204.703, 164.917, 130.448), (205.96, 184.293, 130.448)):     # both ends, as the running level has them
+            self.assertLess(min(np.linalg.norm(rails[:, 3] - place, axis=1)), 0.01)
+            self.assertLess(min(np.linalg.norm(plates[:, 3] - place, axis=1)), 0.01)
 
 
 class ViewerTests(unittest.TestCase):

@@ -131,7 +131,7 @@ class DiscTests(unittest.TestCase):
                                                            866: 20, 1135: 1, 1460: 1, 1461: 1, 1462: 1, 1463: 1, 1465: 1, 1818: 1})
         self.assertEqual(self.classes(self.room(7)), {1135: 2, 1474: 1})
         self.assertEqual(self.classes(self.room(17)), {750: 1, 1135: 1, 1382: 6, 1843: 4})
-        self.assertEqual(self.classes(self.room(8)), {252: 72, 253: 3, 424: 1, 455: 1, 1023: 1, 1135: 1, 1818: 1})
+        self.assertEqual(self.classes(self.room(8)), {252: 72, 253: 3, 455: 1, 1023: 1, 1135: 1, 1818: 1})
         self.assertFalse(self.classes(self.room(0)))
 
     def test_the_carrier_over_novalis_flies_from_the_start(self):

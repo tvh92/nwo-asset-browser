@@ -40,6 +40,17 @@ class LightTests(unittest.TestCase):
         out = world.lit_moby(normals, np.eye(4), 0, (10, 10, 10), one_light(-0.5), np.array([False, True, True]))
         self.assertEqual(out.tolist(), [[138, 138, 138, 128], [112, 112, 112, 128], [144, 144, 144, 128]])
 
+    def test_what_glows_has_its_own_colour_in_any_light(self):
+        out = world.lit_moby(np.tile([0, 0, 1.0], (2, 1)), np.eye(4), 0, (10, 10, 10), one_light(), None, (np.array([False, True]), (67, 230, 132)))
+        self.assertEqual(out.tolist(), [[138, 138, 138, 128], [67, 230, 132, 128]])
+
+    def test_the_middle_of_a_class_is_in_units_of_its_scale(self):
+        for kind, at, scale in (('tie', 0x30, 0x40), ('shrub', 0, 0x20)):
+            data = bytearray(0x50)
+            struct.pack_into('<4f', data, at, 1.0, 2.0, 3.0, 9.0)
+            struct.pack_into('<f', data, scale, 0.5)
+            self.assertEqual(static.centre(kind, data, 'rac1'), (1.0, 1.5, 0.5))
+
     def test_a_selector_blends_two_sets(self):
         out = world.lit(one_light(), 0x80 << 8 | 1 << 4, np.array([[0, 0, 1.0]]), np.zeros((1, 3)))
         self.assertEqual(out[0].tolist(), [64, 64, 64])

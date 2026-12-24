@@ -40,6 +40,14 @@ void frames(vec4 row, int size, out int a, out int b, out float share) {
     a = int(row.x) + i * size;
     b = int(row.x) + (i + 1 < count ? i + 1 : 0) * size;
 }
+vec3 carried(int instance, vec3 p) {   // where a track takes a place of the model
+    vec4 track = moved(instance * 2 + 1);
+    if (track.y <= 0.0) return p;
+    int a, b; float share;
+    frames(track, 3, a, b, share);
+    return vec3(dot(mix(moved(a), moved(b), share), vec4(p, 1.0)), dot(mix(moved(a + 1), moved(b + 1), share), vec4(p, 1.0)),
+                dot(mix(moved(a + 2), moved(b + 2), share), vec4(p, 1.0)));
+}
 void move(int instance, inout vec3 p, inout vec3 n) {
     int a, b; float share;
     vec4 clip = moved(instance * 2), track = moved(instance * 2 + 1);

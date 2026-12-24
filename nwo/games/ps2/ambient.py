@@ -3,7 +3,8 @@ themselves, and where the game puts an object when its level starts.
 
 The rules are hand translations of the classes' update functions as Lombyte (GPL-3.0) decompiled them for the same disc; each names
 its file. The numbers come from the object's own settings and the paths of the level's gameplay file, constants from the functions.
-What needs the player is left where it waits: ``Still``. What the browser adds is said where it is added: a random start is drawn
+What needs the player is left where it waits: ``Still``. Lifts, doors and shuttles that a mission sets going are where the
+game has them once it is done (``mission``), and every bridge is out, also one that only a player's crank or switch moves. What the browser adds is said where it is added: a random start is drawn
 from a fixed seed, and what turns or swings at rates that share no period repeats after the nearest number of whole turns.
 
 Coordinates are the games': Z up, front +X, turns in radians about X, Y and Z (applied in that order).
@@ -485,6 +486,50 @@ def put(o, dx=0.0, dy=0.0, dz=0.0, rotation=None, scale=None):
     return Still((x + dx, y + dy, z + dz), tuple(o['rotation'] if rotation is None else rotation), o['scale'] if scale is None else scale)
 
 
+def mission(o):
+    """Whether an object goes with a mission; all of them are taken to be done."""
+    return o.get('mission', -1) >= 0
+
+
+def shifted(o, offset, **more):
+    """The object moved by an offset along its own axes."""
+    return put(o, *(np.asarray(offset, np.float64) @ _columns(dict(o, scale=1.0))[:3, :3]), **more)
+
+
+def bridge(room, o):
+    """shared/props/bridge.c: out, whatever it waits for."""
+    return shifted(o, _numbers(o, '3f', 0xBC))
+
+
+def door(room, o):
+    """shared/props/door.c: open if its mission does that, or that of what it waits for; another waits for a switch."""
+    return shifted(o, _numbers(o, '3f', 0x1C)) if _let_through(room, o) else None
+
+
+def _let_through(room, o):
+    waits = _numbers(o, 'i', 0x10)[0]
+    if mission(o) or waits < 0:
+        return True
+    waits = room.objects[waits]
+    return waits['number'] in (805, 886) and mission(waits)    # shared/props/spawn_point.c and timed_activation_pads.c ask for theirs
+
+
+def sliding_door(room, o):
+    """l07/mobys/linked_sliding_platform.c: half a door, as ``door``."""
+    way = 1 if o['number'] in (1013, 1065) else -1
+    return shifted(o, (0, way * _numbers(o, 'f', 0x1C)[0], 0)) if _let_through(room, o) else None
+
+
+def rocket_door(room, o):
+    """l02/mobys/rocket_door1.c: open."""
+    return put(o, rotation=np.radians(_numbers(o, '3f', 0x10))) if mission(o) else None
+
+
+def rising_bridge(room, o):
+    """l05/mobys/rising_gate.c: a part of the bridge that rises from the water, or a pile of it, up."""
+    return put(o, dz=1.0, rotation=(o['rotation'][0], 0.0, o['rotation'][2]))
+
+
 def lowered(by):
     return lambda room, o: put(o, dz=-by)
 
@@ -571,14 +616,6 @@ def piston_platform(room, o):
     travel, _speed, period = _numbers(o, '3f', 0xA8)
     took, away = int(period * 60) / TICK, travel * (1 if o['settings'][0xA4] else -1)
     return steps(o, [(0, (0, 0, 0)), (2, (0, 0, 0)), (2 + took, (0, 0, away)), (4 + took, (0, 0, away)), (4 + 2 * took, (0, 0, 0))])
-
-
-def bridge_half(room, o):
-    """l01/mobys/bridge_half.c: swung open until the bridge is called."""
-    swing, turn = 0.62831855, o['rotation'][2]
-    x, y, z = o['position']
-    lean = 11 * math.sin(swing)
-    return Still((x + math.cos(turn) * lean, y + math.sin(turn) * lean, z - 11 + 11 * math.cos(swing)), (o['rotation'][0], swing, turn), o['scale'])
 
 
 def traffic(room, o):
@@ -771,12 +808,15 @@ def hovering_taxi(room, o):
 HOVER = [(2, 0.25, 2.0943951), (4, 0.08726646, 1.6929693), (3, 0.08726646, 0.9250245)]   # how taxis and shuttles bob and rock
 
 
-def sliding_door(room, o):
-    """l05/mobys/moby_843.c: a door's half beside the middle of the box it names."""
-    box, _trigger, away, reversed_ = _numbers(o, '2ifi', 0x10)
+def button_door(room, o):
+    """l05/mobys/moby_843.c: a door's half beside the middle of the box it names; aside and sunk where a mission presses its button
+    (shared/props/floor_button.c)."""
+    box, trigger, away, reversed_ = _numbers(o, '2ifi', 0x10)
     matrix, _into, rotation = room.box(box)
     side = matrix[1, :3] / np.linalg.norm(matrix[1, :3]) * (-away if reversed_ else away)
-    return Still(tuple(matrix[3, :3] + side), (*o['rotation'][:2], rotation[2]), o['scale'])
+    button = room.objects[trigger]
+    place = matrix[3, :3] + (side * 3 - (0, 0, 5.9) if mission(button) and _numbers(button, 'i', 8)[0] else side)
+    return Still(tuple(place), (*o['rotation'][:2], rotation[2]), o['scale'])
 
 
 def puzzle_door(room, o):
@@ -827,8 +867,13 @@ def flyer(room, o):
 
 
 def waiting_shuttle(room, o):
-    """l08/mobys/shuttle.c: one without a path hovers where it is placed, the other waits to be unlocked."""
-    return sways(room, o, HOVER) if _numbers(o, 'i', 0x80)[0] < 0 else None
+    """l08/mobys/shuttle.c: one without a path hovers where it is placed, the other, which a mission unlocks, at the end of its route."""
+    path, _other, route = _numbers(o, '3i', 0x80)
+    if path < 0:
+        return sways(room, o, HOVER)
+    last, before = room.path(route)[[-1, -2], :3]
+    back = before - last
+    return sways(room, o, HOVER, position=last, rotation=(*o['rotation'][:2], math.atan2(back[1], back[0])))
 
 
 def swing_gate(room, o):
@@ -982,9 +1027,12 @@ def liftcar(room, o):
 
 
 def transport_pod(room, o):
-    """l02/mobys/transport_pod.c: waits for a mission under one of its boxes."""
-    x, y, z = room.box(_numbers(o, 'i', 0x64)[0])[0][3, :3]
-    return Still((x, y, z - 6), o['rotation'], o['scale'])
+    """l02/mobys/transport_pod.c: up in one of its boxes, and the four halves of the two lids open. ``spawned.rails`` has its rails."""
+    above, below = _numbers(o, '2i', 0x60)
+    x, y, _z = room.box(below)[0][3, :3]
+    lids = [room.objects[i] for i in _numbers(o, '4i', 0x70)]
+    return {o['index']: Still((x, y, room.box(above)[0][3, 2]), o['rotation'], o['scale']),
+            **{lid['index']: shifted(lid, (-2.5 if k % 2 == 0 else 2.5, 0, 0)) for k, lid in enumerate(lids)}}
 
 
 def cycling_platform(room, o):
@@ -1104,14 +1152,14 @@ def pressed_button(room, o):
 
 
 def hoven_platform(room, o):
-    """l12/mobys/platform.c: between two points, seventy degrees of a sine a second, unless it waits for something to be destroyed; or
-    beside a pool, 0.4 units above it. One follows a path in the game, but none is placed to."""
-    path, group, kind, level, held = (_numbers(o, 'i', at)[0] for at in (0xB4, 0xDC, 0xE4, 0xF0, 0xFC))
+    """l12/mobys/platform.c: between two points, seventy degrees of a sine a second, also one that waits in the game for something to be
+    destroyed; or beside a pool, 0.4 units above it. One follows a path in the game, but none is placed to."""
+    path, kind, level = (_numbers(o, 'i', at)[0] for at in (0xB4, 0xE4, 0xF0))
     if kind == 3:
         return undrawn(room, o)
     if kind == 4:
         return Still((*o['position'][:2], room.objects[level]['position'][2] + 0.4), o['rotation'], o['scale']) if level >= 0 else None
-    if kind not in (1, 2) or path < 0 or group >= 0 or held >= 0:
+    if kind not in (1, 2) or path < 0:
         return None
     x, y, z = o['rotation']
     start = room.random(o).uniform(0, TURN) if kind == 1 else 0.0
@@ -1171,11 +1219,33 @@ def freight(room, o):
 
 
 def column_pieces(room, o):
-    """l14/mobys/unfolding_column.c: its six pieces, stacked above it until it unfolds."""
-    ahead = _columns(dict(o, scale=1.0))[0, :3] * 0.48
+    """l14/mobys/unfolding_column.c: its six pieces, unfolded and swung down from it by ``UNFOLDED``. ``spawned.column`` has the hinge."""
+    ahead = _columns(dict(o, scale=1.0))[0, :3]
+    down = ahead * math.sin(UNFOLDED) + (0, 0, math.cos(UNFOLDED))
     pieces = [room.objects[i] for i in _numbers(o, '6i', 0x28)]
-    return {piece['index']: Still(tuple(ahead + o['position'] + (0, 0, 1.05 * k)), piece['rotation'], piece['scale'])
-            for k, piece in enumerate(pieces)}
+    return {piece['index']: Still(tuple(ahead * 0.48 + o['position'] + down * (1.05 * k)),
+                                  (piece['rotation'][0], math.pi / 2, piece['rotation'][2]), piece['scale']) for k, piece in enumerate(pieces)}
+
+
+UNFOLDED = 3.15   # radians: measured in the running game; its hinge stands at 3.176
+
+
+def lab_door(room, o):
+    """l10/mobys/lab_door.c: up."""
+    return put(o, dz=4.0)
+
+
+def gate(room, o):
+    """l10/mobys/gate.c: aside."""
+    return put(o, dy=-3.75)
+
+
+def turned_bar(room, o):
+    """l11/mobys/pokitaru_paired_rotation.c: one half of a pair, turned out of the way; ``spawned.bars`` has the other."""
+    return put(o, rotation=np.add(o['rotation'], (0, 0, PAIRED))) if room.number == 11 else None
+
+
+PAIRED = 0.20769417
 
 
 def path_lift(room, o):
@@ -1311,12 +1381,14 @@ RULES = {
     **dict.fromkeys(range(1667, 1672), skyline), 1891: sign, 470: floating_prize, 1826: box_lift, 647: course_door, 1410: hovering_taxi,
     1075: moored_boat, 1159: hatch, 244: bottom_lift, **dict.fromkeys((127, 128, 159, 169), turned_flap), 129: lift_door, 130: lift_door,
     93: barn_door, 1448: fleet_shuttle, 583: green_lock, 586: red_lock,
-    660: fighter_jet, 688: bomber, 666: stationary_ship, 703: piston_platform, 705: fan, 712: hovering_taxi, 715: piston_platform, 746: bridge_half,
+    660: fighter_jet, 688: bomber, 666: stationary_ship, 703: piston_platform, 705: fan, 712: hovering_taxi, 715: piston_platform,
+    **dict.fromkeys((104, 106, 1129), bridge), **dict.fromkeys((182, 183, 360, 1063, 1078, 1079, 1131), door),
+    **dict.fromkeys((1013, 1014, 1064, 1065), sliding_door), 735: rocket_door, 736: rocket_door, 353: gate, 1015: lab_door, 1282: lab_door, 65: turned_bar,
     **dict.fromkeys((75, 115, 116, 117, 118, 119, 120, 132, 795), traffic),
     822: train, 825: spinning_sign, 868: gliding_platform, 905: gliding_platform, 928: gliding_platform,
     617: last_point, 434: booster, 481: hovering_platform, **dict.fromkeys((466, 480, 485, 486, 488, 490, 493, 494, 495, 498, 555), plow),
     810: rocking_platform, 812: riding, 79: scenery_ship, 984: television, 823: swaying_lamp, 998: hovering_taxi,
-    843: sliding_door, 852: lowered(8.0), 853: lowered(8.0), 893: puzzle_door, 895: grill_door, 830: lowered(0.35),   # rising_gate.c, floor_button.c
+    843: button_door, 852: rising_bridge, 853: rising_bridge, 893: puzzle_door, 895: grill_door, 830: lowered(0.35),   # floor_button.c
     1143: vendor_orb, 707: turning_platform, 734: turning_platform, 1212: background_ship, 1213: background_ship, 1973: background_ship, 733: rocket_launcher,
     1564: pterodactyl, 438: flyer, 424: waiting_shuttle, 468: swing_gate, 469: swing_gate,
     664: floating_platform, 1766: docked_shuttle, 1320: sunken_piece, HULL: airship, LINK: airship_chain,
