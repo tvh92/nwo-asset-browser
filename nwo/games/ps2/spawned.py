@@ -1398,13 +1398,13 @@ def dripping(r):
 
 def ship(r):
     """Ratchet's ship, where the level's settings (OpenRAC, port/assets/world/gameplay.h) have it land. Which of his three ships that is,
-    the saved game says: here the green one up to Nebula G34, the red one from Umbris and the purple one from Oltanis. Veldin's stands
+    the saved game says: here the green one up to Umbris, the red one from Batalia and the purple one from Oltanis. Veldin's stands
     at a corner of the level, out of sight, because the one he builds there is a placed object."""
     at = struct.unpack_from('<i', r.gameplay, 0)[0] + 0x2C
     *place, yaw = struct.unpack_from('<4f', r.gameplay, at)
     if place[0] <= 0 or place == [20, 20, 20]:
         return []
-    return [Group(531 if r.number < 7 else 532 if r.number < 14 else 533, matrix(place, (0, 0, yaw)))]
+    return [Group(531 if r.number < 8 else 532 if r.number < 14 else 533, matrix(place, (0, 0, yaw)))]
 
 
 def replaced(level):

@@ -1037,7 +1037,8 @@ def helicopter(room, o):
 
 def interceptor(room, o):
     """l14/mobys/blarg_heavy_interceptor.c: pulled by a spring after a point on its path, which is as far along as its search light is on the
-    light's path; there and back on an open one. It bobs, and turns away by a fixed angle at times."""
+    light's path; there and back on an open one. It bobs, and turns away by a fixed angle at times. ``aims``: times -> (n, 3), where its
+    light falls."""
     way, light = room.path(_set(o, 0x74))[:, :3], room.path(_set(o, 0x78))[:, :3]
     loop, speed, share = _set(o, 0x8A, 'h'), abs(_set(o, 0x168, 'f')), _set(o, 0x210, 'f')
     pull, damp = room.words(0x1613A0)[0], room.words(0x1613A4)[0]
@@ -1074,7 +1075,12 @@ def interceptor(room, o):
         vt += gain * wrapped(aims[int(tick * count / (laps * lap)) % count] - yaw) - brake * vt
         yaw += vt
     rows = np.concatenate([places, (sway * np.sin(b) * np.sin(c))[:, None], (sway * np.sin(b) * np.cos(c))[:, None], np.array(yaws)[:, None]], 1)
-    return repeats(rows, None, o['scale'], first=lap, last=(laps + 1) * lap)
+    found, last = repeats(rows, None, o['scale'], first=lap, last=(laps + 1) * lap), (laps + 1) * lap
+    spots = light if not loop else np.concatenate([light, light[:1]])
+    lit = _trails(np.stack([np.interp(along, light_marks, spots[:, k]) for k in range(3)], -1), pull, damp)[lap:last + 1]
+    grid = np.arange(len(lit))
+    found.aims = lambda times: np.stack([np.interp(np.asarray(times) * TICK, grid, row) for row in lit.T], -1)
+    return found
 
 
 def _trails(targets, pull, damp, bob=None):

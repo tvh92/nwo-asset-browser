@@ -163,6 +163,13 @@ class SurfaceTests(unittest.TestCase):
         self.assertEqual(len(sea.frame((11.0, 10.0, 9.0), (1, 0, 0))['positions']), 0)
         self.assertEqual(len(sea.frame((13.0, 10.0, 10.0), (1, 0, 0))['positions']), 9)
 
+    def test_an_ocean_sinks_for_a_race(self):
+        sea = effects.Ocean(dict(level=100.0, race=76.0, under=0.0, near=(0,) * 4, middle=(9,) * 4, sky=(99,) * 4, inner=(100,) * 4, outer=(0,) * 4,
+                                 cell=50.0, rise=50.0, ahead=600.0, high=100.0, flat='f', waves=[('a', 2.0, (0, 0)), ('b', 3.0, (0, 0))]))
+        for height, stands in ((120.0, 100.0), (94.0, 76.0)):
+            frame = sea.frame((0.0, 0.0, height), (1.0, 0.0, 0.0))
+            self.assertAlmostEqual(float(frame['positions'][:, 1].max()), stands, delta=0.3)
+
     def test_an_ocean_lies_around_the_camera(self):
         sea = effects.Ocean(dict(level=10.0, under=5.0, near=(0,) * 4, middle=(9,) * 4, sky=(99,) * 4, inner=(100,) * 4, outer=(0,) * 4, cell=50.0,
                                  rise=0.0, ahead=600.0, high=64.0, flat='f', waves=[('a', 2.0, (0.0, 0.0)), ('b', 3.0, (0.0, 0.04))]))

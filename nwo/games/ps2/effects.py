@@ -420,7 +420,8 @@ class Ocean:
     """An ocean without an end: a flat colour ahead of the camera and waves around it. ``settings``: ``level``, ``under`` (it is not
     drawn from below here), ``near``, ``middle``, ``sky`` (4,): the flat colours, ``inner``, ``outer`` (4,): the waves', ``cell``: a
     wave cell's size, ``rise``: the haze behind it ends this far below the camera, ``ahead``: how far it goes, ``high``: the waves are
-    gone at this height above it, ``flat``: its texture, ``waves``: [(texture, speed, (u, v) a second)] * 2."""
+    gone at this height above it, ``flat``: its texture, ``waves``: [(texture, speed, (u, v) a second)] * 2, ``race``: where it stands
+    during a race, or None. That is shown to a camera under the usual height, where only the race goes."""
 
     def __init__(self, settings):
         self.s, self.time, self.eye = settings, 0, None
@@ -438,7 +439,8 @@ class Ocean:
         empty = surface(np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 4), np.uint8), [])
         if eye[2] <= s['under']:
             return empty
-        level = s['level'] + math.sin(self.time % 360 * 0.017444445 - 3.14) * 0.25
+        stands = s['race'] if s.get('race') is not None and eye[2] < s['level'] else s['level']
+        level = stands + math.sin(self.time % 360 * 0.017444445 - 3.14) * 0.25
         ahead = np.array(forward[:2], np.float64)
         ahead = ahead / np.linalg.norm(ahead) if np.linalg.norm(ahead) > 1e-6 else np.array([1.0, 0.0])
         side = np.array([-ahead[1], ahead[0]])
@@ -448,7 +450,7 @@ class Ocean:
         vertices = np.array([near[i % 2] + (far[i % 2] - near[i % 2]) * share[i] for i in range(12)])
         positions, colours, order = [vertices], [tween(s['near'], s['middle'], share)], [strips([12])]
         flat = 30
-        if s['level'] < eye[2] - s['rise']:
+        if stands < eye[2] - s['rise']:
             above = [p * (1, 1, 0) + (0, 0, eye[2] - s['rise']) for p in far]
             positions.append(np.array([far[0], above[0], far[1], above[1]]))
             colours.append(np.array([s['middle'], s['sky']] * 2, np.uint8))

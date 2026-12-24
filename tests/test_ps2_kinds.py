@@ -3,7 +3,9 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from nwo.games.ps2 import kinds
+import numpy as np
+
+from nwo.games.ps2 import kinds, world
 from nwo.games.ps2.source import load_names
 from nwo.levels.panel import LevelPanel
 
@@ -32,6 +34,14 @@ class KindTests(unittest.TestCase):
                                  'mobys_mission_12', 'characters_missions', 'crates_missions'])
         self.assertEqual([z for z in zones[:6] if kinds.starts_off(z)], ['characters', 'crates', 'characters_missions', 'crates_missions'])
         self.assertTrue(kinds.starts_off(kinds.HIDDEN))
+
+
+class ColourTests(unittest.TestCase):
+    def test_classes_that_set_their_own_colour(self):
+        placed = world.Placed(np.array([758, 231, 5]), None, None, np.full((3, 3), 0x20))
+        self.assertEqual(world.recoloured(placed, 13).colours[:, 0].tolist(), [0xC0, 0x80, 0x20])
+        self.assertEqual(world.recoloured(placed, 6).colours[:, 0].tolist(), [0xC0, 0x20, 0x20])   # 231 is another class there
+        self.assertEqual(placed.colours[0, 0], 0x20)
 
 
 class PanelTests(unittest.TestCase):

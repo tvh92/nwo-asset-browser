@@ -403,6 +403,9 @@ OCEAN = 1111                                                # shared/props/ocean
 WAVES = {11: (0x161DF8, 0x1D9AF0), 16: (0x161C50, 0x1D8A10)}  # where its waves' scales and speeds are
 
 
+RACE_SEA = {16: 76.0}        # l16/mobys/gadgetron_ceo.c: how low the sea stands while the hoverboard race runs
+
+
 def ocean(program, placed, pictures):
     """``effects.Ocean``'s settings of a level, or None."""
     thing = next((t for t in placed if t['number'] == OCEAN and len(t['settings']) >= 0x30), None)
@@ -412,7 +415,7 @@ def ocean(program, placed, pictures):
     speeds, drifts = WAVES[program.level.number]
     speeds, drifts = program.words(speeds, '2f'), program.array(drifts, '<f4', 4).reshape(2, 2).tolist()
     return dict(level=level, under=under, near=tuple(near), middle=tuple(middle), sky=tuple(sky), inner=tuple(inner), outer=tuple(outer),
-                cell=cell, rise=rise, ahead=ahead, high=high, flat=pictures(0x16),
+                cell=cell, rise=rise, ahead=ahead, high=high, flat=pictures(0x16), race=RACE_SEA.get(program.level.number),
                 waves=[(pictures(kind + 0x28 + k), speeds[k], drifts[k]) for k in range(2)])
 
 

@@ -103,7 +103,7 @@ class DiscTests(unittest.TestCase):
         self.assertFalse({531, 532} & set(self.groups(0)))
 
     def test_every_level_gives_its_glows(self):
-        for number, owners in ((6, {501, spawned.GADGEBOT}), (14, {501}), (17, None)):
+        for number, owners in ((6, {501, spawned.GADGEBOT}), (14, {501, 8}), (17, None)):
             with self.subTest(level=number):
                 own = level(number)
                 (made,), pictures, notes = glows.made(own)

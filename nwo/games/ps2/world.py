@@ -16,7 +16,7 @@ Vectors are the games' (Z up) until ``to_y_up``; ``rows`` gives the viewer's Y-u
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import struct
 
 import numpy as np
@@ -310,6 +310,19 @@ def shrubs(data, game):
                   _field(table, 0x50, '<i4', 3) & 0xFF)
 
 
+# Ratchet & Clank's classes that set a colour of their own when the level starts, for each part of it, as Lombyte's decompilation has them:
+# shared/props/swingshot_versatarget.c and lamp.c; on level 13 linked_switch_group.c, forcefield.c and controller_linked_gate.c.
+RECOLOURED = {None: {758: 0xC0, 803: 0xC0, 823: 0x80}, 13: {231: 0x80, 404: 0x80, 405: 0x80, 674: 0x80, 677: 0x80, 680: 0x80}}
+
+
+def recoloured(placed, number):
+    """``placed`` with the colours that the classes of level ``number`` of Ratchet & Clank set themselves."""
+    colours = placed.colours.copy()
+    for oclass, value in {**RECOLOURED[None], **RECOLOURED.get(number, {})}.items():
+        colours[placed.numbers == oclass] = value
+    return replace(placed, colours=colours)
+
+
 def mobys(data, game):
     """The level's mobys, their light selectors as ``moby_select`` gives them."""
     word, size, number, position, colour = _MOBYS[game]
@@ -473,7 +486,8 @@ class World:
         return shrubs(self.instances, self.game)
 
     def mobys(self):
-        return mobys(self.gameplay, self.game)
+        placed = mobys(self.gameplay, self.game)
+        return recoloured(placed, self.level.number) if self.game == 'rac1' else placed
 
     def sky(self):
         """The level's ``sky`` with what moves in it (``nwo.games.ps2.sky.animate``), or None."""

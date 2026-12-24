@@ -2206,16 +2206,19 @@ class Reader:
             self.ground = effects.Collision(self.level.block(struct.unpack_from('<i', self.level.index, 0x14)[0]))
         return self.ground
 
-    def joints(self, number, count):
+    def bones(self, number, count):
+        """(count, 3): where a class's first joints are, as ``joints`` has them."""
+        return self.joints(number, count, range(count))
+
+    def joints(self, number, count, picked=None):
         """(count, 3) places on a class of the points the game's moby_point_position numbers, in the first frame of its first
         sequence and in the game's axes. The table that the class's word at 0x1C leads to has a chain of joints for each: how
         many, a half unread here, the joints from the root; the last is the point's."""
         blob = self.level.block(next(start for own, start, *_ in self.level.classes('moby') if own == number))
         table, offsets = struct.unpack_from('<i', blob, 0x1C)[0], dict(anim.sequence_offsets(blob))
-        if table <= 0 or struct.unpack_from('<i', blob, table)[0] < count:
+        if picked is None and (table <= 0 or struct.unpack_from('<i', blob, table)[0] < count):
             raise ValueError(f'class {number} has no {count} points')
-        chains = struct.unpack_from(f'<{count}i', blob, table + 4)
-        picked = [blob[at + 3 + struct.unpack_from('<H', blob, at)[0]] for at in chains]
+        picked = list(picked) if picked is not None else [blob[at + 3 + struct.unpack_from('<H', blob, at)[0]] for at in struct.unpack_from(f'<{count}i', blob, table + 4)]
         skeleton = moby.skeleton(blob, 'rac1')
         keys = anim.read(blob, offsets[min(offsets)], len(skeleton['joints']), 'rac1', skeleton['inherits'])
         rig = anim.rig(skeleton, anim.own_joints(keys, skeleton['joints']))

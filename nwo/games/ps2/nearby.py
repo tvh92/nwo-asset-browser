@@ -39,6 +39,46 @@ class Orbs(glows.Part):
         yield sprites(self.places, eye, self.size, colours, self.texture, self.NEARER)
 
 
+class Scanners(glows.Part):
+    """l14/mobys/blarg_heavy_interceptor.c on patrol: a cone of light from its lamp, of two halves that are mirrored and turn to the camera,
+    a glow at the lamp and one on the ground. ``ways``: its movements, with ``aims``; ``bones``: its first two joints, the lamp's
+    place being the second, which turns round the first; ``fades``: which vertices of the cone shimmer, and from where."""
+
+    def __init__(self, ways, bones, vertices, colours, fades, uvs, numbers, sizes, spot, textures):
+        self.ways, self.bones, self.vertices, self.colours, self.fades, self.uvs = ways, bones, vertices, colours, fades, uvs
+        (self.size, self.ahead, self.apart), self.sizes, self.spot, self.textures = numbers, sizes, spot, textures
+        self.order = effects.strips([len(vertices)])
+
+    def batches(self, eye, _forward):
+        lamps, ways, spots, colours = [], [], [], self.colours.copy()
+        shimmer = (self.fades - 0x11 + int(self.clock / TICK) // 2) % 0x80 + 0x11
+        colours[:, 3] = np.where(self.fades != 0, np.where(shimmer > 0x50, 0xA0 - shimmer, shimmer), colours[:, 3])
+        for way in self.ways:
+            at = np.array([(way.start + self.clock) % way.seconds])
+            place, turn, scale = way.place(at)
+            aim, axes = way.aims(at)[0], particles.turned(turn[0])[0]
+            base, arm = place[0] + self.bones[0] @ axes * scale, (self.bones[1] - self.bones[0]) * scale
+            ahead = aim - base
+            yaw = math.atan2(ahead[1], ahead[0])
+            lamp = base + turned(arm, UP, yaw)
+            lamps.append(lamp)
+            ways.append(unit(aim - lamp))
+            spots.append(aim)
+        lamps, ways, spots = np.array(lamps), np.array(ways), np.array(spots) + (0, 0, 0.01)
+        across = unit(np.cross(ways, lamps - eye))
+        up = np.cross(across, ways)
+        for sign in (1, -1):
+            cones = np.einsum('vk,nkj->nvj', self.vertices, np.stack([ways, across * sign, up * sign], 1)) + lamps[:, None]
+            yield (cones[:, self.order].reshape(-1, 3), np.tile(self.uvs[self.order], (len(lamps), 1)), np.tile(colours[self.order], (len(lamps), 1)),
+                   self.textures[0], ADDED, (1, 1), effects.NO_DEPTH)
+        yield (*sprites(lamps + ways * self.ahead, eye, self.size, rgba(0x7F7F7F7F), self.textures[1])[:6], effects.NO_DEPTH)
+        towards, (wide, limits) = eye - spots, np.array(self.sizes).T
+        far = np.linalg.norm(towards, axis=1)
+        spots = spots + unit(towards) * np.maximum(np.minimum(far - self.apart, limits), 0)[:, None]
+        flat = np.array([(-1, 1, 0), (-1, -1, 0), (1, 1, 0), (1, -1, 0)])
+        yield quads(spots[:, None] + flat * wide[:, None, None], SPRITE_UVS, self.spot, self.textures[1], ADDED, (0, 0), effects.NO_DEPTH)
+
+
 class Flashers(glows.Part):
     """shared/vehicles/background_ship_1.c and _2.c: lights that flash once a second on ships; nothing without a ``where``."""
 
@@ -484,4 +524,24 @@ def swept(r):
     return {0x2D7CF0: [found]}
 
 
-MAKERS = (orbs, flashers, gates, fences, links, chain, rings, arcs, glass, swept)
+def scanners(r):
+    """Class 8, but for the one that only draws the lights of its group."""
+    if r.number != 14:
+        return {}
+    from nwo.games.ps2 import ambient
+    room, things = ambient.Room(r.level), {id(thing) for thing in r.objects(8)}
+    rows = [i for i, thing in enumerate(r.placed) if id(thing) in things]
+    for i in rows:
+        room.movement(i)
+    found = [(r.placed[i], room.found[i]) for i in rows if hasattr(room.found.get(i), 'aims')]
+    if not found:
+        return {}
+    count, (size, ahead, apart), sizes = r.words(0x161418, 'i')[0], r.words(0x161474, '3f'), [struct.unpack_from('<2f', thing['settings'], 0x214) for thing, _way in found]
+    part = Scanners([way for _thing, way in found], particles.Reader(r.level).bones(8, 2), r.vectors(0x1D7A60, count, 3),
+                    r.array(0x1D80C8, 'u1', count * 4).reshape(-1, 4), r.array(0x1D8210, '<i4', count), r.places(0x1D7E38, count),
+                    (size, ahead, apart), sizes, rgba(r.words(0x161480, 'I')[0]), (r.picture(0x16), r.picture(0xB)))
+    part.owners = (8,)
+    return {0x2AEE28: [part], 0x2AE260: []}
+
+
+MAKERS = (orbs, flashers, gates, fences, links, chain, rings, arcs, glass, swept, scanners)

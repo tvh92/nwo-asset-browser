@@ -159,6 +159,12 @@ def moving(look, instances, group=None, tracks=None, acts=None):
                 radius=float(np.linalg.norm(np.maximum(np.abs(low), np.abs(high)))))
 
 
+def wrapped(texture, clamp):
+    """A texture that keeps from repeating along the axes that ``clamp`` (S, T) says. The video card holds one copy of each path."""
+    return dict(texture, path=texture['path'] + ''.join(f'#{axis}' for axis, kept in zip('st', clamp) if kept),
+                sampler=dict(address=[CLAMP if kept else WRAP for kept in clamp]))
+
+
 def layered(part, namer, slides):
     """(the geometry of a tie whose packets add a ``static.Layer``, {material path: (its slot, the layer)}). Triangles with
     a layer get a material of their own: the first pass's path, then what the layer adds. ``slides``: the matrices that move."""
@@ -197,6 +203,7 @@ class _Loader:
         self.slides = scenery.slides(self.world.gameplay, self.game, number)
         self.swaying = set()   # paths of the models the wind moves, shared with the viewer's world
         self.models, self.materials, self.cache, self.points = 0, set(), {}, []
+        self.wraps = {}     # {material path: (S, T)}: what the first class with it says
         self.liquid, self.rain = 0, False   # triangles of the computed liquids; whether it rains
         self.moved = None   # what ``movements`` found
         self.hidden = None  # and ``waiting``
@@ -227,6 +234,20 @@ class _Loader:
                 found[number] = self.entries[kind, at]
         return found
 
+    def apart(self, shape, clamped=None, layers=None):
+        """(clamped, layers) as ``post_materials`` takes them, after a geometry's materials that repeat their texture otherwise than an
+        earlier class with the same one got a path of their own. Before the geometry is posted."""
+        clamped, layers = dict(clamped or {}), dict(layers or {})
+        for material in shape['materials']:
+            path = material['path']
+            wrap = tuple(clamped.get(path, (False, False)))
+            if self.wraps.setdefault(path, wrap) != wrap and path.rsplit('/', 1)[-1] not in METAL:
+                own = f'{path}{"" if "#" in path else "#"}:clamp{wrap[0]:d}{wrap[1]:d}'
+                material['path'], clamped[own] = own, wrap
+                if path in layers:
+                    layers[own] = layers[path]
+        return clamped, layers
+
     def post_materials(self, shape, clamped=None, layers=None):
         """The material entries of a geometry that were not posted yet. ``clamped``: {material path: (S, T)}; ``layers``:
         {material path: (the ``static.Layer``, the second texture's path, its (S, T) or None)}."""
@@ -244,21 +265,19 @@ class _Loader:
             if texture is not None:
                 if not info['opaque']:
                     soft = bool((np.frombuffer(texture['pixels'], np.uint8)[3::4] < SOLID * 255).any())
-                modes = [CLAMP if c else WRAP for c in (clamped or {}).get(material['path'], (False, False))]
-                entry['_c'] = dict(texture, sampler=dict(address=modes))
+                entry['_c'] = wrapped(texture, (clamped or {}).get(material['path'], (False, False)))
             entry['vertex_lit'] = flags = dict(opaque=bool(info['opaque']), soft=soft)
             layer, second, wrap = (layers or {}).get(material['path'], (None, None, None))
             if layer and layer.own_slide:
                 flags['slide'] = scenery.slide(self.slides[layer.own_slide])
             if second:
-                modes = [CLAMP if c else WRAP for c in wrap or (False, False)]
-                entry['_second'] = dict(hooks._cached(self.source, self.cache, second), sampler=dict(address=modes))
+                entry['_second'] = wrapped(hooks._cached(self.source, self.cache, second), wrap or (False, False))
                 flags['second'] = dict(kind=layer.kind, colour=[c / 128.0 for c in layer.colour], keep=layer.keep,
                                        amount=layer.amount, masked=layer.masked,
                                        slide=scenery.slide(self.slides[layer.slide]) if layer.slide else None)
             if material['path'].rsplit('/', 1)[-1] in METAL:   # over the body, by the camera: no other lighting has it
                 entry['vertex_lit'] = dict(opaque=False, soft=True, metal=True)
-                entry['_c'] = dict(texture, sampler=dict(address=[CLAMP, CLAMP])) if texture else None
+                entry['_c'] = wrapped(texture, (True, True)) if texture else None
                 entry.update(shadow_only=True, no_shadow_cast=True)
             found[material['path']] = entry
         self.out.put(('materials', found))
@@ -276,8 +295,9 @@ class _Loader:
         path = f'terrain/{self.source.level_name(self.number)}/{name}'
         self.points.append(part['positions'][::7])
         self.out.put(('zone', dict(zone=self.zone(name), instances=1, models=1, actors=0)))
+        clamped, _layers = self.apart(shape, {namer(slot)['path']: wrap for slot, wrap in part['clamps'].items()})
         self.out.put(('model', path, shape, False, [(self.zone(name), groups(np.eye(4)[None])[2])]))
-        self.post_materials(shape, {namer(slot)['path']: wrap for slot, wrap in part['clamps'].items()})
+        self.post_materials(shape, clamped)
         self.models += 1
 
     def statics(self, kind, name):
@@ -318,11 +338,12 @@ class _Loader:
                 self.error(row['path'], error)
                 continue
             self.points.append(instances[0][:, 12:15])
-            self.out.put(('model', row['path'], shape, False, [(self.zone(name), instances[2])]))
             clamped = {namer(slot)['path']: wrap for slot, wrap in part['clamps'].items()}
             clamped.update({path: part['clamps'].get(slot, (False, False)) for path, (slot, _layer) in layers.items()})
-            self.post_materials(shape, clamped, {path: (layer, asset.textures.get(layer.slot), part['clamps'].get(layer.slot))
-                                                 for path, (_slot, layer) in layers.items()})
+            clamped, layers = self.apart(shape, clamped, {path: (layer, asset.textures.get(layer.slot), part['clamps'].get(layer.slot))
+                                                          for path, (_slot, layer) in layers.items()})
+            self.out.put(('model', row['path'], shape, False, [(self.zone(name), instances[2])]))
+            self.post_materials(shape, clamped, layers)
             self.models += 1
 
     def moby_zones(self, placed):
@@ -385,6 +406,7 @@ class _Loader:
             for note in notes:
                 self.out.put(('note', row['path'], note))
             self.points.append(matrices[:, 12:15])
+            self.apart(shape)
             self.out.put(('model', row['path'], shape, False, []))
             name = self.source.names.get(('moby', number), '')
             by_zone = {}
@@ -581,6 +603,7 @@ class _Loader:
                 self.error(row['path'], error)
                 continue
             path = row['path'] + tag + SPAWNED
+            self.apart(shape)
             self.out.put(('model', path, shape, False, []))
             self.post_materials(shape)
             self.out.put(('effects', ('objects', path, [np.array(p, np.float32).reshape(-1, 16) for p in placed], group)))

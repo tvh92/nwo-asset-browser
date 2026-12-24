@@ -176,6 +176,7 @@ The places were compared with all 19 levels running in the emulator, at their st
 - What waits for Ratchet waits: lifts, taxis, doors, cranks, and shuttles that no mission moves stand where they do before he comes. In the running levels some lifts of Kerwan, Gaspar and Orxon moved because he stood near; these stay as placed.
 - Hoven's Planet Buster bobs by 0.14 units, measured in the running level: its code asks for 0.7 and a spring holds most of it back. The distances between the cars of Kerwan's train are measured too.
 - That the rings of Eudora's floating platforms turn about their own upright axis is inferred. Three of that level's bolt cranks spin in the emulator, for which its code gives no reason, so they stand still here.
+- Some classes set a colour of their own when a level starts, which the light then goes over instead of the stored one: Versa-targets (758, 803) and a few more (`world.RECOLOURED`). Colours that change later are not followed.
 - The swinging Versa-targets (803), which turn to Ratchet, stand as placed. So do Orxon's gates, which open by what the player has done, and one of Drek's fleet's doors.
 - Everything of the later games stands where it is placed.
 
@@ -251,7 +252,7 @@ The console's alpha test counts an object's own alpha, so a fading object writes
 - **Seas and lava** (Aridia, Kerwan's haze, Rilgar, Umbris, Batalia, Gaspar and Oltanis): grids of blocks with stored vertex colours. Their texture turns into the next of a row of up to 64, and they fade to a colour of their own with depth. Gaspar also has lava falls, and ten pieces of lava in a hole of its grid. The game gives those one colour and a smaller texture, which shows as a straight edge; here they go on with the grid's (`liquids._continued`). The program mixes the two textures itself and takes their palettes in stored order; the viewer draws one over the other with alphas that come to the same. The game leaves out blocks past 400 units and, in Aridia, parts of the swamp by where the camera is; here all are shown. Rilgar's and Umbris' seas vanish from inside the same boxes as in the game.
 - **Frozen lakes** (Hoven and Oltanis): strips with their own picture and, half through, one that mirrors the surroundings, placed by the view (`effects.Ice`). Hoven's program draws them only while Ratchet is near; here they always show.
 - **Hoven's reservoirs** (class 384): they stand full, as they do until a switch empties them. Each starts at a random point of its glow, as in the game.
-- **The oceans of Pokitaru and Kalebo III** (class 1111): a flat colour that reaches 600 units ahead of the camera and waves within 100 units around it, both of which follow the camera. From far above, its edge is visible.
+- **The oceans of Pokitaru and Kalebo III** (class 1111): a flat colour that reaches 600 units ahead of the camera and waves within 100 units around it, both of which follow the camera. From far above, its edge is visible. Kalebo III's sea sinks from 100 to 76 for the hoverboard race; a camera under 100, where the track is, sees it so.
 - **Puffs** (class 1425 of Quartu): six places give a small bubble about every other tick. The height set for them lies below the places, so they go within a fifth of a second, as in the running level.
 - **Rain** (Batalia and Oltanis): drops and splashes around the camera, over the level's own height map and collision grid. Drops go through objects, which the game lets some splash on. The game's particle list, which is full in Batalia, does not limit them. Hoven's snow is one of the [particles](#particles-and-point-lights).
 
@@ -278,10 +279,11 @@ Pools and rain were checked against the game's code in the emulator. The setting
   - the arc over the electric water (655) of Quartu and Veldin Orbit, from within the object's box; its light and the sparks at its ends are at the same place;
   - the glass of the three ships in Umbris (529);
   - the fans of light under water in Veldin Orbit (669) with the sparks along their edges.
+  - The search lights of Oltanis' interceptors (class 8, `l14/mobys/blarg_heavy_interceptor.c`): a cone from the lamp to the point the ship follows, a glow at the lamp and one on the ground.
 
 **What a level creates** (`spawned.py`). `Group.at` gives the places of the objects of one class at any time; `live_effects.Effects.refresh` asks for them each frame, all at one time. The recording's objects of those classes are not shown.
 
-- **Ratchet's ship** (531 to 533): on its landing place, which the level's settings give and the level's own program uses too. The ships are files of their own on the disc (`level.own_ships`). Which one he has is part of a saved game, so the split is this browser's: the green ship up to Nebula G34, the red one from Umbris, the purple one from Oltanis.
+- **Ratchet's ship** (531 to 533): on its landing place, which the level's settings give and the level's own program uses too. The ships are files of their own on the disc (`level.own_ships`). Which one he has is part of a saved game, so the split is this browser's: the green ship up to Umbris, the red one from Batalia, the purple one from Oltanis.
 - **Still**: the other parts of round doors, split doors, gates as they stand at the start, the drawbridge of Nebula G34, unfolded, teleporter leaves, locks, the gadgebots' pads, turret stands.
 - **Rings behind ships** of Kerwan (class 235, thrown by the traffic of classes 75 and 119): they follow the ships of `ambient.py`. The colour changes in four steps, the game's every tick.
 - **Balls on wires** of Orxon (class 1090): what the sparks of class 947 leave behind. `spawned.Wire` tells from the time alone where a spark and its balls are, so the light of `lights.py`, the balls and the glows around them in `particles.py` go together.
