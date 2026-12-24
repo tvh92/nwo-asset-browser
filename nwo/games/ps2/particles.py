@@ -752,7 +752,6 @@ class Particles:
     """All particles of a level. ``emitters``: what gives them off; ``pictures(kind)``: the particle textures of a kind."""
 
     weather = True   # drawn with the particles
-    tied = frozenset({18, 750, 1005, 1016, 1120, 1134, 1290, 1354, 1388, 1428})   # classes to pick up, no parts of the level
 
     def __init__(self, emitters, pictures, seed=1):
         self.random, self.tick, self.pictures = np.random.default_rng(seed), 0, pictures
@@ -760,7 +759,7 @@ class Particles:
         self.eye, self.share, self.sources = None, 1.0, np.zeros((0, 32), np.float32)
         self.collision = None         # the level's ``effects.Collision``, where an emitter's particles need it
         self.now, self.clock = 0, 0   # the tick of the level's time that is made, and that of the last step's end
-        self.hidden = frozenset()     # the classes that give nothing now: the viewer puts ``tied`` here when it hides the objects
+        self.hidden = frozenset()     # the classes that give nothing now: those whose objects the viewer does not show
         for emitter in emitters:
             emitter.start(self)
 

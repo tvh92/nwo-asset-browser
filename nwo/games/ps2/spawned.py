@@ -1283,7 +1283,10 @@ def locks(r):
 
 def stands(r):
     """l09/mobys/turret_base.c"""
-    return still(324, r.objects(1201), own) if r.number == 9 else []
+    found = still(324, r.objects(1201), own) if r.number == 9 else []
+    for group in found:
+        group.owners = (1201,)
+    return found
 
 
 PATHS = 0x70                             # the gameplay file's paths

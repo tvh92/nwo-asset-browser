@@ -50,6 +50,27 @@ class RuleTests(unittest.TestCase):
         room = Room(thing(0, 1430, **{f'x{at:X}': -1 for at in range(0x24, 0x80, 4)}, x20=8), thing(1, 500, group=8), thing(2, 500, group=9))
         self.assertEqual(hidden.placed(room), {1})
 
+    def test_what_loads_after_its_mission_waits_and_hides_nothing(self):
+        room = Room(dict(thing(0, 1885, x94=8), load=2), dict(thing(1, 5, group=8), load=3), dict(thing(2, 5), load=1), dict(thing(3, 5), load=18))
+        self.assertEqual(hidden.placed(room), {0, 3})
+
+    def test_spawners_hold_back_what_they_name(self):
+        ends = {f'x{at:X}': -1 for at in range(0xC0, 0x118, 4)}
+        room = Room(thing(0, 455, **{**ends, 'xE8': 3}), thing(1, 1281, **{**ends, 'xC0': 4}), thing(2, 1885, x94=7), thing(3, 252), thing(4, 1269),
+                    thing(5, 193, group=7), thing(6, 193, group=6))
+        self.assertEqual(hidden.placed(room), {3, 4, 5})
+
+    def test_a_crate_of_a_mission_comes_after_some_tries(self):
+        room = Room(dict(thing(0, 501, xF8=3), mission=1), dict(thing(1, 501, xF8=3), mission=-1), dict(thing(2, 501), mission=1))
+        self.assertEqual(hidden.placed(room), {0})
+
+    def test_what_is_sold_the_second_time_through_waits(self):
+        self.assertEqual(hidden.placed(Room(thing(0, 304, x40=2), thing(1, 1457, x40=3), thing(2, 304, x40=-1))), {0})
+
+    def test_what_is_drawn_from_no_distance_is_never_drawn(self):
+        room = Room(dict(thing(0, 1964), far=0), dict(thing(1, 1964), far=64))
+        self.assertEqual([hidden.never(o) for o in room.objects], [True, False])
+
     def test_what_is_never_drawn_does_not_wait(self):
         room = Room(thing(0, 1402), thing(1, 1430, x20=8), thing(2, 1378, group=8))
         self.assertFalse(hidden.placed(room))
@@ -74,6 +95,19 @@ class ZoneTests(unittest.TestCase):
             live_effects.in_rows = rows
         self.assertEqual(names, [['always', 'waiting'], ['always']])
 
+    def test_effects_of_characters_and_crates_go_with_their_zones(self):
+        view = lambda *zones, actors=True: SimpleNamespace(show_actors=actors, _hidden_zones=set(zones))
+        belongs = {501: kinds.CRATES, 857: kinds.CHARACTERS}
+        effect, waiting = SimpleNamespace(belongs=belongs), SimpleNamespace(belongs=belongs, zone=kinds.HIDDEN)
+        left_out = live_effects.left_out
+        self.assertEqual(left_out(view(), effect), frozenset())
+        self.assertEqual(left_out(view('levels/05/crates'), effect), {501})
+        self.assertEqual(left_out(view('levels/05/crates', 'levels/05/characters'), effect), {501, 857})
+        self.assertEqual(left_out(view('levels/05/mobys'), effect), frozenset())
+        self.assertEqual(left_out(view(actors=False), effect), {501, 857})
+        self.assertEqual(left_out(view('levels/05/crates'), waiting), frozenset())
+        self.assertEqual(left_out(view(), None), frozenset())
+
 
 @unittest.skipUnless(ISO, 'RAC1_ISO is not set')
 class DiscTests(unittest.TestCase):
@@ -93,10 +127,11 @@ class DiscTests(unittest.TestCase):
 
     def test_the_levels_hide_what_their_own_program_hides(self):
         # counted in the running levels, 10 ticks after their start
-        self.assertEqual(self.classes(self.room(1)), {459: 18, 688: 1, 730: 1, 750: 1, 790: 1, 865: 10, 866: 20})
-        self.assertEqual(self.classes(self.room(7)), {1135: 2})
-        self.assertEqual(self.classes(self.room(17)), {750: 1, 1135: 1, 1843: 4})
-        self.assertEqual(self.classes(self.room(8)), {253: 3, 424: 1, 1135: 1})
+        self.assertEqual(self.classes(self.room(1)), {304: 5, 459: 18, 501: 3, 577: 54, 688: 1, 730: 1, 750: 1, 790: 1, 865: 10,
+                                                           866: 20, 1135: 1, 1460: 1, 1461: 1, 1462: 1, 1463: 1, 1465: 1, 1818: 1})
+        self.assertEqual(self.classes(self.room(7)), {1135: 2, 1474: 1})
+        self.assertEqual(self.classes(self.room(17)), {750: 1, 1135: 1, 1382: 6, 1843: 4})
+        self.assertEqual(self.classes(self.room(8)), {252: 72, 253: 3, 424: 1, 455: 1, 1023: 1, 1135: 1, 1818: 1})
         self.assertFalse(self.classes(self.room(0)))
 
     def test_the_carrier_over_novalis_flies_from_the_start(self):

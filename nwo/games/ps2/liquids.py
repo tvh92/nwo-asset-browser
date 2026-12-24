@@ -29,6 +29,7 @@ EFFECT_TABLE, EFFECT_BANK = 0x58, 0x68   # core index: the effect textures and w
 PARTICLE_LISTS, HEIGHT_MAP = 0x6C, 0xA4  # core index: the pictures each kind of particle takes; the height map for the weather
 PVARS, PVAR_DATA, PVAR_INDEX = 0x54, 0x58, 0x58          # the gameplay file's object settings, and which of them an object has
 GROUP = 0x48                                             # an object's group in its row
+MISSION, LOAD, FAR = 0x04, 0x08, 0x20   # and its mission, when it is there and from how far it is drawn
 SPIN = (1.57079637, -1.57079637, 0.02, -0.031, 0.03)     # shared/props/pool_init_tiles.c: how a pool's surface wobbles
 REFLECTION, CLOCK, SUN = 0.9, 0.1, 0.57735               # each pool class: the reflection's scale, a tick's part of a step
 NEVER = 1e9
@@ -99,8 +100,8 @@ class Pictures:
 
 
 def objects(gameplay):
-    """[dict(number, position, rotation, scale, colour, select, group, settings)] of the objects a level places, in the table's order;
-    ``settings``: the bytes its class reads."""
+    """[dict(number, position, rotation, scale, colour, select, group, mission, load, far, settings)] of the objects a level places, in the
+    table's order; ``mission``: -1 for none, ``load``: when it is there, ``far``: from how far it is drawn, ``settings``: the bytes its class reads."""
     word, size, number, position, colour = world._MOBYS['rac1']
     table, data = (struct.unpack_from('<i', gameplay, at)[0] for at in (PVARS, PVAR_DATA))
     found = []
@@ -113,6 +114,8 @@ def objects(gameplay):
         place = struct.unpack_from('<6f', row, position)
         found.append(dict(number=struct.unpack_from('<i', row, number)[0], scale=struct.unpack_from('<f', row, number + 4)[0],
                           position=place[:3], rotation=place[3:], settings=own, group=struct.unpack_from('<i', row, GROUP)[0],
+                          mission=struct.unpack_from('<i', row, MISSION)[0], load=struct.unpack_from('<i', row, LOAD)[0],
+                          far=struct.unpack_from('<i', row, FAR)[0],
                           colour=tuple(value & 0xFF for value in struct.unpack_from('<3i', row, colour)),
                           select=world.moby_select(struct.unpack_from('<i', row, colour + 12)[0])))
     return found

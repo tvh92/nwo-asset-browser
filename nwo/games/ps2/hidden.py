@@ -8,6 +8,9 @@ the few that no setting tells: those were seen hidden while the level's own prog
 Not counted: what is only out of reach. Some objects are drawn only while Ratchet or the camera is inside a box
 (shared/props/moby_state_trigger.c, class 258, and the boxes of the sentry-bots, robot dogs and troopers); from another start they
 would show. ``never``: objects whose model the game draws at no time.
+
+Some objects are not even loaded at first: a word of the placement keeps them for when the mission they belong to is done
+(shared/world/load_level_gameplay.c). They count as hidden too.
 """
 from __future__ import annotations
 
@@ -20,6 +23,14 @@ from nwo.games.ps2 import liquids
 
 def _int(o, at, layout='i'):
     return struct.unpack_from('<' + layout, o['settings'], at)[0]
+
+
+MISSION_ON, MISSION_DONE = 1, 2   # of a placement's ``load``: it is there until its mission is done, and from then on
+
+
+def later(o):
+    """One that the level loads only once its mission is done."""
+    return o.get('load', 0) & (MISSION_ON | MISSION_DONE) == MISSION_DONE
 
 
 def always(_room, _o):
@@ -87,6 +98,11 @@ def passenger(room, o):
     return all(transport(room, ship) for ship in ships)
 
 
+def second_time(at):
+    """shared/props/gold_weapon_case.c: what is sold only when the game is played again after its end; those of odd numbers always are."""
+    return lambda _room, o: _int(o, at) >= 0 and _int(o, at) % 2 == 0
+
+
 transport = until_within(names(0xD8), 0xD4)   # shared/enemies/armed_transport.c: one on a path
 
 RULES = {
@@ -99,20 +115,29 @@ RULES = {
     424: names(0x80),                                            # l08/mobys/shuttle.c
     726: until_inside(0xCC), 1141: until_inside(0xCC),           # shared/props/novalis_elevator.c
     1319: set_to(0x88), 1843: set_to(0x88),                      # l11/ and l17/mobys/blarg_ship.c
-    318: names(8), 1135: lambda _room, o: _int(o, 0x38) == 0,    # l11/mobys/teleporter.c, shared/props/teleporter.c
+    318: names(8),                                               # l11/mobys/teleporter.c
+    1135: lambda _room, o: _int(o, 0x38) == 0 or _int(o, 0x3C) != 0,   # shared/props/teleporter.c; the second: as ``second_time``
+    304: second_time(0x40), **{number: second_time(0x40) for number in range(1456, 1466)},
+    680: set_to(0x18),                                           # l13/mobys/controller_linked_gate.c
+    1973: always,                                                # shared/vehicles/background_ship_2.c: not while Clank is played
+    642: always,                                                 # l04/mobys/leaf.c: falls, from no size, near Ratchet
     758: lambda _room, o: _int(o, 0x30) != -1 or _int(o, 0x3C) != -1,   # shared/props/swingshot_versatarget.c
     1417: until_inside(0xC4), 903: until_inside(0xCC),           # l14/mobys/flying_car.c, path_mover.c
     921: set_to(0x8C),                                           # l14/mobys/rocket_strike_fighter.c
     654: lambda _room, o: _int(o, 0xC) == -1,                    # l16/mobys/test_dummy_challenge.c
     388: always, 1355: always,                                   # l13/mobys/qwarks_starfighter.c, l18/mobys/drek_fight_missile.c
     # who lives there, and what lies about
+    501: lambda _room, o: o.get('mission', -1) >= 0 and _int(o, 0xF8) > 0,   # shared/pickups/crate.c: after that many tries at its mission
+    1202: set_to(0x1DC),                                         # l10/mobys/toxic_crab.c: not while Clank is played
+    1818: always,                                                # shared/enemies/sandmouse.c
     23: always, 750: lambda _room, o: _int(o, 0) == 0,           # l11/mobys/pokitaru_pickup.c, shared/pickups/infobot.c
     28: lambda _room, o: _int(o, 0x288) != 0 or o['settings'][0x24A] != 0,   # shared/enemies/plasmabot.c
     31: always, 211: always, 923: always,                        # l14/mobys/minibomber.c, racer.c, bolt_thief.c
     35: set_to(0x64), 580: waiting_shark,                        # l05/mobys/sharkigator.c
     111: always, 1229: always,                                   # l13/mobys/blarg_space_fighter.c, l10/mobys/blarg_ship.c
     233: set_to(0x1A4), 491: always,                             # l15/mobys/helicopter.c, ultramech_unlimited.c
-    238: set_to(0x2BC), 294: set_to(0x268, 'b'), 326: always,    # l12/mobys/hoven_anklebiter.c, blarg_trooper.c, blarg_helicopter.c
+    238: lambda _room, o: _int(o, 0x2BC) != 0 or _int(o, 0x28C) != 0,   # l12/mobys/hoven_anklebiter.c: asleep, or about to leap
+    294: set_to(0x268, 'b'), 326: always,    # l12/mobys/blarg_trooper.c, blarg_helicopter.c
     253: lambda _room, o: _int(o, 0x140) > 0 or _int(o, 0x144) > 0,   # l08/mobys/bomber_tank.c
     541: always, 556: always, 1401: names(0xD8),                 # l16/mobys/test_dummy.c, test_dummy_on_hoverboard.c, bolt_thief.c
     568: always, 1422: always, 1906: always,                     # l18/mobys/drek_boss_mine.c, drek_final_boss_robot.c, gadgebot.c
@@ -126,15 +151,16 @@ RULES[803] = RULES[758]
 
 # {class: where its settings name groups it hides}: l06/mobys/countdown_sequence.c and alien_queen.c, l13/mobys/fighter_jet.c,
 # l15/mobys/codebot_slot.c, l16/mobys/gadgetron_ceo.c (the arena's courses)
-# and l18/mobys/drek_final_boss_robot.c.
+# l18/mobys/drek_final_boss_robot.c and shared/enemies/spawner.c (the enemies it holds back).
 GROUPS = {1108: (4, 8), 1051: (0xF4,), 69: (0x11C, 0x13C), 1430: range(0x20, 0x80, 4), 1455: range(0x60, 0xA0, 4),
-          1422: (0x204, 0x208, 0x20C)}
+          1422: (0x204, 0x208, 0x20C), 1885: (0x94,)}
 
 # {class: where its settings name single objects that go with it}
 LINKS = {1417: (0xA0,), 921: (0x8C,)}
 
-# {class: where its settings name one object it hides}: l06/mobys/elevator.c, the Clank that a player controls there.
-OTHERS = {1061: (0x6C,)}
+# {class: where its settings name single objects it hides}: l06/mobys/elevator.c, the Clank that a player controls there; what
+# shared/enemies/bomb_spawner.c and l12/mobys/homing_mine_spawner.c send out one by one.
+OTHERS = {1061: (0x6C,), 455: range(0xE8, 0x118, 4), 1281: range(0xC0, 0xF0, 4)}
 
 # {level: {class: which rows of the table}}: seen hidden at the start of the running level, with no setting that says so.
 LISTED = {
@@ -146,9 +172,10 @@ LISTED = {
 }
 
 # Classes whose model is never drawn: their code hides it and draws something else, or nothing. Most are the seas, pools and sparks
-# that ``liquids`` and ``glows`` make.
+# that ``liquids`` and ``glows`` make. Others take themselves out of the level at once: l04/mobys/transport_ship.c,
+# shared/cutscenes/fred_1.c and class 482, as seen in the running Kalebo III.
 NEVER = frozenset({19, 78, 471, 533, 831, 902, 941, 943, 944, *range(948, 956), 958, 961, 962, *range(967, 972), 982, 1156, 1158, 1263, 1378,
-                   1387, 1393, 1402, *range(1405, 1410), 1426, 1432, 1567})
+                   1387, 1393, 1402, *range(1405, 1410), 1426, 1432, 1567, 482, 484, 838, 915, 916, 917, 1067})
 
 
 def placed(room):
@@ -159,6 +186,9 @@ def placed(room):
     for o in room.objects:
         number = o['number']
         try:
+            if later(o):
+                found.add(o['index'])
+                continue          # and so hides nothing itself
             waits = number in RULES and RULES[number](room, o)
             if waits:
                 found.add(o['index'])
@@ -173,4 +203,7 @@ def placed(room):
 
 
 def never(o):
-    return o['number'] in NEVER or o['number'] == 8 and o['settings'][0x1B6] != 0   # the one that only counts the others
+    number = o['number']
+    return (number in NEVER or o.get('far') == 0                         # drawn from no distance at all, like Veldin's barrier
+            or number == 8 and o['settings'][0x1B6] != 0                 # the one that only counts the others
+            or number == 427 and min(_int(o, 0xE0), _int(o, 0xE4)) < 0)  # l04/mobys/blarg_trooper.c: one without paths

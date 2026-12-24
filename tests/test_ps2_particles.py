@@ -132,7 +132,7 @@ class ShipTests(unittest.TestCase):
         steady = Steady([[0, 0, 0]])
         steady.number = 1134
         engine = particles.Particles([steady], lambda _kind: [7])
-        engine.hidden = engine.tied
+        engine.hidden = frozenset({1134})
         engine.step(1, (0, 0, 0), AHEAD)
         self.assertEqual(len(engine), 0)
 

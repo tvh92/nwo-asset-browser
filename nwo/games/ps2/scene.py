@@ -439,13 +439,18 @@ class _Loader:
             settings, pictures = liquids.settings(level, self.world.sets[0, 1])
             ships, waits = self.flying(level), self.waiting()
             there = lambda i: i not in waits
+            rows = {number: [i for i, o in enumerate(liquids.objects(level.gameplay())) if o['number'] == number] for number in ships}
+            away = {number: ships.pop(number) for number, own in rows.items() if all(i in waits for i in own)}
             made = [*effects.made(settings, level), *particles.made(level, ships, there), *lights.made(level)]
             more, shown, notes = glows.made(level, there)
             reader = glows.Reader(level, liquids.Pictures(level))
             reader.only = there
             groups, also = spawned.made(level, reader, ships)
             if waits and self.wanted(kinds.HIDDEN):
-                self.with_hidden(level, made, more, groups, shown)
+                self.with_hidden(level, made, more, groups, shown, away)
+            known = kinds.load(self.game)
+            for thing in [*made, *more, *groups]:
+                thing.belongs = known
         except _ERRORS as error:
             self.error('effects', error)
             return False
@@ -455,12 +460,13 @@ class _Loader:
         self.show_made(made + more, {**pictures, **shown})
         return True
 
-    def with_hidden(self, level, made, more, groups, shown):
-        """Add what the objects that are hidden at first give off, draw and hold; it shows with their zone."""
+    def with_hidden(self, level, made, more, groups, shown, away):
+        """Add what the objects that are hidden at first give off, draw and hold; it shows with their zone. ``away``: as ``flying`` has
+        it, the ships that are all hidden."""
         reader = glows.Reader(level, liquids.Pictures(level))
         reader.only = self.waiting().__contains__
         held = [*spawned.teleporters(reader)]
-        off = particles.made(level, only=reader.only)     # without ``moving``: what flies is there already
+        off = particles.made(level, away or None, reader.only)     # what else flies is there already
         drawn = [part for some in glows.balls(reader).values() for part in some]
         for thing in [*held, *off, *([glows.Glows(drawn)] if drawn else [])]:
             thing.zone = kinds.HIDDEN
@@ -516,7 +522,7 @@ class _Loader:
             self.own_classes.add(group.number)
             items = [dict(slot=n, number=group.number, columns=spawned.whole(matrix), alpha=0x80, adds=False, colour=colour, select=select)
                      for n, (matrix, colour, select) in enumerate(zip(matrices, group.colours, group.selects))]
-            self.spawned([dict(objects=items)], f'{k}', group if group.moves or getattr(group, 'zone', None) else None)
+            self.spawned([dict(objects=items)], f'{k}', group if group.moves or group.owners or getattr(group, 'zone', None) else None)
 
     def spawned(self, frames, tag='', group=None):
         """Post the models of the objects a recording's frames hold; the most drawn at once. ``group``: what says where they are at

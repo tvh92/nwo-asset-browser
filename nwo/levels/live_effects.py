@@ -17,7 +17,6 @@ import math
 import numpy as np
 
 SURFACES, PARTICLES, LIGHTS, OBJECTS = "effects", "particles", "point_lights", "mobys_spawned"   # the zones that switch them
-PLACED = "mobys"   # the zone of the objects some particles belong to
 ZONES = (SURFACES, PARTICLES, LIGHTS, OBJECTS)
 SPAWNED = "#spawned"      # ends the path of a model drawn for the objects a level creates
 FRAME_RATE = 30.0         # frames recorded a second of the game
@@ -203,9 +202,10 @@ class Effects:
             weather = getattr(effect, "weather", False)
             if hasattr(effect, "level_time"):   # what the placed characters move by
                 effect.level_time = now
-            if hasattr(effect, "tied"):
+            if hasattr(effect, "emitters"):
                 effect.clock = round(self.stepped * TICK_RATE) - ticks
-                effect.hidden = effect.tied if not view.show_actors or hidden(view, getattr(effect, "zone", PLACED)) else frozenset()
+            if hasattr(effect, "hidden"):
+                effect.hidden = left_out(view, effect)
             if hasattr(effect, "lights"):   # it lights the level and draws nothing
                 effect.step(ticks, eye, forward)
             elif not hidden(view, PARTICLES if weather else SURFACES):
@@ -242,7 +242,8 @@ class Effects:
                 model["groups_for"], model["groups_version"] = view.zone_state(model), -name.value
                 view._draw_list = None
             rows = frames[self.at % len(frames)] if shown and frames else ()
-            if len(rows) and hidden(view, getattr(self.groups[path], "zone", None)):
+            group = self.groups[path]
+            if len(rows) and (hidden(view, getattr(group, "zone", None)) or left_out(view, group).intersection(getattr(group, "owners", ()))):
                 rows = ()
             if len(rows) and self.groups[path] is not None:
                 rows = np.ascontiguousarray(self.groups[path].rows(now, eye))
@@ -414,6 +415,16 @@ class Effects:
         from nwo.levels.vertex_lit import delete_textures
         delete_textures(view, [*self.names.values(), self.sheet_name])
         self.names, self.sheet_name = {}, 0
+
+
+def left_out(view, effect):
+    """The classes whose objects do not show now, and so nothing that is theirs. ``effect.belongs``: {class: the zone of its objects}; what
+    has a zone of its own goes with that one."""
+    belongs = getattr(effect, "belongs", {})
+    if not view.show_actors:
+        return frozenset(belongs)
+    zones = set() if getattr(effect, "zone", None) else {zone for zone in set(belongs.values()) if hidden(view, zone)}
+    return frozenset(number for number, zone in belongs.items() if zone in zones)
 
 
 def hidden(view, zone):

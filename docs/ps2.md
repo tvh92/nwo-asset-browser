@@ -145,12 +145,14 @@ Ratchet & Clank places objects that it does not draw until something happens: Ra
 
 `hidden.py` sorts by placed object, not by class, because often only some of a class are hidden. Most rules read a setting of the object, as the class's code does at the start (Lombyte, `src/overlays`; each rule names its file). Some objects hide whole groups: the arena's courses in Kalebo III, the crates behind Quartu's codebot slot, the platforms of the last fight. `LISTED` holds 48 objects in six levels that no setting explains. They were hidden while the level's own program ran from its start.
 
-- The rules were compared with all 19 levels running in the emulator, ten ticks after the start. They agree, except for six frogs in Nebula G34 that were too far away to have started.
+- **Loaded later:** a placement's word at 0x08 says when the level loads it: bit 1 until its mission is done, bit 2 from then on. An object with only bit 2 is not in the running level at the start (582 in all levels). It is in this zone and hides nothing itself.
+- **Held back:** nests and spawners (classes 455, 1281 and 1885) name the enemies they send out later. Some nanotech crates come only after a number of tries at their mission, gold weapons of even numbers and one teleporter only when the game is played again after its end, and Orxon's ships and most of its crabs only when Ratchet is played there.
+- The rules were compared with all 19 levels running in the emulator, ten ticks after the start, object by object. They agree, except for six frogs in Nebula G34 that were too far away to have started, and for what is out of reach.
 - An object that waits for Ratchet to enter a box shows if he starts in it: Novalis' large carrier, and one transport each in Kalebo III and Veldin Orbit.
-- **Out of reach is not hidden.** Class 258 hides groups while Ratchet is outside an area, and sentry-bots, robot dogs and some troopers show only while the camera is in theirs. These stay in their usual zones, as nothing else here is cut off by distance.
-- Models the game never draws are left out and are not in the zone (`NEVER`): the tiles that stand for water, and the bodies of vents, conveyor belts and ripples, whose light is drawn as an effect.
+- **Out of reach is not hidden.** Class 258 hides groups and single objects while Ratchet is outside an area (about 280 at the start, most in Gaspar, Umbris and Oltanis Orbit), and sentry-bots, robot dogs and some troopers show only while the camera is in theirs. These stay in their usual zones, as nothing else here is cut off by distance.
+- Models the game never draws are left out and are not in the zone (`NEVER`): the tiles that stand for water, and the bodies of vents, conveyor belts, ripples and Rilgar's electric gates, whose light is drawn as an effect, and what takes itself out of the level at once. A placement whose draw distance (0x20) is 0, like Veldin's barrier, is never drawn either.
 - Ratchet himself, hidden when Orxon starts, stays with the characters. The bolt crate around ten of Nebula G34's hidden frogs is made by their code and is not shown.
-- What a cleared level or a second play changes is not followed.
+- What a cleared level or a second play changes is not followed: the zone shows what comes with it, but nothing goes away.
 
 Ratchet & Clank is sorted by the code of each class in Lombyte, the later games by the modders' names. Of the classes without a name (most of Going Commando's) the model decided; those lines end with `(look)`.
 
@@ -271,7 +273,7 @@ Pools and rain were checked against the game's code in the emulator. The setting
 
 Still parts are where the running level has them, to 0.001 unit, except the forcefield proxies of Oltanis Orbit (0.11) and the locks of Drek's ship (0.28), whose ground is found a little differently. The parts of the tankers and of Batalia's ships are within a tick's movement of the game's, and the vessels within 0.03 unit. Random starts, sizes and drifts follow the game's ranges, not its numbers.
 
-What belongs to a character or a crate carries that class in `owners`: `Glows.hidden` leaves such effects out, and a loader can do the same with a `Group`. What enemies, other characters, crates and pickups create or hold, and everything a fight makes, stays with the recording.
+What belongs to a character or a crate carries that class in `owners` and goes with the zone `characters` or `crates`: the loader gives each effect the kinds of all classes (`belongs`), and `live_effects.left_out` tells which classes do not show, for `Glows.hidden`, `Particles.hidden` and a `Group`. What enemies, other characters, crates and pickups create or hold, and everything a fight makes, stays with the recording.
 
 Inferred: an object that takes Ratchet's light and colour in the game takes its maker's here, and the camera stands for Ratchet where something reacts to his distance. Distance fades and mission states are not followed.
 
@@ -287,7 +289,7 @@ Inferred: an object that takes Ratchet's light and colour in the game takes its 
 - **Foam** at the foot of the fall beside Novalis' bridge (751), from within the box of that pool; it was missing from the recording, which is made at the level's start.
 - **Glows made of particles:** the jets of the hoverboards that wait in Rilgar and Kalebo III (439), the tops of Oltanis Orbit's forcefield towers (170), the rays around gold bolts (1134, with sparks), infobots that stand (750), energy balls (1038) and the gadgets and items that lie in the levels (470, 18, 1005, 1016, 1120, 1290, 1354, 1388 and 1428); Orxon's scanners (1301), the glows around the balls on its wires (947), the targets of class 803 and the veils of class 78.
 
-The glows of things to pick up are hidden with the objects (`Particles.tied`).
+The glows of things to pick up go with the zone of their objects, `crates`.
 
 The game makes them near the camera and Ratchet only. Here an object starts when the camera is within the distance at which its particles have faded out, plus 16 units, whichever way the camera looks. After a jump of the camera, 150 ticks run at once so that the air is not empty. From 6,000 living particles on, the objects furthest away stop, and 8,000 is the most; the game's pool holds 2,048. The levels stay below 2,000.
 
