@@ -425,7 +425,8 @@ class Room:
         if index not in self.done:
             self.done.add(index)
             o = self.objects[index]
-            rule = undrawn if waiting.never(o) else RULES.get(o['number'])
+            from nwo.games.ps2 import walkers     # which needs this module first
+            rule = undrawn if waiting.never(o) else RULES.get(o['number']) or walkers.rule(self, o)
             if rule and self.number in ONLY.get(o['number'], (self.number,)):
                 try:
                     made = rule(self, o)

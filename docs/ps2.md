@@ -175,7 +175,27 @@ The places were compared with all 19 levels running in the emulator. Where nothi
 - Hoven's Planet Buster bobs by 0.14 units, measured in the running level: its code asks for 0.7 and a spring holds most of it back. The distances between the cars of Kerwan's train are measured too.
 - That the rings of Eudora's floating platforms turn about their own upright axis is inferred. Three of that level's bolt cranks spin in the emulator, for which its code gives no reason, so they stand still here.
 - The swinging Versa-targets (803), which turn to Ratchet, stand as placed. So do Orxon's gates, which open by what the player has done, and one of Drek's fleet's doors.
-- Enemies and characters that walk about, and everything of the later games, stand where they are placed.
+- Everything of the later games stands where it is placed.
+
+### Enemies and characters
+
+`walkers.py` holds the same kind of rules for Ratchet & Clank's characters: what each does while Ratchet is far away or unnoticed. Chasing and attacking are left out. A rule runs the class's own steps, 60 a second (Lombyte, each rule names its file; the ships of classes 1319 and 1843 are read from the level's program itself, `FUN_L11_0031a438`), with the sequence that plays at each tick and its blends (`Track`).
+
+- **Roam around their place:** horny toads (749), frogs (827), puffoids (1246), extermibots (623), constructorbots (612), anklebiters (238), sentrybots (44), sand sharks (580), and in the air scoutbots (252), peckbots (577), robosquawkers (63) and Orxon's darters (1199).
+- **Follow a path:** tanks (253, 625, 1454), amoeboids (133, 572, 865, 866), sharkigators (35), commandos (638), interceptors (8), the spiderbots of Quartu (123), Hoven's helicopters (336), Blarg ships (1319, 1843), and the mines 643 and 1112.
+- **Hover or turn in place:** 52, 101, 631, 835, 933, 1110, 1126, 1356, 1388.
+- **Stand, but elsewhere, in another size or with another sequence than placed:** 28, 452, 573, 574, 578, 1048, 1202, 1231, 1262, 1401, 1440.
+- **Stand still in the game too:** the people, and the classes 29, 30, 77, 193, 217, 294, 340, 347, 455, 563, 621, 857, 1023, 1041, 1068, 1196, 1201, 1267, 1818 and 1885, until Ratchet comes.
+
+A character that plays one sequence shares it with its class. One that changes gets a clip of its own, 15 keys a second. Speeds, turning, heights and the share of each sequence agree with the recordings of the running levels, mostly within a tenth. What differs from the game, or is assumed:
+
+- The game's characters roam at random for ever. Here each repeats after a few seconds to two minutes: the rule takes the moment that is most like the start and spreads the rest of the way over the last four seconds at most. The random numbers are in the game's ranges, but the same every time.
+- Frogs, puffoids and other characters stand in the game until the camera sees them. Here they always move.
+- Steps and drops are checked against the level's collision every four ticks. A goal behind a wall is not taken; in the game the character walks into the wall and turns there. Characters do not make way for each other.
+- Hoven's helicopters go back to the start of their path with a jump, as in the game, where they are gone in between.
+- Frogs and toads that wait on a path, the commandos that a transport brings, and characters that move once when the level starts (333, 427, 459) stay as placed. So do those that show only once Ratchet enters their area.
+- Robosquawkers and anklebiters agree the least with the recordings: on average the first fly 0.5 units a second too fast, the second walk 0.5 too slow. Blarg ships fly the right course at the right speed, but start up to 115 units further along it.
+- That the plasmabot (28) and the mine layer (578) wait at the start of their path is read from the running levels, not from their code.
 
 ### What placed mobys play
 
@@ -340,7 +360,7 @@ This decodes every model and texture and poses every clip. `tests/test_ps2_game.
 - [OpenRAC](https://github.com/OpenRAC/OpenRAC), MIT (its `port/`, which the seas' grids follow, GPL-3.0-or-later), Copyright (c) 2026 Krystof "Lynder063" Malinda: notes on normals, metal packets and how they are lit, bangles, gadget banks, ships, scene classes and animation frames, the terrain, light, fog and sky of levels, and the wind. They credit ReRAC (ISC).
 - [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster), GPL-3.0: the packed animation frames and where a tie keeps its second texture pass, as its `port/uyafmt` describes them, what the ties' VU0 program computes, and the turning of the sky shells.
 - [Replanetizer](https://github.com/RatchetModding/Replanetizer) by the RatchetModding contributors, GPL-3.0: further class names.
-- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's water, falls and rain, which `effects.py` and `liquids.py` follow, of its particles and point lights, which `particles.py` and `lights.py` follow, of what its objects draw and create (`glows.py`, `spawned.py`), and of its sky, which `sky.py` follows, and how its mobys start and which of its classes keep or set their animation (`moby_motion.py`).
+- [Lombyte](https://github.com/lombyte-project/Lombyte), GPL-3.0: the decompiled rules of Ratchet & Clank's water, falls and rain, which `effects.py` and `liquids.py` follow, of its particles and point lights, which `particles.py` and `lights.py` follow, of what its objects draw and create (`glows.py`, `spawned.py`), of how its objects and characters move (`ambient.py`, `walkers.py`), and of its sky, which `sky.py` follows, and how its mobys start and which of its classes keep or set their animation (`moby_motion.py`).
 - [rac-rs2](https://github.com/AsobiCodes/rac-rs2), GPL-3.0: the corners and blending of Ratchet & Clank's star sprites, and how the metal layer's map is turned to the camera, which the shader in `nwo/levels/vertex_lit.py` follows.
 - [rac4-decomp](https://github.com/OpenRAC/rac4-decomp), GPL-3.0: how Deadlocked's constructor starts a moby. No code of it is used.
 - [Map-O-Matic](https://github.com/badger41/ratchet-map-o-matic): its documented findings on Deadlocked's light scales and 5-bit colours. No code of it is used.

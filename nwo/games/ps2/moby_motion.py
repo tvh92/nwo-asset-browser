@@ -109,11 +109,12 @@ def posed(part, skin):
 class Pose:
     """How a class's parts are shown: ``parts`` in the pose they start in; ``bind`` the same in the bind pose with
     the joints of ``clip``; ``clip`` (F, J, 3, 4) and ``rate``, None for one that stands still; ``slot`` and ``whose``;
-    ``sphere`` the centre and radius the game measures it by, in model units: its sequence's, else its class's."""
+    ``sphere`` the centre and radius the game measures it by, in model units: its sequence's, else its class's;
+    ``others`` {slot: (its frames like ``clip``, its ticks)}."""
 
     def __init__(self, parts):
         self.parts, self.bind, self.clip, self.rate, self.slot, self.whose = parts, parts, None, 0.0, None, ''
-        self.sphere = None
+        self.sphere, self.others = None, {}
 
     def note(self):
         return '' if not self.whose else f' · seq_{self.slot:02d} ({self.whose})'
@@ -156,9 +157,9 @@ def _product(a, b):
                      aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz], -1)
 
 
-def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True, turns=()):
+def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True, turns=(), others=()):
     """The ``Pose`` of a class. ``sequence``: (data, offset, slot) of one kept outside the class (Ratchet's). ``moving``
-    False: only its first key. ``turns``: what ``turning`` adds."""
+    False: only its first key. ``turns``: what ``turning`` adds. ``others``: more slots, which some of its instances play."""
     from nwo.games.ps2 import hooks
     out, skeleton = Pose(parts), moby.skeleton(blob, game)
     out.sphere = sphere(blob, moby.SPHERE, moby.header(blob)['scale'])
@@ -172,7 +173,8 @@ def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True, 
         (data, at, out.slot), out.whose = sequence, ASSUMED
     out.sphere = sphere(data, at, moby.header(blob)['scale'])
     keys = anim.read(data, at, len(skeleton['joints']), game, skeleton['inherits'])
-    rig = anim.rig(skeleton, anim.own_joints(keys, skeleton['joints']))
+    more = {slot: anim.read(blob, offsets[slot], len(skeleton['joints']), game, skeleton['inherits']) for slot in others if slot in offsets}
+    rig = anim.rig(skeleton, sorted({joint for read in (keys, *more.values()) for joint in anim.own_joints(read, skeleton['joints'])}))
     if rig['helpers']:
         parts = [hooks._onto_scale_joints(part, rig['helpers']) for part in parts]
     fps, q, t, s = anim.pose(keys, rig)
@@ -190,16 +192,21 @@ def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True, 
     used = np.unique(np.concatenate([part['joints'][part['weights'] > 0] for part in parts]))
     skin = skin[:, used, :3]
     if np.abs(skin - skin[:1]).max() <= STILL:
-        out.whose = ''
-        return out
-    if out.whose == ASSUMED and not closes(keys, skeleton['scale'] / moby.UNITS):
-        out.whose = HELD
+        out.whose, skin = '', skin[:1]
+    elif out.whose == ASSUMED and not closes(keys, skeleton['scale'] / moby.UNITS):
+        out.whose, skin = HELD, skin[:1]
+    if len(skin) < 2 and not more:
         return out
     numbers = np.zeros(len(rig['joints']), np.int64)
     numbers[used] = np.arange(len(used))
     out.bind = [dict(part, joints=np.where(part['weights'] > 0, numbers[part['joints']], 0)) for part in parts]
     out.clip = thinned(skin, MOST_TURNING if turns else MOST_FRAMES)
     out.rate = len(out.clip) * fps / len(skin)
+    parents = [j['parent'] for j in rig['joints']]
+    for slot, read in more.items():
+        _fps, q, t, s = anim.pose(read, rig)
+        frames = (anim.worlds(q, t, s, parents) @ rig['inverse_binds'])[:, used, :3]
+        out.others[slot] = thinned(frames), max(read.ticks, 1.0)
     return out
 
 

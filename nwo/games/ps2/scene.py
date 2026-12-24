@@ -20,7 +20,7 @@ import time
 import numpy as np
 
 from nwo.games.ps2 import (ambient, effects, glows, hidden, hooks, kinds, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
-                           scenery, spawned, static, world)
+                           scenery, spawned, static, world, walkers)
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
 
@@ -127,10 +127,10 @@ def metal_mask(parts):
     return np.concatenate([np.full(len(p['positions']), p['role'] == 'metal') for p in parts])
 
 
-def moving(look, instances, group=None, tracks=None):
+def moving(look, instances, group=None, tracks=None, acts=None):
     """The geometry entries that make every instance of a model play its ``Pose``'s clip, from its start as the games do, and those
     of ``tracks`` {instance: (matrices, keys a second, the first key)} move. ``group``: a ``spawned.Group`` that says how fast and
-    from when each plays it."""
+    from when each plays it. ``acts``: {instance: the ``walkers.Playing`` that says what else it plays}."""
     if look.clip is None:
         motion = Motion({**{k: np.concatenate([p[k] for p in look.parts]) for k in ('positions', 'normals')}, 'joints': None}, instances)
     else:
@@ -144,6 +144,8 @@ def moving(look, instances, group=None, tracks=None):
                 motion.speed(i, group.paces[i] * (1.0 if group.lasts is None else len(look.clip) / look.rate / group.lasts))
     for i, track in (tracks or {}).items():
         motion.track(i, *track)
+    for i, act in (acts or {}).items():
+        act.act(motion, i, look)
     low, high = motion.bounds()
     return dict(motion=motion.packed(), bounds=(low.tolist(), high.tolist()),
                 radius=float(np.linalg.norm(np.maximum(np.abs(low), np.abs(high)))))
@@ -354,8 +356,9 @@ class _Loader:
                 continue
             try:
                 asset = self.source.asset(row['key'], reference)
-                look, notes = moby_look(asset, self.game, **self.choice(number, codes))
-                shape, own = geometry(look.parts, hooks._namer(self.source, asset.textures)), np.flatnonzero(shown & (placed.numbers == number))
+                own, does = np.flatnonzero(shown & (placed.numbers == number)), self.movements()[0]
+                look, notes = moby_look(asset, self.game, **self.choice(number, codes), others=walkers.slots(does, own.tolist()))
+                shape = geometry(look.parts, hooks._namer(self.source, asset.textures))
                 shape['metal_sphere'], normals, metal = look.sphere, unit_normals(look.parts), metal_mask(look.parts)
                 shape['instance_colours'] = np.stack([world.lit_moby(normals, placed.columns[i], int(placed.select[i]),
                                                                      placed.colours[i], self.sets, metal) for i in own])
@@ -364,7 +367,7 @@ class _Loader:
                 tracks = {at: movements[i].track(matrices[at], reach * float(np.linalg.norm(placed.columns[i][0, :3])))
                           for at, i in enumerate(own.tolist()) if i in movements}
                 if look.clip is not None or tracks:
-                    shape.update(moving(look, len(own), tracks=tracks))
+                    shape.update(moving(look, len(own), tracks=tracks, acts=walkers.acts(does, own.tolist())))
             except _ERRORS as error:
                 reasons[f'{row["path"]} does not decode: {error}'] += count
                 continue
