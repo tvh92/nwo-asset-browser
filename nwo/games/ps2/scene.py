@@ -127,12 +127,16 @@ def metal_mask(parts):
     return np.concatenate([np.full(len(p['positions']), p['role'] == 'metal') for p in parts])
 
 
-def glowing(parts):
+# The colours that classes' code gives what glows, the middle of each pulse: shared/enemies/sentrybot.c, l14/mobys/mine.c.
+GLOWS = {44: (50, 180, 20), 643: (0xCF, 0x30, 0x30)}
+
+
+def glowing(parts, number=None):
     """What ``world.lit_moby`` takes for ``glow``, or None."""
     found = [p['glow'] for p in parts if 'glow' in p]
     if not found:
         return None
-    return np.concatenate([p['glow'][0] if 'glow' in p else np.zeros(len(p['positions']), bool) for p in parts]), found[0][1]
+    return np.concatenate([p['glow'][0] if 'glow' in p else np.zeros(len(p['positions']), bool) for p in parts]), GLOWS.get(number, found[0][1])
 
 
 def moving(look, instances, group=None, tracks=None, acts=None):
@@ -390,7 +394,7 @@ class _Loader:
                 look, notes = moby_look(asset, self.game, **self.choice(number, codes), others=walkers.slots(does, own.tolist()))
                 shape = geometry(look.parts, hooks._namer(self.source, asset.textures))
                 shape['metal_sphere'], normals, metal = look.sphere, unit_normals(look.parts), metal_mask(look.parts)
-                glow = glowing(look.parts)
+                glow = glowing(look.parts, number if self.game == 'rac1' else None)
                 shape['instance_colours'] = np.stack([world.lit_moby(normals, placed.columns[i], int(placed.select[i]),
                                                                      placed.colours[i], self.sets, metal, glow) for i in own])
                 shape['light_centre'] = (*look.sphere[:3], 2.0) if look.sphere else None
@@ -440,7 +444,7 @@ class _Loader:
 
     def flying(self, level):
         """Where the ships that trail something are at any time, for ``particles.made`` and ``spawned.made``."""
-        classes = {*particles.FLYING.get(level.number, {}), *(spawned.Hoops.COLOURS if level.number == 3 else ())}
+        classes = {*particles.FLYING.get(level.number, {}), *(spawned.Hoops.COLOURS if level.number == 3 else (625,) if level.number == 5 else ())}
         return ambient.where(level, classes, self.movements()[0])
 
     def ambient(self, placed, shown):

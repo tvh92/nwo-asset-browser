@@ -84,6 +84,14 @@ def turned(rotations):
     return world.euler_columns(np.zeros_like(rotations), rotations, np.ones(len(rotations)))[:, :3, :3]
 
 
+def about_axes(ways, angles):
+    """(n, 3, 3): what turns row vectors about the unit vectors ``ways`` by ``angles``."""
+    cos, sin, (x, y, z) = np.cos(angles)[:, None, None], np.sin(angles)[:, None, None], ways.T
+    none = np.zeros_like(x)
+    cross = np.stack([none, z, -y, -z, none, x, y, -x, none], -1).reshape(-1, 3, 3)
+    return cos * np.eye(3) + sin * cross + (1 - cos) * ways[:, :, None] * ways[:, None, :]
+
+
 def alpha(colours, values):
     return colours & np.uint32(0xFFFFFF) | (np.asarray(values).astype(np.int64) & 255).astype(np.uint32) << np.uint32(24)
 
@@ -741,9 +749,25 @@ def bubbling(p, e):
     return over
 
 
+def orbiting(p, _e):
+    """Kind 62, update_mode_controlled_alpha_fade_particle: one that a nanotech ball leaves goes out by the same step each tick; one of
+    its eight lights (``life`` 1 here) is made anew each tick."""
+    lights = p.h[:, 17] == 1
+    left = (p.colour >> np.uint32(24)).astype(np.int64) - p.h[:, 16]
+    over = np.where(lights, timer(p.h[:, 18]), left <= 0)
+    p.colour[:] = alpha(p.colour, np.maximum(left, 0))
+    return over
+
+
+def running(p, _e):
+    """Kind 79 of l17/mobys/fleet_beam.c: goes straight on and does not fade."""
+    p.position[:] += p.f[:, 8:11]
+    return timer(p.life)
+
+
 UPDATES = {1: splash, 2: spark, 4: trailing, 5: swelling, 6: driven, 8: puffing_up, 11: blazing, 15: shrinking, 16: debris, 21: flaring, 22: exhaust, 23: smoking, 26: following,
            34: bubbling, 35: spraying, 40: flame, 43: glowing, 41: ageing, 45: rippling, 46: widening, 53: crackling, 56: foaming, 57: pulsing,
-           59: ageing, 60: drifting, 64: bursting, 71: seeking, 73: snowflake, 77: blowing}
+           59: ageing, 60: drifting, 62: orbiting, 64: bursting, 71: seeking, 73: snowflake, 77: blowing, 79: running}
 
 
 # -- the engine -----------------------------------------------------------------------------------------------------
@@ -1143,6 +1167,40 @@ def ball_sparks(rays, e, on):
     if e.tick & 3 == 3:
         side = np.array([0, 0, -1.0 if e.tick & 4 else 1.0])
         glints(e, rays.places[on] + side * 0.9, side * (-2 / 20), 0x30FF3040, 20, 0.5)
+
+
+class Orbits(Emitter):
+    """shared/pickups/nanotech_ball.c, class 806: the eight lights that circle each ball of a nanotech crate, class 501, and their
+    trails, which last longer within 10 units. All balls' lights circle together, each ball's turned its own way."""
+
+    COLOUR, STEP, SPIN, RADIUS, TRAIL, LIGHT = 0x7F7F4040, math.radians(4.0), 4, 0.25, 10000.0, 60000.0
+    CLOSE, LONG, SHORT = 10.0, 40, 5
+
+    def __init__(self, things, seed=1):
+        super().__init__([thing['position'] for thing in things])
+        self.phases, random = glows.ball_phases(len(things)), np.random.default_rng(seed)
+        turn, rise = random.uniform(0, 2 * math.pi, len(things)), random.uniform(-math.pi / 2, math.pi / 2, len(things))
+        ways = np.stack([np.cos(turn) * np.cos(rise), np.sin(turn) * np.cos(rise), np.sin(rise)], -1)
+        self.turns = about_axes(ways, random.uniform(math.pi / 4, math.pi / 2, len(things)) * random.choice((-1, 1), len(things)))
+        one, two, three = turned([things[0]['rotation']])[0]
+        self.first = np.array([one, two, three, *map(glows.unit, (one + three, one + two, two - three, one - three, one - two))])
+        about = np.array([three, one, two, *map(np.cross, self.first[3:], (two, three, one, two, three))])
+        self.beside = np.cross(about / np.linalg.norm(about, axis=1, keepdims=True), self.first)
+
+    def spots(self, tick, on):
+        """(n, 8, 3): the lights of some balls."""
+        angle = (tick * self.STEP) % (2 * math.pi)
+        around = (self.first * math.cos(angle) + self.beside * math.sin(angle)) * self.RADIUS
+        rise = 0.5 + np.sin(self.phases[on] + tick * glows.Balls.SWING) * glows.Balls.BOB
+        return around @ self.turns[on] + self.places[on][:, None] + rise[:, None, None] * np.array([0, 0, 1.0])
+
+    def tick(self, e, on):
+        spots = self.spots(e.now, on)
+        life = np.repeat(np.where(np.linalg.norm((self.places[on] - e.eye)[:, :2], axis=1) > self.CLOSE, self.SHORT, self.LONG), 8)
+        for mode, size, spin in ((0, self.TRAIL, e.random.integers(0, 255, len(life))), (1, self.LIGHT, e.now * self.SPIN & 255)):
+            p = e.make(62, len(life), colour=self.COLOUR, life=life, size=size, position=spots.reshape(-1, 3), far=128, blend=ADDED,
+                       texture=e.pictures(62)[mode], spin=spin)
+            p.h[:, 16], p.h[:, 17], p.h[:, 18] = 0 if mode else 127 // life, mode, 2
 
 
 class Targets(Emitter):
@@ -1650,6 +1708,33 @@ class Sweeping(Emitter):
             way = np.where(inward[:, None], -out, out)
             places = self.places[k] + np.where(inward[:, None], out, 0) + way * r.uniform(0, 0.9, (count, 1))
             glints(e, places, along(way, r.uniform(10 * TICK, self.fans.radius / (life * 4))), self.colour, life, self.size)
+
+
+class Running(Emitter):
+    """l17/mobys/fleet_beam.c, class 99: the lights that run along a beam both ways, and those that fly off where it ends. The game makes
+    them once Ratchet is in the beam's box."""
+
+    reach, OUT, BACK, SIZE, COLOUR = 32.0, 7, 8, 42000.0, 0x604040FF
+
+    def __init__(self, beams):
+        super().__init__(beams.places)
+        self.beams = beams
+
+    def tick(self, e, on):
+        if not len(on):
+            return
+        r, (starts, ends), many = e.random, self.beams.reaches(e.now), self.OUT + self.BACK
+        way, back = (ends - starts)[np.repeat(on, many)], np.tile(np.arange(many) >= self.OUT, len(on))
+        count, long, sign = len(way), np.linalg.norm(way, axis=1), np.where(back, -1.0, 1.0)
+        spots = np.where(back[:, None], ends[np.repeat(on, many)], starts[np.repeat(on, many)]) + way * (sign * r.uniform(0, 0.9, count))[:, None]
+        self.give(e, spots, along(way, sign * r.uniform(10 * TICK, long / 20)), r.integers(2, 7, count))
+        off = along((starts - ends)[on], r.uniform(0.5 * TICK, TICK, len(on))) + r.uniform(-0.01, 0.01, (len(on), 3))
+        self.give(e, ends[on], off, r.integers(2, 7, len(on)) * 4)
+
+    def give(self, e, spots, ways, life):
+        p = e.make(79, len(spots), colour=self.COLOUR, life=life, size=self.SIZE, position=spots, far=64, blend=ADDED, texture=e.pictures(53)[0],
+                   spin=e.random.integers(0, 255, len(spots)))
+        p.f[:, 8:11] = ways
 
 
 class Drippings(Emitter):
@@ -2174,7 +2259,7 @@ def standing(kind):
 
 
 # What makes a class's emitters: of the classes every level may have, and per level of its own.
-SHARED = {1134: rays(sparks=bolt_sparks), 750: waiting, 803: targets, 78: standing(Veils), 1400: snow,
+SHARED = {501: lambda _r, things: [Orbits(things)], 1134: rays(sparks=bolt_sparks), 750: waiting, 803: targets, 78: standing(Veils), 1400: snow,
           1038: rays(above=0.85, sizes=(1.75, 2.25, 2.25, 1.75), colours=BLUE, sparks=ball_sparks),
           470: rays(above=0.1, sizes=(3.5, 4.2, 4.2, 3.5)), 1290: rays(), 1354: rays(above=0.1, sizes=(2.0, 2.5, 2.5, 2.0)),
           1120: rays(above=0.25), **dict.fromkeys((18, 1005, 1016, 1388, 1428), rays(above=0.5))}
@@ -2185,7 +2270,7 @@ GIVERS = {0: {760: smoke}, 1: {751: pooling}, 2: {1479: vents}, 6: {1512: cables
           8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)], 435: rockets},
           9: {265: impacts},
           10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda r, t: [Torches(t, r.collision())], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners), 1302: lambda _r, t: [Numbers([x for x in t if struct.unpack_from('<i', x['settings'])[0] != -1])]},
-          11: {1264: drippings}, 13: {170: towers}, 14: {1224: beams, 684: crackles}, 15: {1394: bursts, 655: shocking}, 17: {655: shocking, 669: sweeping},
+          11: {1264: drippings}, 13: {170: towers}, 14: {1224: beams, 684: crackles}, 15: {1394: bursts, 655: shocking}, 17: {655: shocking, 669: sweeping, 99: lambda r, _t: [Running(glows.lasers(glows.Reader(r.level, lambda _n: None))[0x2A95B8][0])]},
           16: {439: boards}}
 
 
@@ -2248,7 +2333,8 @@ TRAILED = {1: (0x2BD100,), 2: (0x2ECA30, 0x2ED420), 3: (0x29CAA8,), 8: (0x2DEC90
 
 def drawn(level):
     """Where a level's program makes the particles that are made here."""
-    return (*MADE.get(level.number, ()), *TRAILED.get(level.number, ())) if liquids.drawn_here(level) else ()
+    balls = [at - 0xE20 for at, _mesh in [glows.BALLS[level.number]]] if level.number in glows.BALLS else ()      # nanotech_ball_update
+    return (*MADE.get(level.number, ()), *TRAILED.get(level.number, ()), *balls) if liquids.drawn_here(level) else ()
 
 
 def made(level, moving=None, only=None):

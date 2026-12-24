@@ -169,6 +169,16 @@ class LightTests(unittest.TestCase):
         self.assertAlmostEqual(places[12][0], 1.0)
         self.assertEqual(sum(place is None for place in places[1:160]), spawned.Wire.REST)
 
+    def test_eight_lights_circle_a_nanotech_ball(self):
+        orbits = particles.Orbits([dict(position=(1.0, 2, 3), rotation=(0, 0, 0.5)), dict(position=(9.0, 9, 9), rotation=(0, 0, 0))])
+        on = np.arange(2)
+        for tick in (0, 17):
+            spots = orbits.spots(tick, on)
+            self.assertEqual(spots.shape, (2, 8, 3))
+            middles = orbits.places + [0, 0, 0.5] + (np.sin(orbits.phases + tick * glows.Balls.SWING) * glows.Balls.BOB)[:, None] * [0, 0, 1]
+            self.assertTrue(np.allclose(np.linalg.norm(spots - middles[:, None], axis=2), orbits.RADIUS))
+        self.assertFalse(np.allclose(orbits.spots(0, on), orbits.spots(17, on)))
+
     def test_balls_and_their_glows_go_together(self):
         wire = spawned.Wire(np.array([[0.0, 0, 0], [3, 0, 0], [6, 0, 0], [6, 3, 0]]))
         group, engine = spawned.Balls([wire]), particles.Particles([particles.Glowing([wire])], lambda _kind: [7])

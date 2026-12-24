@@ -108,6 +108,7 @@ void main() {
     if (uMetal != 0) metal(normal, view);
 }
 """
+FOG_UNIFORMS = "uFogColour", "uFogRange", "uFogReciprocal", "uFogPlanes"
 FOG = """
 uniform vec4 uFogColour;   // w: fog on
 uniform vec4 uFogRange;    // near, far, share kept near, share kept far
@@ -255,9 +256,10 @@ def delete_textures(view, names):
         view._gl.glDeleteTextures(len(names), (ctypes.c_uint * len(names))(*names))
 
 
-def set_fog(view, u):
-    sh, fog = view._shading, view.world.get("fog") if view.fog_enabled else None
-    if view.fog_enabled and view.world.get("fog_zones"):   # by where the camera is, in the game's axes
+def set_fog(view, u, on=True):
+    on = on and view.fog_enabled
+    sh, fog = view._shading, view.world.get("fog") if on else None
+    if on and view.world.get("fog_zones"):   # by where the camera is, in the game's axes
         fog = view.world["fog_zones"].at((-view._eye[1], view._eye[0], view._eye[2]))
     sh.glUniform4f(u["uFogColour"], *(fog["colour"] if fog else (0.0, 0.0, 0.0)), 1.0 if fog else 0.0)
     if fog:

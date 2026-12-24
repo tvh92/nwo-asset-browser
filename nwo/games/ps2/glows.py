@@ -450,12 +450,15 @@ class Lasers(Part):
             walls.append(collision.around(np.min(ends, 0) - 0.1, np.max(ends, 0) + 0.1) if collision else np.zeros((0, 3, 3)))
         self.walls, self.whose = np.concatenate(walls), np.repeat(np.arange(len(walls)), [len(w) for w in walls])
 
-    def batches(self, eye, _forward):
+    def reaches(self, time):
+        """Where the beams start and end."""
         far = np.linalg.norm(self.go, axis=1)
-        gone = self.time * TICK * self.speeds / np.maximum(far, 1e-6) % 2.0
+        gone = time * TICK * self.speeds / np.maximum(far, 1e-6) % 2.0
         places = self.places + self.go * np.minimum(gone, 2.0 - gone)[:, None]
-        starts = places - self.ways * (self.BEHIND / self.REACH)
-        ends = places + self.ways * effects.shares(places, self.ways, self.walls, self.whose)[:, None]
+        return places - self.ways * (self.BEHIND / self.REACH), places + self.ways * effects.shares(places, self.ways, self.walls, self.whose)[:, None]
+
+    def batches(self, eye, _forward):
+        starts, ends = self.reaches(self.time)
         wide = 0.09 - 0.02 * math.cos((self.time + self.START) / self.BREATH * 2 * math.pi)
         yield quads(between(starts, ends, eye, wide, wide), self.uvs, self.colour, *self.state)
 
@@ -588,6 +591,11 @@ class Ships(Part):
             yield quads(corners, self.UVS, np.broadcast_to(colours, (len(corners), 4, 4)), self.textures[0], ADDED)
 
 
+def ball_phases(count):
+    """Where in their bobbing a level's nanotech balls start; ``particles.Orbits`` goes with them."""
+    return np.random.default_rng(1).uniform(0, math.pi, count)
+
+
 class Balls(Part):
     """shared/pickups/nanotech_ball.c: the balls in the nanotech crates."""
 
@@ -595,10 +603,10 @@ class Balls(Part):
 
     BOB, SWING, SIZE, HALO = 0.06, math.radians(2.0), 0.3, 1.125
 
-    def __init__(self, things, ball, halo, shine, textures, seed=1):
+    def __init__(self, things, ball, halo, shine, textures):
         self.places = np.array([thing['position'] for thing in things], np.float64)
         self.turns = np.stack([columns(thing)[:3, :3] for thing in things])
-        self.phases = np.random.default_rng(seed).uniform(0, math.pi, len(things))
+        self.phases = ball_phases(len(things))
         (vertices, uvs, colours), strips, self.textures = ball, [(0, 148), (146, 109), (254, 36)], textures
         order = np.concatenate([effects.strips([count]) + first for first, count in strips])
         self.ball = vertices[order], uvs[order], colours[order]

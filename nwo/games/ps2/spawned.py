@@ -83,10 +83,10 @@ class Joints:
     """Where a point of objects of one class is as they move: the sequence the viewer shows them in (``moby_motion``), at its
     clock."""
 
-    def __init__(self, r, things, point):
+    def __init__(self, r, things, point, blob=None):
         number, level = things[0]['number'], r.level
-        start = next(row[1] for row in level.classes('moby') if row[0] == number)
-        blob = level.block(start)
+        if blob is None:
+            blob = level.block(next(row[1] for row in level.classes('moby') if row[0] == number))
         skeleton, joint = moby.skeleton(blob, level.game), point_joint(blob, point)
         self.matrices = np.stack([own(thing, thing['scale']) for thing in things])
         self.rate, offsets = 0.0, dict(anim.sequence_offsets(blob))
@@ -117,6 +117,54 @@ class Joints:
         """Its (n, 4, 3) matrices, their axes one long."""
         turn = unit(self._now(self.turns, clock) @ self.matrices[:, :3, :3])
         return np.concatenate([turn, self(clock)[:, None]], 1)
+
+
+class Moving:
+    """Where points of placed objects of one class are as ``ambient.movements`` has the objects move and ``walkers.Playing`` says what
+    they play; one that says nothing plays its first sequence. ``rows``: which of the level's objects."""
+
+    def __init__(self, level, number, rows, points):
+        from nwo.games.ps2 import ambient
+        blob = level.block(next(row[1] for row in level.classes('moby') if row[0] == number))
+        objects, self.found = liquids.objects(level.gameplay()), ambient.movements(level)[0]
+        self.rows, self.where = rows, ambient.Where([dict(objects[i], index=i) for i in rows], self.found)
+        self.blob, self.game, self.skeleton = blob, level.game, moby.skeleton(blob, level.game)
+        self.joints, self.offsets, self.kept = [point_joint(blob, point) for point in points], dict(anim.sequence_offsets(blob)), {}
+
+    def frames(self, slot):
+        """((F, P, 3) places in the model, the ticks of all) of a sequence."""
+        if slot not in self.kept:
+            keys = anim.read(self.blob, self.offsets[slot], len(self.skeleton['joints']), self.game, self.skeleton['inherits'])
+            rig = anim.rig(self.skeleton, anim.own_joints(keys, self.skeleton['joints']))
+            _fps, q, t, s = anim.pose(keys, rig)
+            places = anim.worlds(q, t, s, [j['parent'] for j in rig['joints']])[:, self.joints][..., :3, 3]
+            self.kept[slot] = places[:, :, np.argsort(moby.AXES)], max(keys.ticks, 1.0)
+        return self.kept[slot]
+
+    def pose(self, slot, at):
+        frames, ticks = self.frames(slot)
+        place = at / ticks % 1.0 * len(frames)
+        low = int(place) % len(frames)
+        return frames[low] + (frames[(low + 1) % len(frames)] - frames[low]) * (place % 1.0)
+
+    def played(self, what, clock):
+        plays, tick = getattr(what, 'plays', None), (clock + getattr(what, 'start', 0.0)) * 60
+        if plays is None:
+            return self.pose(min(self.offsets), clock * 60)
+        if isinstance(plays, tuple):
+            return self.pose(plays[0], plays[1] + tick * plays[2])
+        first, last = what.span
+
+        def held(row):
+            slot, at, before, share = plays[row]
+            now = self.pose(slot, at)
+            return now if before < 0 else held(before) * (1 - share) + now * share
+        return held(min(first + int(tick % (last - first)), len(plays) - 1))
+
+    def __call__(self, clock):
+        """(n, P, 3)."""
+        places, axes = self.where(clock * 60)
+        return np.stack([self.played(self.found.get(i), clock) for i in self.rows]) @ axes + places[:, None]
 
 
 # -- groups --------------------------------------------------------------------------------------------------
@@ -161,6 +209,32 @@ class Turning(Group):
     def at(self, clock, _eye):
         found = world.euler_columns(self.places, self.turns + self.RATES * clock, np.full(len(self.places), self.scale))[:, :, :3]
         return found, np.ones(len(found))
+
+
+class Gunners(Group):
+    """l13/mobys/blarg_gunner.c: who sits in each Blarg turret, as large as that, and plays its idle at a pace of its own."""
+
+    owners = (29,)
+
+    def __init__(self, things, seed=1):
+        super().__init__(36, [own(thing, 1.5) for thing in things], things)
+        random = np.random.default_rng(seed)
+        self.paces, self.starts = random.uniform(0.8, 1.2, len(things)), random.random(len(things))
+
+
+class Treads(Group):
+    """l05/mobys/extermitank.c, classes 872 and 873: the wheels of each tank on one side, which go with it."""
+
+    moves, owners = True, (625,)
+
+    def __init__(self, number, things, where):
+        super().__init__(number, [own(thing) for thing in things], things)
+        self.where = where
+
+    def at(self, clock, _eye):
+        places, axes = self.where(clock * 60)
+        found = np.nan_to_num(np.concatenate([axes, places[:, None]], 1))
+        return found, np.isfinite(places[:, 0]).astype(float)
 
 
 class Halos(Group):
@@ -1314,6 +1388,16 @@ def hoops(r, moving):
     return found
 
 
+def treads(r, moving):
+    things = r.objects(625) if r.number == 5 else []
+    return [Treads(number, things, moving[625]) for number in (872, 873)] if things and 625 in moving else []
+
+
+def gunners(r):
+    things = r.objects(29) if r.number == 13 else []
+    return [Gunners(things)] if things else []
+
+
 def movers(r):
     things = [thing for thing in r.objects(899) if struct.unpack_from('<i', thing['settings'])[0] >= 0] if r.number == 3 else []
     return [Movers(898, [path(r.gameplay, struct.unpack_from('<i', thing['settings'])[0]) for thing in things], things)] if things else []
@@ -1404,7 +1488,9 @@ def ship(r):
     *place, yaw = struct.unpack_from('<4f', r.gameplay, at)
     if place[0] <= 0 or place == [20, 20, 20]:
         return []
-    return [Group(531 if r.number < 8 else 532 if r.number < 14 else 533, matrix(place, (0, 0, yaw)))]
+    found = Group(531 if r.number < 8 else 532 if r.number < 14 else 533, matrix(place, (0, 0, yaw)))
+    found.stands = dict(position=place, rotation=(0, 0, yaw), scale=1.0)
+    return [found]
 
 
 def replaced(level):
@@ -1413,7 +1499,7 @@ def replaced(level):
 
 
 MAKERS = (halos, bars, pads, wheels, drawbridge, spheres, doors, teleporters, halves, grid, gates, shields, column, locks, stands, movers,
-          gunships, cannon, rails, vessels, explosions, swarms, asteroids, tankers, balls, dripping, ship)
+          gunships, cannon, rails, vessels, explosions, swarms, asteroids, tankers, balls, dripping, ship, gunners)
 
 
 def made(level, reader, moving=None):
@@ -1421,7 +1507,7 @@ def made(level, reader, moving=None):
     from nwo.games.ps2 import attacks
     found, notes = [], []
     if liquids.supported(level):
-        for make in (*MAKERS, hoops, *attacks.MAKERS):
+        for make in (*MAKERS, hoops, treads, *attacks.MAKERS):
             try:
                 found += make(reader) if make in MAKERS else make(reader, moving or {})
             except (ValueError, IndexError, KeyError, StopIteration, struct.error) as error:

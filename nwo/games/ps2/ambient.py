@@ -38,9 +38,13 @@ class Still:
     rotation: tuple
     scale: float = 1.0
     hidden: bool = False
+    mirrored: bool = False           # flag 0x8000: the model's second axis turned around
 
     def columns(self):
-        return world.euler_columns(np.array([self.position]), np.array([self.rotation]), np.array([self.scale]))[0]
+        found = world.euler_columns(np.array([self.position]), np.array([self.rotation]), np.array([self.scale]))[0]
+        if self.mirrored:
+            found[1] *= -1
+        return found
 
 
 @dataclass
@@ -863,7 +867,7 @@ def button_door(room, o):
     side = matrix[1, :3] / np.linalg.norm(matrix[1, :3]) * (-away if reversed_ else away)
     button = room.objects[trigger]
     place = matrix[3, :3] + (side * 3 - (0, 0, 5.9) if mission(button) and _numbers(button, 'i', 8)[0] else side)
-    return Still(tuple(place), (*o['rotation'][:2], rotation[2]), o['scale'])
+    return Still(tuple(place), (*o['rotation'][:2], rotation[2]), o['scale'], mirrored=bool(reversed_))
 
 
 def puzzle_door(room, o):
@@ -1464,13 +1468,19 @@ def supported(level):
 
 
 def movements(level):
-    """({a placed object's row in the table: its ``Still`` or ``Moves``}, notes)."""
+    """({a placed object's row in the table: its ``Still`` or ``Moves``}, notes), worked out once."""
     if not supported(level):
         return {}, []
-    room = Room(level)
-    for o in room.objects:
-        room.movement(o['index'])
-    return room.found, sorted(set(room.notes))
+
+    def make():
+        room = Room(level)
+        for o in room.objects:
+            room.movement(o['index'])
+        return room.found, sorted(set(room.notes))
+    kept = level.__dict__.setdefault('shared', {})
+    if 'movements' not in kept:
+        kept['movements'] = make()
+    return kept['movements']
 
 
 class Where:

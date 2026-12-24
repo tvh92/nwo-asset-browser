@@ -266,6 +266,8 @@ class Sheets:
     fade: None or (a place, near, far))]. A pass may have a swing (two turns a second, how far) for its rate, and ``fades``: its blend's
     fixed factor goes with the camera's distance from the fade's place."""
 
+    fogged = True      # by the packet of FUN_L00_001fde98: its PRIM, 0x7C, has the fog on
+
     def __init__(self, settings):
         self.time, self.sheets = 0, []
         for one in settings:
@@ -307,6 +309,8 @@ class Ice:
     disassembly (rac1-ntsc/hand/functional, FUN_L12_002667fc and FUN_L01_0021fa98). Strips are drawn with their own picture and then,
     half through, with one that mirrors the surroundings. ``settings``: dict(vertices, uvs, normals, counts: the vertices of each strip,
     textures (2,))."""
+
+    fogged = True      # as Sheets
 
     def __init__(self, settings):
         order = strips(settings['counts'])
@@ -422,6 +426,8 @@ class Ocean:
     wave cell's size, ``rise``: the haze behind it ends this far below the camera, ``ahead``: how far it goes, ``high``: the waves are
     gone at this height above it, ``flat``: its texture, ``waves``: [(texture, speed, (u, v) a second)] * 2, ``race``: where it stands
     during a race, or None. That is shown to a camera under the usual height, where only the race goes."""
+
+    fogged = True      # as Sheets
 
     def __init__(self, settings):
         self.s, self.time, self.eye = settings, 0, None

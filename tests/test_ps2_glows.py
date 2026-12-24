@@ -11,7 +11,7 @@ from unittest import mock
 
 import numpy as np
 
-from nwo.games.ps2 import effects, glows, lights, liquids, nearby, particles, spawned
+from nwo.games.ps2 import ambient, effects, glows, lights, liquids, nearby, particles, spawned
 from nwo.levels import live_effects
 
 ISO = os.environ.get('RAC1_ISO', '')
@@ -102,6 +102,19 @@ class DiscTests(unittest.TestCase):
         self.assertTrue(np.allclose(ship.matrices[0], [(-0.3525, -0.9358, 0), (0.9358, -0.3525, 0), (0, 0, 1), (312, 400, 36.75)], atol=1e-3))
         self.assertFalse({531, 532} & set(self.groups(0)))
 
+    def test_gunners_sit_in_the_turrets_and_tanks_have_wheels(self):
+        own = level(13)
+        turrets = [thing for thing in liquids.objects(own.gameplay()) if thing['number'] == 29]
+        self.assertEqual(len(self.groups(13)[36].matrices), len(turrets))
+        own = level(5)
+        moves = ambient.where(own, {625}, ambient.movements(own)[0])
+        found, notes = spawned.made(own, glows.Reader(own, liquids.Pictures(own)), moves)
+        self.assertEqual(notes, [])
+        wheels = {group.number: group for group in found if group.number in (872, 873)}
+        self.assertEqual(set(wheels), {872, 873})
+        rows, shown = wheels[872].at(1.0, EYE)
+        self.assertTrue(np.isfinite(rows).all() and shown.any())
+
     def test_every_level_gives_its_glows(self):
         for number, owners in ((6, {501, spawned.GADGEBOT}), (14, {501, 8}), (17, None)):
             with self.subTest(level=number):
@@ -115,7 +128,7 @@ class DiscTests(unittest.TestCase):
                 self.assertEqual({run[0] for run in frame['runs']} - set(pictures), set())
                 self.assertTrue(glows.drawn(own))
                 found = [owner for part in made.parts for owner in part.owners]
-                self.assertTrue(set(found) <= {501, spawned.GADGEBOT} if owners is None else set(found) == owners, found)
+                self.assertTrue(set(found) <= {501, 44, spawned.GADGEBOT} if owners is None else set(found) == owners, found)
 
     def test_rilgars_ships_glow_and_trail_once_they_move(self):
         own = level(5)
@@ -146,7 +159,8 @@ class DiscTests(unittest.TestCase):
                 (nearby.gates, 5, None, (335.2, 296.6, 72.0), 6), (nearby.fences, 12, None, (207.0, 308.9, 42.3), 4),
                 (nearby.links, 12, None, (198.2, 332.4, 47.1), 2), (nearby.chain, 6, None, (262.5, 318.4, 142.0), 6),
                 (nearby.rings, 16, None, (154.9, 99.6, 81.8), 6), (nearby.rings, 18, None, (494.5, 785.7, 95.0), 6),
-                (nearby.glass, 7, 30 * 6 * 3, (178.1, 449.1, 34.5), 4)):
+                (nearby.glass, 7, 30 * 6 * 3 + 24 * 6, (178.1, 449.1, 34.5), 4),      # Umbris' three ships and Ratchet's
+                (nearby.glass, 9, None, (312, 400, 38.5), 4), (nearby.antennas, 17, None, (369.3, 229.4, 175.5), 3)):
             with self.subTest(make=make.__name__, level=number):
                 batches, _parts = self.drawn(number, make, middle, 30)
                 places = np.concatenate([batch[0] for batch in batches])
@@ -154,7 +168,8 @@ class DiscTests(unittest.TestCase):
                 self.assertLess(np.linalg.norm(places - middle, axis=1).min(), reach)
                 if vertices:
                     self.assertEqual(len(places), vertices)
-        self.assertEqual([make(glows.Reader(level(1), None)) for make in nearby.MAKERS], [{}] * len(nearby.MAKERS))
+        others = [make for make in nearby.MAKERS if make is not nearby.glass]
+        self.assertEqual([make(glows.Reader(level(1), None)) for make in others], [{}] * len(others))
         self.assertTrue({0x3199C8, 0x30DE90} <= set(glows.drawn(level(5))))
 
     def test_the_lights_of_ships_need_to_know_where_they_are(self):

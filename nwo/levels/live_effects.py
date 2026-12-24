@@ -7,7 +7,8 @@ turned to the camera at each draw. ``Effects`` holds one level's frames; until i
 Beside them it steps and draws the effects that are computed as the level is shown (``made``): objects with
 ``step(ticks, eye, forward)`` and ``frame(eye, forward)``, which gives a frame's arrays, with the camera in the games' axes.
 One with ``first`` set is drawn between the scenery and the shrubs and objects (``draw(view, first=True)``), as the game has it:
-their see-through texels write no depth, so a sea drawn after them would paint them over.
+their see-through texels write no depth, so a sea drawn after them would paint them over. One with ``fogged`` set gets the level's fog,
+as the console mixes it in: into the source, before the blending.
 """
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ import ctypes
 import math
 
 import numpy as np
+
+from nwo.levels.vertex_lit import FOG, FOG_UNIFORMS, set_fog
 
 SURFACES, PARTICLES, LIGHTS, OBJECTS = "effects", "particles", "point_lights", "mobys_spawned"   # the zones that switch them
 ZONES = (SURFACES, PARTICLES, LIGHTS, OBJECTS)
@@ -26,22 +29,26 @@ CELL, ATLAS = 32, 16      # particle textures lie in one picture, ATLAS x ATLAS 
 SPRITE_HEIGHT = 1.0625    # a sprite is this much taller than wide
 VERTEX = """
 #version 120
-varying vec2 vUV; varying vec4 vColour;
-void main() { vUV = gl_MultiTexCoord0.xy; vColour = gl_Color; gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex; }
+varying vec2 vUV; varying vec4 vColour; varying float vDepth;
+void main() {
+    vUV = gl_MultiTexCoord0.xy; vColour = gl_Color; vDepth = -(gl_ModelViewMatrix * gl_Vertex).z;
+    gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
 """
 FRAGMENT = """
 #version 120
-varying vec2 vUV; varying vec4 vColour;
+varying vec2 vUV; varying vec4 vColour; varying float vDepth;
 uniform sampler2D uTex; uniform int uHasTex;
 uniform vec4 uShares;     // the source's share: x + y * C; the picture's: z + w * C
 uniform float uFixed;     // C, or below 0 the source's alpha
 uniform vec2 uKeep;       // x: the alpha that writes depth; y: 0 draw all, 1 only what writes it, 2 only the rest
+""" + FOG + """
 void main() {
     vec4 texel = uHasTex != 0 ? texture2D(uTex, vUV) : vec4(128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0);
     vec4 colour = texel * vColour * (255.0 / 128.0);
     if (uKeep.y > 0.5 && (colour.a >= uKeep.x) != (uKeep.y < 1.5)) discard;
     float c = uFixed < 0.0 ? colour.a : uFixed;
-    gl_FragColor = vec4(min(colour.rgb, vec3(1.0)) * abs(uShares.x + uShares.y * c), clamp(uShares.z + uShares.w * c, 0.0, 1.0));
+    gl_FragColor = vec4(fogged(min(colour.rgb, vec3(1.0)), vDepth, false) * abs(uShares.x + uShares.y * c), clamp(uShares.z + uShares.w * c, 0.0, 1.0));
 }
 """
 PARTICLE_FRAGMENT = """
@@ -210,7 +217,8 @@ class Effects:
                 effect.step(ticks, eye, forward)
             elif not hidden(view, PARTICLES if weather else SURFACES):
                 effect.step(ticks, eye, forward)
-                (particles if weather else surfaces).append(dict(in_rows(effect.frame(eye, forward)), first=getattr(effect, "first", False)))
+                (particles if weather else surfaces).append(dict(in_rows(effect.frame(eye, forward)), first=getattr(effect, "first", False),
+                                                                   fogged=getattr(effect, "fogged", False)))
         return surfaces, particles
 
     def set_objects(self, view, path, rows, group=None):
@@ -313,7 +321,7 @@ class Effects:
         try:
             if surfaces:
                 program, u = _program(view, "level_effects", VERTEX, FRAGMENT, {},
-                                      ("uTex", "uHasTex", "uShares", "uFixed", "uKeep"))
+                                      ("uTex", "uHasTex", "uShares", "uFixed", "uKeep", *FOG_UNIFORMS))
                 for shown in surfaces:
                     self._surfaces(view, shown, program, u)
             if particles and self.sheet is not None:
@@ -366,6 +374,7 @@ class Effects:
         gl, sh = view._gl, view._shading
         sh.glUseProgram(program)
         sh.glUniform1i(u["uTex"], 0)
+        set_fog(view, u, frame.get("fogged", False))
         self._arrays(view, frame["positions"], frame["uvs"], frame["colours"])
         bound = state = None
         for key, register, clamp, keep, first, count in frame["runs"]:

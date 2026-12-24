@@ -12,6 +12,7 @@ import numpy as np
 
 from nwo.games.ps2 import effects, glows, particles, spawned
 from nwo.games.ps2.glows import ADDED, BLENDED, SPRITE_UVS, TICK, UP, columns, quads, rgba, sprites, unit
+from nwo.games.ps2.level import own_ships
 
 
 def turned(vectors, axis, angle):
@@ -488,16 +489,27 @@ def arcs(r):
     return {ARCS[r.number]: [Arcs(own, [r.picture(n) for n in (0xE, 0x10, 0xB)]) for own in found]} if found else {}
 
 
+# Where each level's program draws the glass of Ratchet's ship and of its likes.
+CANOPIES = {0: 0x2935B8, 1: 0x2A70A8, 2: 0x292D28, 3: 0x27FF00, 4: 0x2844B0, 5: 0x2BBD08, 6: 0x2A06B0, 7: 0x2BA260, 8: 0x29B940, 9: 0x2AFF08,
+            10: 0x2840B8, 11: 0x2B64B0, 12: 0x2A9E40, 13: 0x29D9C8, 14: 0x299960, 15: 0x281500, 16: 0x28C490, 17: 0x28B818, 18: 0x293160}
+
+
 def glass(r):
-    """l07/mobys/purple_ship.c, class 529: the glass of the three ships in Umbris, which the game draws within 8 units of Ratchet."""
-    things = r.objects(529) if r.number == 7 else []
-    if not things:
+    """The glass over the cockpits. The executable keeps the meshes of four: of Veldin's ship, class 530, and of Ratchet's three
+    that follow it. l07/mobys/purple_ship.c, class 529, has the last one's too: three ships in Umbris."""
+    if r.number not in CANOPIES:
         return {}
-    word = lambda at: r.words(at + 12, 'I')[0]                       # the fourth of the executable's meshes
-    count, faces = word(0x1605F0), word(0x160600)
-    mesh = (r.vectors(word(0x160620), count), r.vectors(word(0x160610), count), r.pairs(word(0x160630), faces), None, None, None)
-    frames = [spawned.Joints(r, [thing], 0).frames(0.0)[0] for thing in things]
-    return {0x2BA260: [glows.Glass(mesh, frames, r.picture(0x15), BLENDED, rgba(word(0x1605E0)))]}
+    word = lambda at, kind: r.words(at + kind * 4, 'I')[0]
+    ships = [(3, thing, None) for thing in r.objects(529)] if r.number == 7 else []
+    if r.only is None or r.only(-1):
+        blobs = spawned.shared(r.level, 'own ships', lambda: {number: blob for number, blob, _pictures in own_ships(r.level.disc)})
+        ships += [(group.number - 530, dict(number=group.number, **group.stands), blobs[group.number]) for group in spawned.ship(r)]
+    parts = []
+    for kind, thing, blob in ships:
+        count, faces = word(0x1605F0, kind), word(0x160600, kind)
+        mesh = (r.vectors(word(0x160620, kind), count), r.vectors(word(0x160610, kind), count), r.pairs(word(0x160630, kind), faces), None, None, None)
+        parts.append(glows.Glass(mesh, [spawned.Joints(r, [thing], 0, blob).frames(0.0)[0]], r.picture(0x15), BLENDED, rgba(word(0x1605E0, kind))))
+    return {CANOPIES[r.number]: parts} if parts else {}
 
 
 def fans(level, r=None):
@@ -544,4 +556,32 @@ def scanners(r):
     return {0x2AEE28: [part], 0x2AE260: []}
 
 
-MAKERS = (orbs, flashers, gates, fences, links, chain, rings, arcs, glass, swept, scanners)
+class Antennas(glows.Part):
+    """shared/enemies/sentrybot.c, class 44: the glow at the ends of a Sentry-bot's three antennas, in the colour that pulses while
+    nothing alarms it."""
+
+    owners, PULSE, SIZE, AHEAD = (44,), 170, 0.2, 0.08
+
+    def __init__(self, level, rows, texture):
+        self.level, self.rows, self.texture, self.points = level, rows, texture, None
+
+    def batches(self, eye, _forward):
+        if self.points is None:
+            self.points = spawned.Moving(self.level, 44, self.rows, (4, 5, 6))
+        places = self.points(self.clock).reshape(-1, 3)
+        places = places[np.isfinite(places).all(1)]
+        pulse = math.sin(self.clock / TICK % self.PULSE / self.PULSE * 2 * math.pi - math.pi)
+        colour = np.array([50 + 20 * pulse, 180 + 70 * pulse, 20 + 10 * pulse, 0x30], np.uint8)
+        yield glows.sprites(places, eye, self.SIZE, colour, self.texture, self.AHEAD)
+
+
+# draw_sentrybot_effect_quads of the levels with Sentry-bots.
+ANTENNAS = {15: 0x29ABA8, 17: 0x2A2AA8}
+
+
+def antennas(r):
+    rows = [i for i, thing in enumerate(r.placed) if thing['number'] == 44 and (r.only is None or r.only(i))]
+    return {ANTENNAS[r.number]: [Antennas(r.level, rows, r.picture(0xB))]} if rows and r.number in ANTENNAS else {}
+
+
+MAKERS = (antennas, orbs, flashers, gates, fences, links, chain, rings, arcs, glass, swept, scanners)

@@ -249,6 +249,7 @@ The console's alpha test counts an object's own alpha, so a fading object writes
 - **Pool water** (Novalis, Rilgar, Umbris, Pokitaru, Hoven and Oltanis Orbit): tiles of 16 x 16 cells whose heights follow a wave equation, stirred by random drops, with a scrolling surface and a reflection picture placed by the view. The game shows a tile only near the camera; here all are shown. The pools of Umbris stand at the height they go to when the level starts, and those of Oltanis Orbit rise and sink. Umbris' water is shown although its objects are switched off when the level starts. Rilgar's flood is not: it is absent until the flood begins.
 - **Running water** (Novalis: the river and streams of classes 676, 678, 761 and 1225): strips with two textures that move and sway, some with a swell.
 - **Falls** (Batalia, Pokitaru and Hoven): strips that up to three moving textures pass over. Two of the passes fade with the camera's distance, as in the game. In Pokitaru and Hoven the game leaves some falls out unless the camera is high enough or inside a volume; here they always show.
+- **Fog on water:** falls, frozen lakes and oceans get the level's fog, because the packet that the game draws them with has it on (`fogged` in `effects.py`). It is what makes Pokitaru's far falls blue.
 - **Seas and lava** (Aridia, Kerwan's haze, Rilgar, Umbris, Batalia, Gaspar and Oltanis): grids of blocks with stored vertex colours. Their texture turns into the next of a row of up to 64, and they fade to a colour of their own with depth. Gaspar also has lava falls, and ten pieces of lava in a hole of its grid. The game gives those one colour and a smaller texture, which shows as a straight edge; here they go on with the grid's (`liquids._continued`). The program mixes the two textures itself and takes their palettes in stored order; the viewer draws one over the other with alphas that come to the same. The game leaves out blocks past 400 units and, in Aridia, parts of the swamp by where the camera is; here all are shown. Rilgar's and Umbris' seas vanish from inside the same boxes as in the game.
 - **Frozen lakes** (Hoven and Oltanis): strips with their own picture and, half through, one that mirrors the surroundings, placed by the view (`effects.Ice`). Hoven's program draws them only while Ratchet is near; here they always show.
 - **Hoven's reservoirs** (class 384): they stand full, as they do until a switch empties them. Each starts at a random point of its glow, as in the game.
@@ -264,12 +265,12 @@ Pools and rain were checked against the game's code in the emulator. The setting
 
 **What objects draw** (`glows.py`, with `Reader` for the tables). Vertices, texture places, colours and blending were compared with what the game's draw callbacks make from the same tick and camera; they are equal apart from the state of clocks and random numbers. The recording leaves the same functions out (`glows.drawn`).
 
-- **Reflections and glass**: mirrors, panes, the glass of the gadgebots' containers and of Ratchet's ship in Veldin.
-- **Barriers and beams**: the beam gates of Nebula G34, the fence of Drek's ship, the fleet's lasers, which stop at the first wall, the beams of Oltanis that strike in bursts, and the backdrop behind the fleet.
+- **Reflections and glass**: mirrors, panes, the glass of the gadgebots' containers, and the cockpit of Ratchet's ship in every level where it stands (`nearby.glass`).
+- **Barriers and beams**: the beam gates of Nebula G34, the fence of Drek's ship, the fleet's lasers, which stop at the first wall and have lights running along them, the beams of Oltanis that strike in bursts, and the backdrop behind the fleet.
 - **Moving light**: vents, conveyor belts, light bands between posts, energy ripples.
 - **Lamps and fires**: breakable and swinging lamps, flames and their beds, Batalia's screens of fire, lightning.
 - **Rilgar's ships** (79): the three glows of each, which go from red to green and back, and the three bands behind it, where a function tells where the ships are. The places follow the running level.
-- **Vendors and nanotech**: a vendor's four lights with the ring that opens above it, the balls in the nanotech crates, and the light over the locks that Gadgetbots open (1302, in Nebula G34 and Orxon). The last shows wherever the camera is within 32 units and closes beyond 36. The number of bots that a lock wants hangs in its light while Clank is played, so in Orxon, which starts with him, and not in Nebula G34 (`particles.Numbers`).
+- **Vendors and nanotech**: a vendor's four lights with the ring that opens above it, the balls in the nanotech crates with the eight lights that circle each and their trails (`particles.Orbits`), and the light over the locks that Gadgetbots open (1302, in Nebula G34 and Orxon). The last shows wherever the camera is within 32 units and closes beyond 36. The number of bots that a lock wants hangs in its light while Clank is played, so in Orxon, which starts with him, and not in Nebula G34 (`particles.Numbers`).
 - **What a level shows only near the camera** (`nearby.py`). The game makes these when the camera or Ratchet is near, or only while it draws the object. A level run from its start does neither, so its recording has none of them:
   - the pulsing glow of the red lamps (1060) in Veldin, Aridia, Rilgar and the Veldin finale;
   - the lights that flash once a second on the ships of Aridia and Gaspar (1212 and 1213), where a function tells where the ships are;
@@ -278,6 +279,7 @@ Pools and rain were checked against the game's code in the emulator. The setting
   - the turning rings in the grind rail barriers of Kalebo III (1443) and the Veldin finale (1890);
   - the arc over the electric water (655) of Quartu and Veldin Orbit, from within the object's box; its light and the sparks at its ends are at the same place;
   - the glass of the three ships in Umbris (529);
+  - the glow at the ends of a sentry-bot's antennas (44). Its colour, like that of a mine (643), is the middle of the pulse that the code gives it;
   - the fans of light under water in Veldin Orbit (669) with the sparks along their edges.
   - The search lights of Oltanis' interceptors (class 8, `l14/mobys/blarg_heavy_interceptor.c`): a cone from the lamp to the point the ship follows, a glow at the lamp and one on the ground.
 
@@ -289,6 +291,7 @@ Pools and rain were checked against the game's code in the emulator. The setting
 - **Balls on wires** of Orxon (class 1090): what the sparks of class 947 leave behind. `spawned.Wire` tells from the time alone where a spark and its balls are, so the light of `lights.py`, the balls and the glows around them in `particles.py` go together.
 - **At Aridia's pod**: its two rails (1057, 1058), out above and below it. How far they are turned is measured.
 - **Turning**: energy spheres.
+- **Gunners and wheels**: the gunner (36) in each of Gemlik's turrets (29), and the wheels (872, 873) of Rilgar's tanks (625), which go with them.
 - **Batalia's warships** (placed 444, 463 and two of 462): they fly closed paths from the start, with their turrets, engines and other parts. The hulls are drawn here instead of with the other placed objects (`spawned.replaced`). The rockets they fire at random are left out. The cannon (440) stands with its two guns and their mount.
 - **Poison vessels** of Quartu (1257, dropped by the placed 1394): one falls on each of two belts every 3.5 seconds, rides to the gap before the next belt, stands there and bursts when the next one reaches it: glowing balls (112), a flash of light, fire and embers, and a piece of debris (122) that flies past a camera within 14 units.
 - **Path movers** of Kerwan (class 898, launched by the placed 899): rows along paths.
