@@ -539,6 +539,42 @@ def sized(scale):
     return lambda room, o: put(o, scale=scale)
 
 
+CRATES = (500, 501, 502, 505, 511)
+DROP = 3.5             # the furthest fall in the running levels is 3.1; what is higher stands on another object
+
+
+def crate(room, o):
+    """shared/pickups/crate.c: settled on the ground, or on the crate of its group that is under its middle, as the level's start does."""
+    if 'crates' not in room.kept:
+        room.kept['crates'] = _settled_crates(room)
+    place = room.kept['crates'].get(o['index'])
+    return None if place is None else Still(place, tuple(o['rotation']), o['scale'])
+
+
+def _settled_crates(room):
+    """{index: place} of the crates that do not stay where the level has them, from the lowest up."""
+    crates = sorted((o for o in room.objects if o['number'] in CRATES), key=lambda o: o['position'][2])
+    at = {o['index']: tuple(o['position']) for o in crates}
+    for o in crates:
+        x, y, z = o['position']
+        best, under = room.ground((x, y, z)), None
+        for other in crates:
+            if other is o or max(abs(other['position'][0] - x), abs(other['position'][1] - y)) > 0.75:
+                continue
+            ox, oy, oz = at[other['index']]
+            turn = other['rotation'][2]
+            across, along = (x - ox) * math.cos(turn) + (y - oy) * math.sin(turn), (y - oy) * math.cos(turn) - (x - ox) * math.sin(turn)
+            if max(abs(across), abs(along)) <= 0.5 and best < oz + 1 <= z + 0.5:
+                best, under = oz + 1, other
+        if under is not None:
+            if o['group'] == under['group'] and o['group'] not in (-1, 255):
+                ox, oy, oz = at[under['index']]
+                at[o['index']] = ox, oy, oz + 1
+        elif best and z - best < DROP:
+            at[o['index']] = x, y, best
+    return {o['index']: at[o['index']] for o in crates if max(abs(a - b) for a, b in zip(at[o['index']], o['position'])) > 1e-3}
+
+
 def hitbox(_room, o):
     """l10/mobys/linked_moby_hitbox.c: as large as its own numbers say."""
     return put(o, scale=max(_numbers(o, '2f', 0)))
@@ -1404,7 +1440,7 @@ RULES = {
     13: sized(0.65),   # shared/pickups/bolt.c
     14: sized(0.7), 148: sized(2.0), 255: sized(2.0), 432: sized(1.0), 671: sized(1.5),   # measured in the running levels
     18: sized(0.667), 29: sized(1.5), 1248: sized(2.0), 1428: sized(1.0),   # magnetboots.c, blarg_turret.c, two_door_gate.c, codebot.c
-    794: hitbox,
+    794: hitbox, **dict.fromkeys(CRATES, crate),
 }
 _FAST = 4 * math.pi
 # {class: ((joint, axis, radians a second), ...)}: joints that the class's code turns, over its sequence, by the numbers it gives

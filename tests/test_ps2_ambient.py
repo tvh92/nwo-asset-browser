@@ -193,6 +193,15 @@ class DiscTests(unittest.TestCase):
             for wanted, scales in sizes.items():
                 self.assertEqual({found[i].scale for i, o in enumerate(objects) if o['number'] == wanted}, scales, (number, wanted))
 
+    def test_crates_settle_as_in_the_running_levels(self):
+        for number, places in {4: {}, 16: {720: 78.22, 729: 79.22, 747: 78.16}}.items():
+            room = ambient.Room(level.Level(self.disc, number))
+            crates = {o['index']: o for o in room.objects if o['number'] in ambient.CRATES}
+            settled = {i: ambient.crate(room, o) for i, o in crates.items()}
+            self.assertTrue(any(settled.values()))
+            for i, z in places.items():
+                self.assertAlmostEqual(settled[i].position[2], z, delta=0.05)
+
     def test_planet_buster_brings_its_parts(self):
         source = level.Level(self.disc, 12)
         found, _notes = ambient.movements(source)

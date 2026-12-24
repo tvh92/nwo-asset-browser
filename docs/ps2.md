@@ -136,7 +136,7 @@ The sky is up to eight shells around the camera, drawn one over the other. `sky.
 A level opens without its entities; a tick in the zone list brings them back. Which class is what is in `nwo/games/ps2/data/<game>.kinds`, a line for each character or crate with where that is known from. The discs make no such difference, so the rule is this browser's own:
 
 - **Characters**: Ratchet, Clank, the people and robots he meets, and whatever attacks him: enemies, their craft, guns and mines.
-- **Crates**: crates, and what lies about to be picked up: bolts, ammo, nanotech, gadgets, weapons.
+- **Crates**: crates, and what lies about to be picked up: bolts, ammo, nanotech, gadgets, weapons. In Ratchet & Clank they stand where the level's start lets them fall: on the ground, or on the crate of their group below (`ambient.crate`). One that would fall more than 3.5 units stays where the level has it, because it stands on another object.
 - **Mobys**: everything else. Animals that only decorate, traffic, an arena's audience and the empty turrets and vehicles of multiplayer maps count as part of the level, and so does every class that is not clear.
 
 ### Hidden at the start
