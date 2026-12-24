@@ -79,10 +79,10 @@ def waiting_shark(_room, o):
 
 
 def closed_stop(room, o):
-    """shared/vehicles/taxi_path.c, l16/mobys/taxi.c: a taxi at a stop that opens later."""
-    stops = [box for box in struct.unpack_from('<5i' if o['number'] == 998 else '<3i', o['settings'], 0x80)]
+    """l16/mobys/taxi.c: a taxi at a stop that opens later."""
+    stops = struct.unpack_from('<3i', o['settings'], 0x80)
     at = [i for i, box in enumerate(stops) if box >= 0 and np.linalg.norm(room.box(box)[0][3, :3] - o['position']) < 1]
-    return bool(at) and (at[-1] == 2 if o['number'] == 998 else at[-1] != 2)
+    return bool(at) and at[-1] != 2
 
 
 def dormant(_room, o):
@@ -111,11 +111,9 @@ RULES = {
     666: until_inside(0x170), 688: until_inside(0x170),          # l01/mobys/stationary_ship.c, bomber_jet.c
     1012: always, 816: always,                                   # l03/mobys/rail_lift.c, taxi.c
     1139: always,                                                # shared/props/hoverboard_ring.c
-    998: closed_stop, 1410: closed_stop,
-    424: names(0x80),                                            # l08/mobys/shuttle.c
+    1410: closed_stop,
     726: until_inside(0xCC), 1141: until_inside(0xCC),           # shared/props/novalis_elevator.c
     1319: set_to(0x88), 1843: set_to(0x88),                      # l11/ and l17/mobys/blarg_ship.c
-    318: names(8),                                               # l11/mobys/teleporter.c
     1135: lambda _room, o: _int(o, 0x38) == 0 or _int(o, 0x3C) != 0,   # shared/props/teleporter.c; the second: as ``second_time``
     304: second_time(0x40), **{number: second_time(0x40) for number in range(1456, 1466)},
     680: set_to(0x18),                                           # l13/mobys/controller_linked_gate.c

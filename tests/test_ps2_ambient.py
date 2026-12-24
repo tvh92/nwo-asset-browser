@@ -174,6 +174,17 @@ class DiscTests(unittest.TestCase):
         starts = sorted(ship.start for ship in ships)
         np.testing.assert_allclose(np.diff(starts), ships[0].seconds / 15)
 
+    def test_bridges_are_out_and_what_a_mission_opens_is_open(self):
+        for number, places in {                               # where the running levels have them once their missions are done
+                2: {600: (264.404, 253.431, 26.75), 615: (224.332, 185.498, 24.75), 618: (266.569, 254.681, 24.75)},
+                5: {1187: (288.1, 203.986, 94.079), 1190: (267.19, 204.415, 94.093)},
+                10: {576: (194.258, 170.52, 53.055), 754: (298, 222, 64)},
+                13: {412: (430.497, 457.305, 305.884), 147: (508.0, 406.7, 299.0)},   # and one of its bridges, which waits for a switch
+                14: {510: (214.009, 202.075, 44.74)}}.items():
+            found, _notes = ambient.movements(level.Level(self.disc, number))
+            for index, place in places.items():
+                np.testing.assert_allclose(found[index].position, place, atol=0.05, err_msg=f'level {number}, object {index}')
+
     def test_planet_buster_brings_its_parts(self):
         source = level.Level(self.disc, 12)
         found, _notes = ambient.movements(source)

@@ -161,17 +161,19 @@ Ratchet & Clank is sorted by the code of each class in Lombyte, the later games 
 Much that Ratchet & Clank places is somewhere else as soon as the level runs, or moves for ever: traffic, ships, taxis, fans, lifts, platforms, signs, birds. `ambient.py` writes out by hand what each class's code does without Ratchet (Lombyte, `src/overlays`; each rule names its file). `movements` gives a `Still` or a `Moves` for each placed object. The viewer plays a movement as a loop of keys, on the video card. **Animate** holds it.
 
 - **Places at the start:** objects that their code puts elsewhere, turns or sizes stand as the code leaves them: doors that are open, lifts at their waiting end, buttons, pieces of machines, things put on the ground.
+- **Missions are done, for what moves by them:** lifts, doors and shuttles that a mission sets going are where the game has them afterwards: Aridia's transport pod and the ship's doors there, the doors of Rilgar's, Umbris' and Orxon's missions, Oltanis Orbit's hangar, Oltanis' folding column, the platform of Hoven that waits for an object, and Batalia's shuttle, one taxi of Rilgar and three teleporters of Pokitaru, which the game shows only then. What the missions blow up or take away stays: Nebula G34's warship, for one, bobs whole.
+- **Every bridge is out**, also those that a player cranks or switches out: Novalis', Eudora's two, Rilgar's, Nebula G34's drawbridge, the one of Umbris and Oltanis Orbit's four halves.
 - **Paths:** most ships fly a smooth curve through a path's points, by the same code (`shared/vehicles/gunship.c`). They start at the point nearest to where they are placed and go round for ever. A lap is taken whole, so the first stretch, which skips a point in the game, passes that point here. Ships that fly once and are gone, such as Novalis' carrier, do so again and again.
 - **Swings:** bobbing and rocking follow the code's rates. Those of one object seldom come round together, so each is changed a little, mostly by under half a percent, to close the loop.
 - **Joints:** `TURNS` lists joints that code turns on top of the sequence: the blades of Eudora's plows, the propellers of Pokitaru's boats, the vendor's sign. The code names a joint by one of the class's lists of joints, whose last one turns (`moby.listed_joint`).
 - **Trails:** `ambient.where` tells `particles.py`, `spawned.py` and `attacks.py` where the ships of a class are, so that smoke, sparks, haze, rings and bombs leave from the ships that are drawn.
 
-The places were compared with all 19 levels running in the emulator. Where nothing is random or left to the camera they agree to a few hundredths of a unit. What differs from the game, or is assumed:
+The places were compared with all 19 levels running in the emulator, at their start and with every mission marked as done. Where nothing is random or left to the camera they agree to a few hundredths of a unit. What differs from the game, or is assumed:
 
 - Random starts, offsets and speeds are within the game's ranges, but the same every time a level is opened.
 - The game keeps many ships level while the camera does not see them, slows and shrinks Novalis' jets with their distance, lets part of Kerwan's traffic wait, and moves some objects only near the camera. Here all fly at full speed and size, and lean as ships in view do. Novalis' jets are drawn up to a height of 150, in the middle of their fade.
 - The traffic around Kalebo III has one speed, the middle of the game's range. In the game each ship has its own and trades it with the one ahead.
-- What waits for Ratchet waits: lifts, taxis, doors, cranks, and shuttles stand where they do before he comes. In the running levels some lifts of Kerwan, Gaspar and Orxon moved because he stood near; these stay as placed.
+- What waits for Ratchet waits: lifts, taxis, doors, cranks, and shuttles that no mission moves stand where they do before he comes. In the running levels some lifts of Kerwan, Gaspar and Orxon moved because he stood near; these stay as placed.
 - Hoven's Planet Buster bobs by 0.14 units, measured in the running level: its code asks for 0.7 and a spring holds most of it back. The distances between the cars of Kerwan's train are measured too.
 - That the rings of Eudora's floating platforms turn about their own upright axis is inferred. Three of that level's bolt cranks spin in the emulator, for which its code gives no reason, so they stand still here.
 - The swinging Versa-targets (803), which turn to Ratchet, stand as placed. So do Orxon's gates, which open by what the player has done, and one of Drek's fleet's doors.
@@ -203,7 +205,7 @@ A class's metal layer is drawn over its body under **Game vertex light**, as Ope
 
 Bangles stay off on a class with a body. Going Commando and Up Your Arsenal keep the shown ones in a word of the moby that starts at zero, which means the body alone; pieces of a broken crate are objects of their own that show one bangle. Deadlocked's word is not identified, so its default is assumed to be the same. Ratchet & Clank places no class with bangles.
 
-Not drawn: the glow colour that makes some packets of a class unlit (lamps, eyes).
+**Glowing parts** (lamps, eyes): a class's header names the first packet that glows (byte 0x0A) and its colour (0x40). From there on the body has that colour whatever the light. Read for Ratchet & Clank only; the later games' are lit like the rest. Colours that a class's code changes while the level runs, such as a pulse, stay as the file has them.
 
 ### What a running level makes
 
@@ -224,7 +226,7 @@ The console's alpha test counts an object's own alpha, so a fading object writes
 - **Pool water** (Novalis, Rilgar, Umbris, Pokitaru, Hoven and Oltanis Orbit): tiles of 16 x 16 cells whose heights follow a wave equation, stirred by random drops, with a scrolling surface and a reflection picture placed by the view. The game shows a tile only near the camera; here all are shown. The pools of Umbris stand at the height they go to when the level starts, and those of Oltanis Orbit rise and sink. Umbris' water is shown although its objects are switched off when the level starts. Rilgar's flood is not: it is absent until the flood begins.
 - **Running water** (Novalis: the river and streams of classes 676, 678, 761 and 1225): strips with two textures that move and sway, some with a swell.
 - **Falls** (Batalia, Pokitaru and Hoven): strips that up to three moving textures pass over. Two of the passes fade with the camera's distance, as in the game. In Pokitaru and Hoven the game leaves some falls out unless the camera is high enough or inside a volume; here they always show.
-- **Seas and lava** (Aridia, Kerwan's haze, Rilgar, Umbris, Batalia, Gaspar and Oltanis): grids of blocks with stored vertex colours. Their texture turns into the next of a row of up to 64, and they fade to a colour of their own with depth. Gaspar also has lava falls. The program mixes the two textures itself and takes their palettes in stored order; the viewer draws one over the other with alphas that come to the same. The game leaves out blocks past 400 units and, in Aridia, parts of the swamp by where the camera is; here all are shown. Rilgar's and Umbris' seas vanish from inside the same boxes as in the game.
+- **Seas and lava** (Aridia, Kerwan's haze, Rilgar, Umbris, Batalia, Gaspar and Oltanis): grids of blocks with stored vertex colours. Their texture turns into the next of a row of up to 64, and they fade to a colour of their own with depth. Gaspar also has lava falls, and ten pieces of lava in a hole of its grid. The game gives those one colour and a smaller texture, which shows as a straight edge; here they go on with the grid's (`liquids._continued`). The program mixes the two textures itself and takes their palettes in stored order; the viewer draws one over the other with alphas that come to the same. The game leaves out blocks past 400 units and, in Aridia, parts of the swamp by where the camera is; here all are shown. Rilgar's and Umbris' seas vanish from inside the same boxes as in the game.
 - **Hoven's reservoirs** (class 384): they stand full, as they do until a switch empties them. Each starts at a random point of its glow, as in the game.
 - **The oceans of Pokitaru and Kalebo III** (class 1111): a flat colour that reaches 600 units ahead of the camera and waves within 100 units around it, both of which follow the camera. From far above, its edge is visible.
 - **Puffs** (class 1425 of Quartu): six places give a small bubble about every other tick. The height set for them lies below the places, so they go within a fifth of a second, as in the running level.
@@ -256,10 +258,10 @@ Pools and rain were checked against the game's code in the emulator. The setting
 
 **What a level creates** (`spawned.py`). `Group.at` gives the places of the objects of one class at any time; `live_effects.Effects.refresh` asks for them each frame, all at one time. The recording's objects of those classes are not shown.
 
-- **Still**: the other parts of round doors, split doors, gates and drawbridges as they stand at the start, teleporter leaves, locks, the gadgebots' pads, turret stands.
+- **Still**: the other parts of round doors, split doors, gates as they stand at the start, the drawbridge of Nebula G34, unfolded, teleporter leaves, locks, the gadgebots' pads, turret stands.
 - **Rings behind ships** of Kerwan (class 235, thrown by the traffic of classes 75 and 119): they follow the ships of `ambient.py`. The colour changes in four steps, the game's every tick.
 - **Balls on wires** of Orxon (class 1090): what the sparks of class 947 leave behind. `spawned.Wire` tells from the time alone where a spark and its balls are, so the light of `lights.py`, the balls and the glows around them in `particles.py` go together.
-- **Under Aridia's pod**: its two rails (1057, 1058), drawn in below ground as they are while it waits.
+- **At Aridia's pod**: its two rails (1057, 1058), out above and below it. How far they are turned is measured.
 - **Turning**: energy spheres.
 - **Batalia's warships** (placed 444, 463 and two of 462): they fly closed paths from the start, with their turrets, engines and other parts. The hulls are drawn here instead of with the other placed objects (`spawned.replaced`). The rockets they fire at random are left out. The cannon (440) stands with its two guns and their mount.
 - **Poison vessels** of Quartu (1257, dropped by the placed 1394): one falls on each of two belts every 3.5 seconds, rides to the gap before the next belt, stands there and bursts when the next one reaches it: glowing balls (112), a flash of light, fire and embers, and a piece of debris (122) that flies past a camera within 14 units.
@@ -281,7 +283,7 @@ Inferred: an object that takes Ratchet's light and colour in the game takes its 
 
 `particles.py` gives particles off without a loop, from the objects in the gameplay file and the numbers in the level's program:
 
-- **Smoke and fire:** Veldin's fires (class 760, the smoke only), the embers and smoke of Batalia's screens of fire (671, whose sheets `glows.py` draws), Orxon's flames that blow by turns (702), the fire of the asteroids that strike something on Gaspar (263 to 266) and of Quartu's bursting vessels (1257), Aridia's vents (1479), the exhaust of the platform of Hoven that waits (240), the smoke columns of Batalia and Orxon (648) and Nebula G34's gas (911).
+- **Smoke and fire:** Veldin's fires (class 760, the smoke only), the embers and smoke of Batalia's screens of fire (671, whose sheets `glows.py` draws), Orxon's flames that blow by turns (702), the fire of the asteroids that strike something on Gaspar (263 to 266) and of Quartu's bursting vessels (1257), Aridia's vents (1479), the smoke columns of Batalia and Orxon (648) and Nebula G34's gas (911).
 - **Sparks:** Nebula G34's broken cables (1512), and Oltanis' beams (1224) and the lightning (684) where it meets the ground, of the same arc as `glows.Lightning`. `glows.Strikes` tells when and where a beam strikes, from its number and the time alone, so the beam and its sparks are of the same strike.
 - **Ships' trails:** the smoke of Novalis' jets (660 with 27), the sparks of the ships over Batalia (438), Aridia, Gaspar (1212 and 1213) and Orxon (1973), the smoke of Kerwan's traffic (115 to 118, 120 and 132), and the haze behind the traffic of Kalebo III (1667, 1669 and 1671; 1668 and 1670 leave none). `made` takes a function for each class that tells where its ships are at a tick. `ambient.where` gives it. Without it they trail nothing, and the recording leaves them out as well.
 - **Water and weather:** the foam below Batalia's falls (1641), what drips from Pokitaru's tankers (1524: its sparks, splashes, rings and bubbles), Orxon's bubbles (1544) and drops (1240), and Hoven's snow (1400).
@@ -300,7 +302,6 @@ What is not the game's, or is missing:
 - The flashes over electric water never pause: the length of the pause is nought in the program, and the first wait of 200 ticks is left out. They show from inside the object's volume, as in the game, but for the camera instead of Ratchet.
 - Of `nearby.py` the distances at which the game stops are left out, and the camera stands for Ratchet. The rain curtains, the arc and the fans keep their limits. The game shows the fans only while Ratchet swims; here they show while the camera is in the water's boxes. The beams of Hoven's doors go out in the game once a linked object reaches one of its states, which is not followed.
 - Orxon's flames stop at the walls of the collision grid, as in the game, but go through placed objects, which the game's stop at.
-- Of Hoven's platforms (240) only the one that waits for another object gives something off, as in the game. The others do so in no state they reach without Ratchet.
 - The rays stay at the place in the gameplay file. The game lifts and rocks some of these objects.
 - The drops of Pokitaru's splashes meet the sea at one height, and all of those that look for it end there. In the game about a quarter went through, and the height moves by 0.2 unit.
 - What only a fight, Ratchet or a switch starts is left out.
@@ -313,7 +314,7 @@ How it differs from play:
 - Ratchet stands at the level's start and nobody touches the controller. Every object is awake at once, however far away, up to what the game's update list holds; so enemies fight, and emitters run, that would wait for Ratchet.
 - Recorded effects that depend on the camera or appear only near Ratchet are drawn for the start. What the code draws in screen space is left out, and so are Ratchet's wrench, Clank and his packs.
 - Created objects are shown in the first frame of their first clip, with the light of the moment they appear, also those that turn; the lava's spray has that of its first pose. Only the butterflies and the lava's spray play theirs.
-- Point lights are added per vertex to everything, as the game does for terrain. Its ties, shrubs and mobys take one merged light an object. The point lights stored in the level files are not drawn: the game only tints Ratchet with them.
+- Point lights are added per vertex to terrain, and as one light an object to ties, shrubs and mobys, merged from those that reach the middle of its class's sphere, as the game does. The point lights stored in the level files are not drawn: the game only tints Ratchet with them.
 - Recorded steady surfaces run on over the loop's seam; particles and objects jump there.
 
 ## Limits

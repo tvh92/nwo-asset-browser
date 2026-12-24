@@ -281,6 +281,18 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(shown.compute(view), ([], []))
 
 
+class LavaTests(unittest.TestCase):
+    def test_a_piece_beside_the_grid_goes_on_with_its_texture_and_colours(self):
+        from nwo.games.ps2 import effects
+        row, column = np.divmod(np.arange(64), 8)
+        order = effects.strips([64])
+        grid = np.column_stack([column * 15.0, row * 15.0, np.full(64, 25.0)])[order]
+        lava = dict(vertices=grid, uvs=[grid[:, :2] / 17.5 - 3], colours=np.tile(np.array([[118, 70, 68, 0]], np.uint8), (len(grid), 1)))
+        made = liquids._continued(lava, np.array([[105.0, 0, 25], [120, 30, 25]]))
+        np.testing.assert_allclose(made['uvs'], [[3, -3], [120 / 17.5 - 3, 30 / 17.5 - 3]])
+        self.assertEqual(made['colours'].tolist(), [[118, 70, 68, 0]] * 2)
+
+
 class DiscTests(unittest.TestCase):
     def level(self, number):
         if not Path(ISO or '\0').is_file():

@@ -1419,29 +1419,6 @@ class Smoke(Emitter):
         p.f[:, 12:14], p.f[:, 14] = r.uniform(-0.25, 0.25, (count, 2)) * TICK, rise * TICK
 
 
-class Exhausts(Emitter):
-    """l12/mobys/platform.c, class 240: a flame and a puff of smoke a tick from the two nozzles of a platform that waits for another
-    object. The others give nothing off on their way: only the one that waits does in the state the level starts in."""
-
-    reach = 320.0
-
-    def __init__(self, things, nozzle):
-        super().__init__([t['position'] for t in things], [t['rotation'] for t in things])
-        self.nozzles = np.array([nozzle, nozzle * (1, -1, 1)])
-
-    def tick(self, e, on):
-        r, count = e.random, len(on)
-        both = lambda values: np.repeat(values, 2, 0)
-        ways = lambda fast, wide: both(np.einsum('nk,nkj->nj', np.stack([-r.uniform(0, fast, count), *r.uniform(-wide, wide, (2, count))], -1),
-                                                 self.axes[on]) * TICK)
-        spots = (self.places[on, None] + self.nozzles @ self.axes[on]).reshape(-1, 3)
-        flares(e, spots, ways(5, 2), 0x4F007FFF, 0x1FFFFFFF, r.integers(8, 18, count * 2), 1)
-        p = e.make(23, count * 2, colour=0x20404040, life=10, size=30000.0, position=spots + r.uniform(-0.05, 0.05, spots.shape),
-                   far=224, blend=ADDED)
-        p.w[:, 8], p.f[:, 11], p.f[:, 12:15] = 0x404040, r.uniform(1.01, 1.03, count * 2), ways(1, 1)
-        p.h[:, 20] = 6 * np.where(r.integers(0, 2, count * 2), 1, -1)
-
-
 class Torches(Emitter):
     """l10/mobys/timed_effect_emitter.c, class 702: flames that blow for a time and rest for a time."""
 
@@ -2162,11 +2139,6 @@ def beams(r, _things):
     return [Beams(glows.strikes(r.program, r.gameplay), words(0x162108, '2I'), words(0x162114, 'f')[0], words(0x16211C, '2i'))]
 
 
-def platforms(r, things):
-    waiting_ = [t for t in things if struct.unpack_from('<i', t['settings'], 0xFC)[0] >= 0]
-    return [Exhausts(waiting_, np.array(r.program.words(0x161920, '3f')))] if waiting_ else []
-
-
 def bursts(r, _things):
     return [Bursts(vessels) for vessels in spawned.vessels(glows.Reader(r.level, None))]
 
@@ -2213,7 +2185,7 @@ GIVERS = {0: {760: smoke}, 1: {751: pooling}, 2: {1479: vents}, 6: {1512: cables
           8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)], 435: rockets},
           9: {265: impacts},
           10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda r, t: [Torches(t, r.collision())], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners), 1302: lambda _r, t: [Numbers([x for x in t if struct.unpack_from('<i', x['settings'])[0] != -1])]},
-          11: {1264: drippings}, 12: {240: platforms}, 13: {170: towers}, 14: {1224: beams, 684: crackles}, 15: {1394: bursts, 655: shocking}, 17: {655: shocking, 669: sweeping},
+          11: {1264: drippings}, 13: {170: towers}, 14: {1224: beams, 684: crackles}, 15: {1394: bursts, 655: shocking}, 17: {655: shocking, 669: sweeping},
           16: {439: boards}}
 
 

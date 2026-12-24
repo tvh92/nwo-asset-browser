@@ -1164,19 +1164,15 @@ def wheels(r):
 
 
 def drawbridge(r):
-    """l06/mobys/drawbridge.c: its rows of plates, drawn in. The twenty rails of each side stand in one place, so one is given."""
-    def rails(thing):
-        base = own(thing)
-        return [np.vstack([base[:3], base[3] + np.array([-0.49, side, 0.0]) @ base[:3]]) for side in (2.0, -2.0)]
-
-    def plates(thing):
-        base, found = own(thing), []
-        for k in range(10):
-            least = -0.6 + (4 - k) * 0.25
-            for side, along in ((2.0, max(-2.0 * k, least)), (-2.0, max(-2.0 * k - 1.0, least))):
-                found.append(np.vstack([base[:3], base[3] + np.array([-0.49 + along, side, 0.0]) @ base[:3]]))
-        return found
-    return still(1029, r.objects(1028), rails) + still(1030, r.objects(1028), plates)
+    """l06/mobys/drawbridge.c: its two rows of rails and the plates between them, all out and unfolded."""
+    def row(turn, along):
+        def place(thing):
+            base, (x, y, z) = own(thing), thing['rotation']
+            return [matrix(base[3] + np.array([ahead - 0.49, side, 0.0]) @ base[:3], (x - math.copysign(math.pi / 2, side), y + turn, z))
+                    for side in (2.0, -2.0) for ahead in along(side)]
+        return place
+    return (still(1029, r.objects(1028), row(0.0, lambda _side: range(20, 0, -1)))
+            + still(1030, r.objects(1028), row(-math.pi / 2, lambda side: range(20 if side > 0 else 19, 0, -2))))
 
 
 def spheres(r):
@@ -1247,8 +1243,9 @@ def gates(r):
 
 
 def bars(r):
-    """l11/mobys/pokitaru_paired_rotation.c: the mirrored half, until the two turn."""
-    return still(65, r.objects(65) if r.number == 11 else [], lambda thing: own(thing) * np.array([*MIRROR, 1.0])[:, None])
+    """l11/mobys/pokitaru_paired_rotation.c: the mirrored half, turned out of the way like the other (``ambient.turned_bar``)."""
+    place = lambda thing: matrix(thing['position'], np.subtract(thing['rotation'], (0, 0, 0.20769417)), mirrored=True)
+    return still(65, r.objects(65) if r.number == 11 else [], place)
 
 
 def shields(r):
@@ -1266,8 +1263,7 @@ def column(r):
     """l14/mobys/unfolding_column.c: its hinge."""
     def place(thing):
         found = own(thing)
-        found[3] += found[0] * 0.48
-        return found
+        return matrix(found[3] + found[0] * 0.48, np.add(thing['rotation'], (0, 3.176, 0)))   # swung down, seen in the running game
     return [Group(1396, group.matrices) for group in still(1396, r.objects(1395) if r.number == 14 else [], place)]
 
 
@@ -1324,15 +1320,16 @@ def movers(r):
 
 
 def rails(r):
-    """l02/mobys/transport_pod.c: the pod's two rails, drawn in below the stop where it waits."""
+    """l02/mobys/transport_pod.c: the pod's two rails, out above and below it."""
     if r.number != 2:
         return []
-    turn = math.radians(float(r.array(0x161C3C, '<f4', 1)[0]))        # a rail turns as it rises
 
-    def place(thing):
-        stop = r.boxes([struct.unpack_from('<i', thing['settings'], 0x64)[0]])[0][3]
-        return matrix(stop - (0, 0, 6.0 + 1.0), (0, 0, thing['rotation'][2] - turn))
-    return still(1057, r.objects(713), place) + still(1058, r.objects(713), place)
+    def place(up, turn):
+        def one(thing):
+            above, below = r.boxes(struct.unpack_from('<2i', thing['settings'], 0x60))
+            return matrix((*below[3][:2], above[3][2] + up), (0, 0, thing['rotation'][2] + turn))
+        return one
+    return still(1057, r.objects(713), place(2.0, -1.955)) + still(1058, r.objects(713), place(-4.0, -2.374))   # turns: seen in the running game
 
 
 def vessels(r):

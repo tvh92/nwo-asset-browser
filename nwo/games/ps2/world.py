@@ -352,10 +352,10 @@ def moby_select(word):
     return word & 0xF | (word >> 8 & 0xF) << 4 | (word >> 16 & 0xFF) << 8
 
 
-def lit_moby(normals, columns, select, colour, sets, metal=None):
+def lit_moby(normals, columns, select, colour, sets, metal=None, glow=None):
     """(V, 4) vertex colour bytes of a moby whose posed ``normals`` (V, 3) are unit vectors in the games' axes. ``metal``:
     a mask of its metal layer's vertices, which start from a fixed grey, take a quarter of each light and none from behind,
-    and keep a sum's low byte."""
+    and keep a sum's low byte. ``glow``: (a mask, the colour) of what no light falls on (``moby.parts``)."""
     axes = columns[:3, :3] / np.maximum(np.linalg.norm(columns[:3, :3], axis=1, keepdims=True), 1e-12)
     out = np.full((len(normals), 4), 0x80, np.uint8)
     out[:, :3] = lit(sets, select, normals @ axes, np.broadcast_to(np.asarray(colour, np.float64), (len(normals), 3)))
@@ -366,6 +366,8 @@ def lit_moby(normals, columns, select, colour, sets, metal=None):
             facing = np.maximum(-(normals[metal] @ axes @ along[:3]), 0)
             shine += np.floor(32.0 * facing[:, None] * light[:3]).astype(np.int64)
         out[metal, :3] = shine & 0xFF
+    if glow is not None:
+        out[glow[0], :3] = glow[1]
     return out
 
 

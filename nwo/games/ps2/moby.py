@@ -26,6 +26,7 @@ NO_STORE = 0xF4
 NO_PARENT = 0x7F
 SCRATCHPAD = 0x70000000
 SPHERE = 0x30   # in the class header: the bounding sphere in packed units
+GLOW, GLOW_COLOUR = 0x0A, 0x40   # and, in Ratchet & Clank, the first packet that glows and in which colour (0: none does)
 
 
 def header(data):
@@ -83,6 +84,7 @@ class _List:
     def __init__(self):
         self.cache, self.slots, self.texture = {}, {}, None
         self.positions, self.angles, self.uvs, self.skins, self.faces = [], [], [], [], {}
+        self.glows, self.glow = None, None   # the first vertex that glows, and its colour
 
     def joint(self, address):
         skin = self.slots.get(address)
@@ -147,10 +149,11 @@ class _List:
             for k, (joint, weight) in enumerate(skin):
                 joints[v, k], weights[v, k] = joint, weight
         angles = np.array(self.angles, np.float64).reshape(-1, 2)
-        return dict(name=name, role=role, positions=to_y_up(self.positions) * (scale / UNITS),
+        glow = {} if self.glows is None else dict(glow=(np.arange(len(angles)) >= self.glows, self.glow))
+        return dict(glow, name=name, role=role, positions=to_y_up(self.positions) * (scale / UNITS),
                     normals=to_y_up(angle_normals(angles[:, 0], angles[:, 1])),
                     uvs=np.array(self.uvs, np.float64).reshape(-1, 2) / 4096.0, joints=joints, weights=weights,
-                    faces=self.faces)
+                    faces=self.faces)   # ``glow``: (which vertices are drawn in one colour without light, the colour), where some are
 
 
 def _setups(commands, stream):
@@ -270,8 +273,11 @@ def parts(data, game, packet_file=None):
         if not count:
             continue
         state = _List()
+        glowing = role == 'body' and packet_file is None and game == 'rac1' and any(data[GLOW_COLOUR:GLOW_COLOUR + 4])
         try:
             for i in range(first, first + count):
+                if glowing and i == first + data[GLOW]:
+                    state.glows, state.glow = len(state.positions), tuple(data[GLOW_COLOUR:GLOW_COLOUR + 3])
                 if table + i * 16 + 16 > len(source):
                     raise ValueError('packet table runs past the class')
                 if role == 'metal':
