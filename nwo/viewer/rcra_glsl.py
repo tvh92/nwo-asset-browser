@@ -423,10 +423,19 @@ def _extra_arguments(emitter):
 # basis from centre - camera and (0, 1, 0)). The frame's +X is the view's right, +Y its up and +Z faces the viewer.
 # The stored normal and tangent (display basis) are read in the same frame. The offset is added after skinning, so the
 # centre follows the locator's joint and the node keeps facing the view. 0 leaves the vertex as stored.
+# 3 is a beam (node byte +0x17D, effects.beam_mesh), as the engine's particle vertex program draws it: the vertex already
+# stands at its place along the particle's tail and aTangent is the tail's direction D, both skinned; .x is its offset
+# along normalize(V x D), V toward the eye, and .yz the texture's turn (cosine, sine) in the (D, V x D) plane.
 BILLBOARD_VERTEX = '''
     if (aRcraBillboard.w > 0.5) {   // Rift Apart effect node facing the view (rcra_glsl.BILLBOARD_VERTEX)
         vec3 rcraRight, rcraUp, rcraFacing;
-        if (aRcraBillboard.w < 1.5) {
+        if (aRcraBillboard.w > 2.5) {
+            vec3 rcraEyeAt = (gl_ModelViewMatrixInverse * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+            rcraRight = normalize(tn);
+            rcraUp = cross(rcraEyeAt - p.xyz, rcraRight);
+            rcraUp = dot(rcraUp, rcraUp) > 1e-12 ? normalize(rcraUp) : vec3(0.0);   // seen end on: no width
+            rcraFacing = cross(rcraRight, rcraUp);
+        } else if (aRcraBillboard.w < 1.5) {
             rcraRight = normalize((gl_ModelViewMatrixInverse * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
             rcraUp = normalize((gl_ModelViewMatrixInverse * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
             rcraFacing = normalize((gl_ModelViewMatrixInverse * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
@@ -440,9 +449,15 @@ BILLBOARD_VERTEX = '''
             rcraFacing = -rcraAhead;
         }
         mat3 rcraFrame = mat3(rcraRight, rcraUp, rcraFacing);
-        p.xyz += rcraFrame * aRcraBillboard.xyz;
-        n = rcraFrame * vec3(gl_Normal.x, gl_Normal.z, -gl_Normal.y);
-        tn = rcraFrame * vec3(aTangent.x, aTangent.z, -aTangent.y);
+        if (aRcraBillboard.w > 2.5) {
+            p.xyz += rcraUp * aRcraBillboard.x;
+            n = rcraFacing;
+            tn = rcraRight * aRcraBillboard.y + rcraUp * aRcraBillboard.z;
+        } else {
+            p.xyz += rcraFrame * aRcraBillboard.xyz;
+            n = rcraFrame * vec3(gl_Normal.x, gl_Normal.z, -gl_Normal.y);
+            tn = rcraFrame * vec3(aTangent.x, aTangent.z, -aTangent.y);
+        }
     }
 '''
 

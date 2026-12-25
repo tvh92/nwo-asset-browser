@@ -457,7 +457,8 @@ def root_shift(part_rows, body_indices, body_worlds, tolerance=1e-3):
 
 def facing_record(mesh, name, bones, hidden):
     """A view-facing effect mesh for the .blend (nwo.export.rcra_blender.build_facing_effects): Blender axes, the offsets in
-    the view's frame (x right, y up, z toward it) with the facing code, and the bone its centre follows."""
+    the view's frame (x right, y up, z toward it) with the facing code (a beam's: nwo.games.rcra.beams), and the bone its
+    centre follows."""
     centres = np.asarray(mesh['positions'], np.float64).reshape(-1, 3)
     first = (mesh.get('weights') or [None])[0]
     joint = first[0][0] if first else None
@@ -1663,6 +1664,7 @@ class ModelExporter:
     def _add_facing(materials_json, facing, names, untranslated, meshes, decoded, doc, notes):
         """Add the view-facing effect meshes to the materials document the .blend is made from (facing_record). A quad wider
         than the model (a screen-filling glow or lens flare) starts hidden."""
+        from nwo.games.rcra.beams import facing_size
         from nwo.viewer.loader import without_effects
         points = np.concatenate([np.asarray(m['positions'], np.float64).reshape(-1, 3)
                                  for m in without_effects(decoded, meshes) or meshes])
@@ -1670,7 +1672,7 @@ class ModelExporter:
         skins = doc.get('skins') or []
         bones = [doc['nodes'][n]['name'] for n in skins[0]['joints']] if skins else []
         records = [facing_record(m, names[m['material']['index']], bones,
-                                 2.0 * float(np.abs(np.asarray(m['billboard'])[:, :3]).max()) > size)
+                                 facing_size(m) > size)
                    for m in facing if names[m['material']['index']] not in untranslated]
         document = json.loads(Path(materials_json).read_text(encoding='utf-8'))
         Path(materials_json).write_text(json.dumps(dict(document, facing=records)), encoding='utf-8')

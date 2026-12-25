@@ -14,7 +14,8 @@ joint, so it follows the animation:
 A Multi node's particles come from nwo.games.rcra.particles: a replay of the traced spawn and update code to a still
 emitter age. The node's facing (byte +0x178) places them: kLocal and kWorld in the effect's XY plane, kCamera and
 kBillboard toward the view in the vertex program (rcra_glsl.BILLBOARD_VERTEX), as the facing switch (0x14139E020) does
-each frame.
+each frame. A beam quad (Quad Style, byte +0x17D) has no facing: it lies along its particle's tail
+(nwo.games.rcra.beams).
 
 A quad draws with its node's Blend Style (vfx.BLEND_STYLES), which the game's quad draw uses in place of the material's
 blend; a lit modulate quad is left out (LIT_MODULATE).
@@ -341,10 +342,11 @@ def attach(source, decoded, data, model_path, as_arrays=True):
     own material entry (``draw``: the per-draw values its translation binds) and a note in ``material_notes``. Returns
     ``decoded['effects']``: one row per attached effect with the nodes drawn and left out.
 
-    Meshes that face the view (kCamera, kBillboard) hold their offsets in ``billboard``; every effect mesh names its node
+    Meshes that face the view (kCamera, kBillboard, beams) hold their offsets in ``billboard``; every effect mesh names its node
     in ``effect_node``. One draw state stands for a node's particles in the view; the export decode (not ``as_arrays``)
     gives each particle its own material entry, up to PARTICLE_STATES of them, so each keeps its colour, alpha and age."""
     from nwo.formats.native_model import _selected_meshes
+    from nwo.games.rcra import beams
     from nwo.games.rcra import particles as replay
     from nwo.games.rcra.model import decode_model
     names = {loc['name'] for loc in decoded.get('locators') or []} | {j['name'] for j in decoded.get('joints') or []}
@@ -436,7 +438,8 @@ def attach(source, decoded, data, model_path, as_arrays=True):
             if kind in (NODE_QUAD, NODE_QUADS) and node['blend'] == 'modulate' and lit(material_path):
                 row['skipped'].append(label + ' (' + LIT_MODULATE + ')')
                 continue
-            facing = node_facing(node)
+            beam = kind in (NODE_QUAD, NODE_QUADS) and node['quad_style'] == 'beam'
+            facing = 'beam' if beam else node_facing(node)
             if facing == 'unknown':
                 row['skipped'].append('%s (facing %d)' % (label, node['raw'][0x178]))
                 continue
@@ -458,7 +461,7 @@ def attach(source, decoded, data, model_path, as_arrays=True):
                     still += ' (not followed: %s)' % ', '.join(left)
             else:
                 values = single_values(effect, node, SINGLE_SECONDS)
-                particles = [dict(values, position=np.zeros(3), t=CURVE_TIME)]
+                particles = [dict(values, position=np.zeros(3), t=CURVE_TIME, tail=beams.SINGLE_TAIL)]
                 still = 'its curves at mid-life (t 0.5, rated slots at %.3g s)' % SINGLE_SECONDS
             shown = _middle(particles)
             groups = [particles]
@@ -488,13 +491,17 @@ def attach(source, decoded, data, model_path, as_arrays=True):
                 template = MODEL_NOTE
             else:
                 for group in groups:
-                    quads = [dict(centre=p['position'], size=quad_extent(node['scale'], p['size']),
-                                  angle=float(p['rotation'][2])) for p in group]
+                    if beam:
+                        mesh = beams.beam_mesh([dict(centre=p['position'], tail=p['tail'], scale=node['scale'], size=p['size'],
+                                                     pivot=node['pivot'], angle=float(p['rotation'][2])) for p in group])
+                    else:
+                        mesh = quad_mesh([dict(centre=p['position'], size=quad_extent(node['scale'], p['size']),
+                                               angle=float(p['rotation'][2])) for p in group], facing)
                     draw = dict(interpolants=quad_interpolants(_middle(group)))
                     if node['blend']:   # the quad draw's blend is the node's Blend Style, not the material's (vfx)
                         draw['blend'] = node['blend']
                     material = _entry(decoded, material_path, draw)
-                    add(quad_mesh(quads, facing), placed, material, joint)
+                    add(mesh, placed, material, joint)
                 template = QUAD_NOTE
             notes.append((material_path, template, (node['index'], node['render_type_name'], facing) + where
                           + (still, _values_text(shown))))

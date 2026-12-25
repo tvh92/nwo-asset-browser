@@ -74,8 +74,8 @@ def _vertex_colours(decoded, meshes):
 
 def _billboards(decoded, meshes):
     """{'billboards': (n, 4) float32} when a Rift Apart effect node or particle faces the view (nwo.games.rcra.effects,
-    mesh key 'billboard': the offset x, y, z from its centre in its own frame, then the facing, 1 kCamera or 2 kBillboard),
-    else {}. rcra_glsl turns it toward the view after skinning; other vertices read zeros and stay as stored."""
+    mesh key 'billboard': the offset x, y, z from its centre in its own frame, then the facing, 1 kCamera or 2 kBillboard;
+    or a beam's offset across its tail, texture turn and 3), else {}. rcra_glsl turns it toward the view after skinning; other vertices read zeros and stay as stored."""
     if decoded.get('game')!='rcra' or not any(_present(mesh.get('billboard')) for mesh in meshes):return {}
     parts=[np.asarray(mesh['billboard'],dtype=np.float64).reshape(-1,4) if _present(mesh.get('billboard'))
            else np.zeros((len(mesh['positions']),4)) for mesh in meshes]

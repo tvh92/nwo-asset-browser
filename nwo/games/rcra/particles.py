@@ -16,6 +16,9 @@ Traced (RiftApart.exe):
   velocity x slot 13. Size = slot 17 x slot 0 (slot 0 read at the spawn time on the emitter's timeline). Rotation
   integrates slot 15 as degrees per second (absolute with node flag 0x800). Colour = slot 18 x slot 14, alpha = slot 19
   x (its y the alpha-test threshold), custom = slot 16.
+- **Tail** (particle +0x20): 0 at spawn (0x141395655); each update takes the step's displacement off it and holds its
+  length between the emitter's +0x78 and +0x7C (0x141392377, ``step_tail``), so it points back along the path. A beam
+  quad stretches along it (nwo.games.rcra.effects).
 
 Viewer choices (labelled in the material notes):
 
@@ -35,6 +38,7 @@ from nwo.games.rcra import vfx
 STEP = 1.0 / 60.0
 RANDOM = 0.5
 MAX_PARTICLES = 256
+NO_TAIL_LIMITS = (0.0, math.inf)
 INFINITE = 2678400.0   # an emitter lifetime of 0 or below (0x1413718CA)
 # Fractional parts of these step a particle's random draws (a Weyl sequence per draw index).
 _STEPS = (0.6180339887, 0.7548776662, 0.5698402910, 0.3247179572, 0.4142135624, 0.7320508076, 0.2360679775,
@@ -139,10 +143,18 @@ def still_age(effect, emitter):
     return min(life if rate > 0 else 0.5 * life, duration)
 
 
+def step_tail(tail, displacement, limits):
+    """A particle's tail after a step that moved it by ``displacement``: its length held to ``limits`` (shortest, longest).
+    A tail without a direction stays 0."""
+    tail = tail - displacement
+    length = float(np.linalg.norm(tail))
+    return tail * (min(max(length, limits[0]), limits[1]) / length) if length > 0.0 else tail
+
+
 def simulate(effect, emitter, world_to_effect, age=None, node_flags=0):
     """The emitter's live particles at emitter age ``age`` (still_age when None), in effect space:
     [dict(age, life, t, position, velocity, size (xyz), rotation (xyz radians), colour (rgb x luminance), alpha,
-    alpha_test, custom)].
+    alpha_test, custom, tail)].
 
     ``world_to_effect`` (3x3) takes the native world axes (gravity, acceleration) into effect space. Returns (particles,
     notes): notes name the parts of the emitter the replay leaves out."""
@@ -180,13 +192,16 @@ def simulate(effect, emitter, world_to_effect, age=None, node_flags=0):
         size_at_spawn = np.asarray(emitter_value(effect, emitter, 'size_at_spawn', normal, born), np.float64)
         rotation = np.array([uniform(k, 9) * r + b for r, b in zip(emitter['rotation_range'], emitter['rotation_base'])])
         spun = np.zeros(3)
+        tail = np.zeros(3)
         steps = max(int(round(lived / STEP)), 0)
         for step in range(steps):
             t = min(step * STEP / life, 0.999999)
             seconds = step * STEP
             accel = emitter_value(effect, emitter, 'acceleration', t, seconds)[0]
             multiplier = emitter_value(effect, emitter, 'velocity', t, seconds)[0]
-            position = position + STEP * velocity * multiplier
+            displacement = STEP * velocity * multiplier
+            tail = step_tail(tail, displacement, emitter.get('tail_length', NO_TAIL_LIMITS))
+            position = position + displacement
             velocity = (velocity + STEP * accel_dir * accel) * drag + STEP * gravity
             if not absolute_rotation:
                 spun += np.radians(emitter_value(effect, emitter, 'rotation', t, seconds))[:3] * STEP
@@ -199,7 +214,7 @@ def simulate(effect, emitter, world_to_effect, age=None, node_flags=0):
         alpha = now('alpha')
         particles.append(dict(age=lived, life=life, t=t, position=position, velocity=velocity,
                               size=now('scales') * size_at_spawn, rotation=rotation, colour=colour,
-                              alpha=float(alpha[0]), alpha_test=float(alpha[1]), custom=now('custom')))
+                              alpha=float(alpha[0]), alpha_test=float(alpha[1]), custom=now('custom'), tail=tail))
         if len(particles) >= min(MAX_PARTICLES, max(emitter['max_alive'], 1)):
             break
     return particles, notes

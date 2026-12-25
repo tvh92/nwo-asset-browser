@@ -1683,13 +1683,16 @@ def make_invisible(material):
 
 
 FACING_ATTRIBUTE, FACING_CODE = 'rc_facing_offset', 'rc_facing_code'
+BEAM_ATTRIBUTE = 'rc_beam_end'   # a beam vertex's neighbour at the beam's other end (vertex index)
 FACING_GROUP = 'Rift Apart face the view'
 
 
 def _facing_group():
     """The Geometry Nodes group that turns effect quads to the scene's active camera, after the rig: each vertex stands at
     its quad's centre and moves by FACING_ATTRIBUTE along the view's axes (kCamera, code 1), or in a frame that looks at
-    the camera with world Z as its up hint (kBillboard, code 2), as rcra_glsl.BILLBOARD_VERTEX does in the viewer."""
+    the camera with world Z as its up hint (kBillboard, code 2), as rcra_glsl.BILLBOARD_VERTEX does in the viewer.
+    A beam (code 3) already lies along its tail and moves by the offset's x along normalize(way to the camera x tail). The
+    tail's direction is the way to BEAM_ATTRIBUTE's vertex times the offset's y, read after the rig, so it follows the rig."""
     group = bpy.data.node_groups.get(FACING_GROUP)
     if group is not None:
         return group
@@ -1728,9 +1731,38 @@ def _facing_group():
     turn = nodes.new('FunctionNodeRotateVector')
     link(attribute(FACING_ATTRIBUTE, 'FLOAT_VECTOR'), turn.inputs['Vector'])
     link(pick.outputs[0], turn.inputs['Rotation'])
+
+    def vector(operation, first, second=None, scale=None):
+        node = nodes.new('ShaderNodeVectorMath')
+        node.operation = operation
+        link(first, node.inputs[0])
+        if second is not None:
+            link(second, node.inputs[1])
+        if scale is not None:
+            link(scale, node.inputs['Scale'])
+        return node.outputs['Vector']
+    position = nodes.new('GeometryNodeInputPosition').outputs[0]
+    end = nodes.new('GeometryNodeFieldAtIndex')
+    end.data_type, end.domain = 'FLOAT_VECTOR', 'POINT'
+    link(position, end.inputs['Value'])
+    link(attribute(BEAM_ATTRIBUTE, 'INT'), end.inputs['Index'])
+    values = nodes.new('ShaderNodeSeparateXYZ')
+    link(attribute(FACING_ATTRIBUTE, 'FLOAT_VECTOR'), values.inputs[0])
+    tail = vector('SCALE', vector('SUBTRACT', end.outputs[0], position), scale=values.outputs['Y'])
+    side = vector('NORMALIZE', vector('CROSS_PRODUCT', vector('NORMALIZE', toward.outputs['Vector']),
+                                      vector('NORMALIZE', tail)))
+    is_beam = nodes.new('FunctionNodeCompare')
+    is_beam.data_type, is_beam.operation = 'FLOAT', 'GREATER_THAN'
+    link(attribute(FACING_CODE, 'FLOAT'), is_beam.inputs['A'])
+    is_beam.inputs['B'].default_value = 2.5
+    offset = nodes.new('GeometryNodeSwitch')
+    offset.input_type = 'VECTOR'
+    link(is_beam.outputs[0], offset.inputs['Switch'])
+    link(turn.outputs[0], offset.inputs['False'])
+    link(vector('SCALE', side, scale=values.outputs['X']), offset.inputs['True'])
     move = nodes.new('GeometryNodeSetPosition')
     link(source.outputs[0], move.inputs['Geometry'])
-    link(turn.outputs[0], move.inputs['Offset'])
+    link(offset.outputs[0], move.inputs['Offset'])
     link(move.outputs[0], target.inputs[0])
     return group
 
@@ -1747,7 +1779,7 @@ def build_facing_effects(entries, records):
     for record in records:
         nodes.setdefault((record['node'], record['hidden']), []).append(record)
     for (node, hidden), rows in nodes.items():
-        centres, offsets, uvs, faces, slots, bones = [], [], [], [], [], {}
+        centres, offsets, ends, uvs, faces, slots, bones = [], [], [], [], [], [], {}
         mesh = bpy.data.meshes.new(node)
         for row in rows:
             entry = entries[row['material']]
@@ -1764,7 +1796,10 @@ def build_facing_effects(entries, records):
             if row['bone']:
                 bones.setdefault(row['bone'], []).extend(range(start, start + len(row['centres'])))
             centres += row['centres']
-            offsets += row['offsets']
+            for v, values in enumerate(row['offsets']):
+                beam = values[3] > 2.5   # beams.beam_mesh: a quad's vertices 0 and 3 are at its start, 1 and 2 at its end
+                offsets.append((values[0], 1.0 if v % 4 in (0, 3) else -1.0, 0.0, values[3]) if beam else values)
+                ends.append(start + (v ^ 1 if beam else v))
             uvs += row['uv']
             faces += [tuple(start + v for v in face) for face in row['triangles']]
             slots += [mesh.materials.find(material.name)] * len(row['triangles'])
@@ -1774,6 +1809,7 @@ def build_facing_effects(entries, records):
         layer.data.foreach_set('uv', [c for loop in mesh.loops for c in uvs[loop.vertex_index]])
         mesh.attributes.new(FACING_ATTRIBUTE, 'FLOAT_VECTOR', 'POINT').data.foreach_set(
             'vector', [c for row in offsets for c in row[:3]])
+        mesh.attributes.new(BEAM_ATTRIBUTE, 'INT', 'POINT').data.foreach_set('value', ends)
         mesh.attributes.new(FACING_CODE, 'FLOAT', 'POINT').data.foreach_set('value', [row[3] for row in offsets])
         obj = bpy.data.objects.new(node, mesh)
         for collection in collections:

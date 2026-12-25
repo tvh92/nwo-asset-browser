@@ -75,9 +75,13 @@ SHAPE_KINDS = {0xBD6A18A2: 'cone', 0x323F9580: 'disc', 0xD8E0E141: 'plane', 0xD6
 # offset, struct format. Names marked inferred in the docs are labelled there.
 EMITTER_FIELDS = (('accel_direction', 0x30, '3f'), ('inherit_velocity', 0x48, 'f'), ('gravity', 0x4C, 'f'),
                   ('wind', 0x50, 'f'), ('drag', 0x54, 'f'), ('lifetime', 0x64, 'f'), ('lifetime_random', 0x68, 'f'),
-                  ('delay', 0x6C, 'f'), ('delay_random', 0x70, 'f'), ('rotation_range', 0x80, '3f'),
-                  ('rotation_base', 0x8C, '3f'), ('flags', 0x104, 'I'), ('max_spawned', 0x108, 'i'),
+                  ('delay', 0x6C, 'f'), ('delay_random', 0x70, 'f'), ('tail_length', 0x78, '2f'),
+                  ('rotation_range', 0x80, '3f'), ('rotation_base', 0x8C, '3f'), ('flags', 0x104, 'I'), ('max_spawned', 0x108, 'i'),
                   ('death_burst', 0x10C, 'i'), ('space', 0x115, 'B'), ('shape', 0x118, 'I'), ('max_alive', 0x11C, 'I'))
+# Node byte +0x17D, the reflected Quad Style (kQuad, kBeam). A beam's quad stretches along its particle's tail and the
+# facing switch leaves it alone (0x14139C5CB, 0x14139E062); its floats +0x5C and +0x60 (m_XFactor, m_YFactor, 0x14139C40F)
+# move the quad along the tail and across it, in quad lengths and widths.
+QUAD_STYLES = ('quad', 'beam')
 # Key mode thresholds (0x146796D80 and 0x146796D70, set from 0x1444CF8F0 and 0x1444CF900): above 2.9 the coin, above
 # 1.9 the particle-and-instance value, else the particle's own value.
 MODE_INSTANCE, MODE_COIN = 1.9, 2.9
@@ -256,6 +260,8 @@ def decode_effect(data):
             light_id=light_id, light=light, emitter=emitter_by_hash.get(emitter_hash) if emitter_hash else None,
             rotation=_floats(record, 0x20, 9), position=_floats(record, 0x44, 3), scale=_floats(record, 0xC4, 3),
             sort_order=record[0x17F],
+            quad_style=QUAD_STYLES[record[0x17D]] if record[0x17D] < len(QUAD_STYLES) else None,
+            pivot=_floats(record, 0x5C, 2),
             blend=BLEND_STYLES[record[0x17C]] if record[0x17C] < len(BLEND_STYLES) else None,
             curves=None if multi else dict(zip(NODE_CURVES, _slots(record, 0x180, 8, len(curves)))),
             rates=None if multi else dict(zip(NODE_CURVES, _rates(record, 0x180, 8))), raw=record))
