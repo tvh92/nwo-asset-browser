@@ -677,7 +677,12 @@ def material_entry(source, material_path, folder, texture_cache=None, graph_cach
     from nwo.games.rcra import shaders as rshaders
     # The surface's forward albedo and the blended reflectance share one forward split (surface.shared_forward_split).
     with rshaders.draw_override(override), rsurface.shared_forward_split():
-        return _material_entry(source, material_path, folder, texture_cache, graph_cache)
+        entry = _material_entry(source, material_path, folder, texture_cache, graph_cache)
+    if override and entry.get('game_blend', 'opaque') != 'opaque' and entry['blend'] == 'opaque':
+        # An effect drawn as an opaque sheet would hide the model; heat distortion only bends the scene behind it.
+        return dict(error='Blended visual effect without a forward colour: ' + entry['limitations'][0],
+                    graph=entry['graph'], blend=entry['game_blend'])
+    return entry
 
 
 def _material_entry(source, material_path, folder, texture_cache=None, graph_cache=None):
@@ -886,7 +891,7 @@ def fur_control_path(source, data):
 # TranslationDiskCache), their image files in a content-addressed BlobDiskCache beside it. The key holds the material and
 # graph bytes (or the fur program), the archive's identity (the images come from its textures), the translation code
 # (viewer_materials.CODE_SHA256) and the image-writing code below.
-ENTRY_CACHE_VERSION = 1
+ENTRY_CACHE_VERSION = 2
 IMAGE_CODE_FILES = ('formats/linear_png.py', 'viewer/textures.py')
 IMAGE_CACHE_BYTES = 2 * 1024 ** 3
 _UNITS = 'rcra-units:'   # a stored entry's image path, relative to the units folder

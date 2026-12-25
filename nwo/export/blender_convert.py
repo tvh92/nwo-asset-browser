@@ -120,6 +120,9 @@ if args.materials and ps3_entries is None:
             from nwo.pipeline.scene_defaults import EFFECT_PROPERTY
             material[EFFECT_PROPERTY] = True
         if not (entry.get('recipe') or entry.get('forward')):
+            if entry.get('effect'):   # an effect that does not translate is left out, not drawn as an opaque sheet
+                from nwo.export.rcra_blender import make_invisible
+                make_invisible(material)
             continue
         mesh = users.get(name)
         uv_maps = [layer.name for layer in mesh.uv_layers] if mesh is not None else []
@@ -158,6 +161,9 @@ if args.blend:
         if entries:
             lift_coincident_layers()   # before the shells copy the meshes
             build_fur_shells(entries)
+            if document.get('facing'):
+                from nwo.export.rcra_blender import build_facing_effects
+                additive = build_facing_effects(entries, document['facing']) or additive
         raise_transparent_bounces(scene, bpy.data.materials)
     for obj in bpy.data.objects:   # rigs stay in the file (they drive the clips) but start hidden, as the pipeline's skeletons do
         if obj.type == 'ARMATURE':

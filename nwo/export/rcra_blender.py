@@ -1673,6 +1673,123 @@ def raise_transparent_bounces(scene, materials):
     cycles.transparent_max_bounces = max(cycles.transparent_max_bounces, needed)
 
 
+def make_invisible(material):
+    """Draw nothing: a visual effect whose material does not translate."""
+    material.use_nodes = True
+    tree = material.node_tree
+    tree.nodes.clear()
+    output = tree.nodes.new('ShaderNodeOutputMaterial')
+    tree.links.new(tree.nodes.new('ShaderNodeBsdfTransparent').outputs[0], output.inputs['Surface'])
+
+
+FACING_ATTRIBUTE, FACING_CODE = 'rc_facing_offset', 'rc_facing_code'
+FACING_GROUP = 'Rift Apart face the view'
+
+
+def _facing_group():
+    """The Geometry Nodes group that turns effect quads to the scene's active camera, after the rig: each vertex stands at
+    its quad's centre and moves by FACING_ATTRIBUTE along the view's axes (kCamera, code 1), or in a frame that looks at
+    the camera with world Z as its up hint (kBillboard, code 2), as rcra_glsl.BILLBOARD_VERTEX does in the viewer."""
+    group = bpy.data.node_groups.get(FACING_GROUP)
+    if group is not None:
+        return group
+    group = bpy.data.node_groups.new(FACING_GROUP, 'GeometryNodeTree')
+    group.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
+    group.interface.new_socket('Geometry', in_out='OUTPUT', socket_type='NodeSocketGeometry')
+    group.is_modifier = True
+    nodes, link = group.nodes, group.links.new
+    source, target = nodes.new('NodeGroupInput'), nodes.new('NodeGroupOutput')
+    camera = nodes.new('GeometryNodeObjectInfo')
+    camera.transform_space = 'RELATIVE'
+    link(nodes.new('GeometryNodeInputActiveCamera').outputs[0], camera.inputs['Object'])
+
+    def attribute(name, kind):
+        node = nodes.new('GeometryNodeInputNamedAttribute')
+        node.data_type = kind
+        node.inputs['Name'].default_value = name
+        return node.outputs['Attribute']
+    toward = nodes.new('ShaderNodeVectorMath')
+    toward.operation = 'SUBTRACT'
+    link(camera.outputs['Location'], toward.inputs[0])
+    link(nodes.new('GeometryNodeInputPosition').outputs[0], toward.inputs[1])
+    billboard = nodes.new('FunctionNodeAxesToRotation')
+    billboard.primary_axis, billboard.secondary_axis = 'Z', 'Y'
+    link(toward.outputs[0], billboard.inputs['Primary Axis'])
+    billboard.inputs['Secondary Axis'].default_value = (0.0, 0.0, 1.0)
+    pick = nodes.new('GeometryNodeSwitch')
+    pick.input_type = 'ROTATION'
+    compare = nodes.new('FunctionNodeCompare')
+    compare.data_type, compare.operation = 'FLOAT', 'GREATER_THAN'
+    link(attribute(FACING_CODE, 'FLOAT'), compare.inputs['A'])
+    compare.inputs['B'].default_value = 1.5
+    link(compare.outputs[0], pick.inputs['Switch'])
+    link(camera.outputs['Rotation'], pick.inputs['False'])
+    link(billboard.outputs[0], pick.inputs['True'])
+    turn = nodes.new('FunctionNodeRotateVector')
+    link(attribute(FACING_ATTRIBUTE, 'FLOAT_VECTOR'), turn.inputs['Vector'])
+    link(pick.outputs[0], turn.inputs['Rotation'])
+    move = nodes.new('GeometryNodeSetPosition')
+    link(source.outputs[0], move.inputs['Geometry'])
+    link(turn.outputs[0], move.inputs['Offset'])
+    link(move.outputs[0], target.inputs[0])
+    return group
+
+
+def build_facing_effects(entries, records):
+    """The view-facing quads of the model's visual effects (nwo.export.models.facing_record), one object per effect node,
+    on the model's rig and turned to the active camera by _facing_group. A record marked ``hidden`` (wider than the model)
+    gets its own hidden object. Returns True when one of the materials is additive."""
+    from nwo.pipeline.scene_defaults import EFFECT_PROPERTY
+    rig = next((o for o in bpy.data.objects if o.type == 'ARMATURE'), None)
+    model = next((o for o in bpy.data.objects if o.type == 'MESH'), None)
+    collections = list(model.users_collection) if model is not None else [bpy.context.scene.collection]
+    additive, nodes = False, {}
+    for record in records:
+        nodes.setdefault((record['node'], record['hidden']), []).append(record)
+    for (node, hidden), rows in nodes.items():
+        centres, offsets, uvs, faces, slots, bones = [], [], [], [], [], {}
+        mesh = bpy.data.meshes.new(node)
+        for row in rows:
+            entry = entries[row['material']]
+            material = bpy.data.materials.get(row['material'])
+            if material is None:
+                material = bpy.data.materials.new(row['material'])
+                material[EFFECT_PROPERTY] = True
+                apply_recipe(material, entry, ['UVMap'], None)
+                print('TRANSLATED', row['material'], flush=True)
+            additive = additive or entry.get('blend') == 'additive'
+            if material.name not in mesh.materials:
+                mesh.materials.append(material)
+            start = len(centres)
+            if row['bone']:
+                bones.setdefault(row['bone'], []).extend(range(start, start + len(row['centres'])))
+            centres += row['centres']
+            offsets += row['offsets']
+            uvs += row['uv']
+            faces += [tuple(start + v for v in face) for face in row['triangles']]
+            slots += [mesh.materials.find(material.name)] * len(row['triangles'])
+        mesh.from_pydata(centres, [], faces)
+        mesh.polygons.foreach_set('material_index', slots)
+        layer = mesh.uv_layers.new(name='UVMap')
+        layer.data.foreach_set('uv', [c for loop in mesh.loops for c in uvs[loop.vertex_index]])
+        mesh.attributes.new(FACING_ATTRIBUTE, 'FLOAT_VECTOR', 'POINT').data.foreach_set(
+            'vector', [c for row in offsets for c in row[:3]])
+        mesh.attributes.new(FACING_CODE, 'FLOAT', 'POINT').data.foreach_set('value', [row[3] for row in offsets])
+        obj = bpy.data.objects.new(node, mesh)
+        for collection in collections:
+            collection.objects.link(obj)
+        if rig is not None:
+            obj.parent = rig
+            for bone, vertices in bones.items():
+                obj.vertex_groups.new(name=bone).add(vertices, 1.0, 'REPLACE')
+            obj.modifiers.new('Armature', 'ARMATURE').object = rig
+        obj.modifiers.new('Face the view', 'NODES').node_group = _facing_group()
+        obj.hide_render = hidden
+        obj.hide_set(hidden)
+    print('FACING EFFECTS', len(nodes), 'objects', flush=True)
+    return additive
+
+
 def build_fur_shells(entries):
     """Draw the shell layers of every translated fur material (entry ``shells``, nwo.games.rcra.blender_export
     fur_shells). Each object that uses the material gets, per layer, a linked copy of its fur faces that the layer's

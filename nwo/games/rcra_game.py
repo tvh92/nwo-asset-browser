@@ -38,14 +38,13 @@ def open_source(folder, output, log):
 
 
 def decode_model(source, model_id, source_path, as_arrays):
-    """decode_for_viewer, with the visual effects the model's actors start (rcra.effects.attach). The export decode (not
-    ``as_arrays``) leaves out the nodes that face the view, which a file has no view for. The game's named variants follow
+    """decode_for_viewer, with the visual effects the model's actors start (rcra.effects.attach). The game's named variants follow
     the looks (rcra.model.with_variants), holding the effect meshes of the looks they show."""
     from nwo.games.rcra.model import decode_for_viewer, with_variants
     decoded, data = decode_for_viewer(source, model_id, source_path, as_arrays)
     from nwo.games.rcra.effects import attach
     try:
-        attach(source, decoded, data, source_path, as_arrays=as_arrays, facing_view=as_arrays)
+        attach(source, decoded, data, source_path, as_arrays=as_arrays)
     except (ValueError, KeyError, OSError, struct.error) as error:
         decoded.setdefault('effects', []).append(dict(error=str(error)))
     decoded['looks'] = with_variants(decoded['looks'], decoded['look_groups'])

@@ -8,6 +8,7 @@ game's own dag; ids the dag does not name (Wwise audio, movies, some UI files) g
 """
 import pickle
 import re
+import struct
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -53,6 +54,18 @@ def locate(path):
     raise ValueError('Not a Rift Apart install (no toc, dag and d/ found): %s' % path)
 
 
+GRAPH_DEFAULTS = '.materialgraph#defaults'   # resolve('<graph path>#defaults'): see graph_defaults_material
+
+
+def graph_defaults_material():
+    """The bytes of a material that only names a graph (its reference, RcraSource.asset_references): no parameters, textures
+    or switches of its own, so the graph's defaults apply. An effect's inline material is one: the effect file stores its
+    graph and name alone. Its flags are not in the file either; they read unlit and double-sided here, an assumption."""
+    from nwo.games.rcra.material import DOUBLE_SIDED_BIT, FLAGS, MATERIAL_MAGIC
+    return (struct.pack('<I', MATERIAL_MAGIC) + bytes(32) + b'1TAD' + struct.pack('<III', 0, 40, 1)
+            + struct.pack('<III', FLAGS, 28, 12) + struct.pack('<III', 0, 0, DOUBLE_SIDED_BIT))
+
+
 class _Entries(Mapping):
     """Read-only {key: entry dict}; an entry dict is built only when asked for."""
 
@@ -62,12 +75,17 @@ class _Entries(Mapping):
     def __getitem__(self, key):
         index = self._s._index(key)
         if index is None:
+            if self._s._defaults_graph(key):
+                return dict(id=key, path=key, original_path=key, built_path='', type='material', language='', order=-1,
+                            occurrences=[], asset_id=0, streamed=False)
             raise KeyError(key)
         return self._s._entry(index)
 
     def get(self, key, default=None):
-        index = self._s._index(key)
-        return default if index is None else self._s._entry(index)
+        try:
+            return self[key]
+        except KeyError:
+            return default
 
     def __contains__(self, key):
         return self._s._index(key) is not None
@@ -196,6 +214,13 @@ class RcraSource:
         i = int(np.searchsorted(self.uids, value))
         return i if i < len(self.uids) and self.uids[i] == value else None
 
+    def _defaults_graph(self, key):
+        """The installed graph a GRAPH_DEFAULTS key names, or None."""
+        if not isinstance(key, str) or not key.endswith(GRAPH_DEFAULTS):
+            return None
+        graph = key[:-len('#defaults')]
+        return graph if graph in self.by_path else None
+
     def _rows(self, index):
         first = int(self.row_first[index])
         return [int(r) for r in self.row_order[first:first + int(self.row_count[index])]]
@@ -246,6 +271,8 @@ class RcraSource:
             return self._by_path
 
     def resolve(self, reference):
+        if self._defaults_graph(reference):
+            return [reference]
         try:
             return list(self.by_path.get(asset_path(reference), []))
         except ValueError:
@@ -273,6 +300,9 @@ class RcraSource:
         """(asset bytes, sha256): the 36-byte toc header (when the asset has one) plus the archive bytes."""
         index = self._index(key)
         if index is None:
+            if self._defaults_graph(key):
+                data = graph_defaults_material()
+                return data, sha(data)
             raise KeyError(key)
         occurrences = [self._occurrence(r) for r in self._rows(index)]
         if language is not None:
@@ -305,6 +335,9 @@ class RcraSource:
         """The asset's dag dependencies, in the index.references record shape."""
         index = self._index(key)
         if index is None:
+            graph = self._defaults_graph(key)
+            if graph:
+                return [dict(path=graph, original_reference=graph, evidence='inline material')]
             raise KeyError(key)
         dag_index = int(self.dag_index[index])
         if dag_index < 0:

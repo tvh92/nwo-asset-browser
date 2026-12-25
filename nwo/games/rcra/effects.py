@@ -47,11 +47,11 @@ MULTI = (NODE_QUADS, NODE_MODELS)
 FACINGS = ('camera', 'local', 'world', 'billboard')   # node byte +0x178, in the reflected kCamera ... kBillboard order
 # rcra_glsl.BILLBOARD_VERTEX's facing codes: the view's axes (kCamera) or turned toward the eye, native Y up (kBillboard).
 FACING_CODES = {'camera': 1.0, 'billboard': 2.0}
-VIEW_FACING = '%s facing: it turns toward the view each frame, which an exported file has no view for'
 CURVE_TIME = 0.5
 CURVE_RANDOM = 0.5
 # TEXCOORD6.z of a particle with random byte b: frac(round(b x 171.6) x 0.0022883), for b = 128 (u 0.5).
 RANDOM_TERM = float((round(128 * 171.6) * 0.0022883) % 1.0)
+PARTICLE_STATES = 10   # an export draws a node's particles each with their own values up to this many (attach)
 SINGLE_SECONDS = 1.0   # the still's time for a Single node's slots with a time rate (a viewer choice)
 MODEL_NOTE = ('Visual effect mesh: node %d (%s, %s facing) of %s, started by %s at %s. Drawn as %s. Per-object values '
               'from the curves through the traced particle update and object writer: %s (colour x luminance, alpha x); '
@@ -335,14 +335,15 @@ def _values_text(values):
                                                      ', '.join('%.4g' % c for c in values['custom'][:3]))
 
 
-def attach(source, decoded, data, model_path, as_arrays=True, facing_view=True):
+def attach(source, decoded, data, model_path, as_arrays=True):
     """Add the activated effects' drawable nodes (DRAWN) to ``decoded`` as meshes in every LOD of every look (a
     filtered response's only in the looks it names, activated_effects), each with its
     own material entry (``draw``: the per-draw values its translation binds) and a note in ``material_notes``. Returns
     ``decoded['effects']``: one row per attached effect with the nodes drawn and left out.
 
-    Without ``facing_view`` (the export decode: a file has no view to turn toward) nodes that face the view (kCamera,
-    kBillboard) are left out and listed (VIEW_FACING)."""
+    Meshes that face the view (kCamera, kBillboard) hold their offsets in ``billboard``; every effect mesh names its node
+    in ``effect_node``. One draw state stands for a node's particles in the view; the export decode (not ``as_arrays``)
+    gives each particle its own material entry, up to PARTICLE_STATES of them, so each keeps its colour, alpha and age."""
     from nwo.formats.native_model import _selected_meshes
     from nwo.games.rcra import particles as replay
     from nwo.games.rcra.model import decode_model
@@ -356,11 +357,12 @@ def attach(source, decoded, data, model_path, as_arrays=True, facing_view=True):
     next_index = max([m['index'] for m in decoded['meshes']] + [decoded.get('mesh_record_count', 0) - 1]) + 1
     added = {}   # look name or None (every look) -> mesh indices
     models = {}
-    added_to = None
+    added_to = effect_node = None
 
     def add(mesh, placement, material, joint):
         nonlocal next_index
-        decoded['meshes'].append(_mesh(mesh, placement, next_index, material, joint, as_arrays))
+        decoded['meshes'].append(dict(_mesh(mesh, placement, next_index, material, joint, as_arrays),
+                                      effect_node=effect_node))
         for look in added_to or (None,):
             added.setdefault(look, []).append(next_index)
         next_index += 1
@@ -408,6 +410,8 @@ def attach(source, decoded, data, model_path, as_arrays=True, facing_view=True):
             kind = node['render_type']
             label = '%d %s' % (node['index'], node['render_type_name'])
             material_path = node['material']
+            effect_node = '%s %s %d' % (attachment['effect'].rsplit('/', 1)[-1].rsplit('.', 1)[0], attachment['locator'],
+                                        node['index'])
             if node['light'] is not None and node['curves'] is not None:   # listed with its decoded values, not drawn
                 flags = int(np.frombuffer(node['raw'], '<u8', 1, 0x18)[0])
                 values = light_values(single_values(effect, node, SINGLE_SECONDS), flags)
@@ -418,7 +422,15 @@ def attach(source, decoded, data, model_path, as_arrays=True, facing_view=True):
             if kind not in DRAWN or (kind in MULTI and node['emitter'] is None):
                 row['skipped'].append(label)
                 continue
-            if not material_path or not material_path.endswith('.material'):
+            inline = (material_path or '').rsplit(', ', 1)[-1]
+            if inline.endswith('.materialgraph') and source.resolve(inline + '#defaults'):
+                # An inline material: the graph with its own defaults (source.graph_defaults_material). Its lit bit is not in
+                # the file, and every installed material of the modulate graphs is lit, so those stay out as LIT_MODULATE.
+                if node['blend'] == 'modulate':
+                    row['skipped'].append(label + ' (' + LIT_MODULATE + ')')
+                    continue
+                material_path = inline + '#defaults'
+            elif not material_path or not material_path.endswith('.material'):
                 row['skipped'].append(label + ' (material not resolved)')
                 continue
             if kind in (NODE_QUAD, NODE_QUADS) and node['blend'] == 'modulate' and lit(material_path):
@@ -427,9 +439,6 @@ def attach(source, decoded, data, model_path, as_arrays=True, facing_view=True):
             facing = node_facing(node)
             if facing == 'unknown':
                 row['skipped'].append('%s (facing %d)' % (label, node['raw'][0x178]))
-                continue
-            if facing in FACING_CODES and not facing_view:
-                row['skipped'].append('%s (%s)' % (label, VIEW_FACING % facing))
                 continue
             place = np.eye(4)
             place[:3, :3] = np.asarray(node['rotation'], np.float64).reshape(3, 3)
@@ -452,17 +461,21 @@ def attach(source, decoded, data, model_path, as_arrays=True, facing_view=True):
                 particles = [dict(values, position=np.zeros(3), t=CURVE_TIME)]
                 still = 'its curves at mid-life (t 0.5, rated slots at %.3g s)' % SINGLE_SECONDS
             shown = _middle(particles)
+            groups = [particles]
+            if not as_arrays and 1 < len(particles) <= PARTICLE_STATES:
+                groups = [[p] for p in particles]
             if kind in (NODE_MODEL, NODE_MODELS):
                 meshes = model_meshes(node['asset'])
                 if isinstance(meshes, str):
                     row['skipped'].append('%s (%s)' % (label, meshes))
                     continue
-                material = _entry(decoded, material_path, dict(object=object_values(shown)))
-                for particle in particles:
-                    local = np.diag(node['scale'])
+                for particle, group in ((p, g) for g in groups for p in g):
+                    if particle is group[0]:
+                        material = _entry(decoded, material_path, dict(object=object_values(_middle(group))))
+                    local = np.diag(np.asarray(node['scale']) * particle['size'])   # a Single node's size slot too
                     if kind == NODE_MODELS:
                         from nwo.games.rcra.particles import euler
-                        local = euler(*particle['rotation']) @ np.diag(np.asarray(node['scale']) * particle['size'])
+                        local = euler(*particle['rotation']) @ local
                     centre = (placed @ np.append(particle['position'], 1.0))[:3]
                     for mesh in meshes:
                         if facing in FACING_CODES:   # turned toward the view in the vertex program, about its centre
@@ -474,13 +487,14 @@ def attach(source, decoded, data, model_path, as_arrays=True, facing_view=True):
                             add(mesh, at, material, joint)
                 template = MODEL_NOTE
             else:
-                quads = [dict(centre=p['position'], size=quad_extent(node['scale'], p['size']),
-                              angle=float(p['rotation'][2])) for p in particles]
-                draw = dict(interpolants=quad_interpolants(shown))
-                if node['blend']:   # the quad draw's blend is the node's Blend Style, not the material's (vfx)
-                    draw['blend'] = node['blend']
-                material = _entry(decoded, material_path, draw)
-                add(quad_mesh(quads, facing), placed, material, joint)
+                for group in groups:
+                    quads = [dict(centre=p['position'], size=quad_extent(node['scale'], p['size']),
+                                  angle=float(p['rotation'][2])) for p in group]
+                    draw = dict(interpolants=quad_interpolants(_middle(group)))
+                    if node['blend']:   # the quad draw's blend is the node's Blend Style, not the material's (vfx)
+                        draw['blend'] = node['blend']
+                    material = _entry(decoded, material_path, draw)
+                    add(quad_mesh(quads, facing), placed, material, joint)
                 template = QUAD_NOTE
             notes.append((material_path, template, (node['index'], node['render_type_name'], facing) + where
                           + (still, _values_text(shown))))

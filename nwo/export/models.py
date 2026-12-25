@@ -455,6 +455,19 @@ def root_shift(part_rows, body_indices, body_worlds, tolerance=1e-3):
     return shifts[0]
 
 
+def facing_record(mesh, name, bones, hidden):
+    """A view-facing effect mesh for the .blend (nwo.export.rcra_blender.build_facing_effects): Blender axes, the offsets in
+    the view's frame (x right, y up, z toward it) with the facing code, and the bone its centre follows."""
+    centres = np.asarray(mesh['positions'], np.float64).reshape(-1, 3)
+    first = (mesh.get('weights') or [None])[0]
+    joint = first[0][0] if first else None
+    return dict(node=mesh['effect_node'], material=name, hidden=hidden,
+                bone=bones[joint] if joint is not None and joint < len(bones) else None,
+                centres=np.stack([centres[:, 0], -centres[:, 2], centres[:, 1]], 1).tolist(),
+                offsets=np.asarray(mesh['billboard'], np.float64).tolist(), uv=np.asarray(mesh['uv0'], np.float64).tolist(),
+                triangles=np.asarray(mesh['triangles'], np.int64).reshape(-1, 3).tolist())
+
+
 def selected_meshes(decoded, lod, look, effects=True):
     from nwo.formats.native_model import _selected_meshes
     chosen = set(_selected_meshes(decoded['looks'], decoded['mesh_record_count'], lod, look))
@@ -1117,6 +1130,17 @@ class ModelExporter:
                 notes.append(f"Visual effect {Path(row['effect']).stem} at {row['locator']}: "
                              f"{', '.join(row['drawn']) or 'no node'} drawn as meshes, still at one moment"
                              + (f"; left out: {'; '.join(row['skipped'])}" if row['skipped'] else '') + '.')
+        # Effect quads that turn toward the view each frame: a .blend turns them to its camera (build_facing_effects), the
+        # portable formats have no view for them.
+        facing = [m for m in meshes if m.get('billboard') is not None]
+        if facing:
+            meshes = [m for m in meshes if m.get('billboard') is None]
+            portable = [f for f in options.formats if f != 'blend']
+            if portable:
+                notes.append(f"Visual effect quads that face the view are not in the {', '.join(portable)} file(s), which "
+                             f"have no view for them: {', '.join(dict.fromkeys(m['effect_node'] for m in facing))}.")
+            if 'blend' not in options.formats or not options.textures:
+                facing = []
         if not meshes:
             raise ValueError('The selected look/LOD has no geometry')
         need_gltf = any(f in options.formats for f in ('glb', 'gltf', 'fbx', 'usd', 'blend'))   # Blender imports the GLB
@@ -1153,13 +1177,20 @@ class ModelExporter:
             while name in names:
                 name += f'_{slot}'
             names.add(name); obj_names[slot] = name
+        facing_names = {}
+        for slot in dict.fromkeys(m['material']['index'] for m in facing):
+            name = safe_name(material_name(by_index.get(slot, {}), slot), 50)
+            while name in names:
+                name += f'_{slot}'
+            names.add(name); facing_names[slot] = name
+        facing_materials = {name: by_index.get(slot, {}) for slot, name in facing_names.items()}
         translated = None
         if needs_blender and options.textures and tuple(options.formats) == ('blend',):
             # The .blend alone: the game's translated material replaces the glTF one, so its glTF maps are only made for
             # the materials that do not translate.
             folder.mkdir(parents=True, exist_ok=True)
-            translated = self._blender_materials(game, archive, {obj_names[slot]: by_index.get(slot, {}) for slot in used},
-                                                 folder)
+            translated = self._blender_materials(game, archive, {obj_names[slot]: by_index.get(slot, {}) for slot in used}
+                                                 | facing_materials, folder)
         maps = {}
         for slot in used:
             self._check()
@@ -1244,9 +1275,12 @@ class ModelExporter:
             self._check()
             if translated is None and options.textures:
                 translated = self._blender_materials(game, archive,
-                                                     {m['obj_name']: by_index.get(slot, {}) for slot, m in maps.items()}, folder)
+                                                     {m['obj_name']: by_index.get(slot, {}) for slot, m in maps.items()}
+                                                     | facing_materials, folder)
             if translated is not None:
                 materials_json, untranslated = translated
+                if facing:
+                    self._add_facing(materials_json, facing, facing_names, untranslated, meshes, decoded, doc, notes)
                 kept = ', '.join(f'{name} ({why})' for name, why in sorted(untranslated.items()))
                 if untranslated:
                     notes.append(f'{len(untranslated)} material(s) keep the glTF material in Blender: {kept}')
@@ -1624,6 +1658,27 @@ class ModelExporter:
                       colour_correction=atm['colour_correction'], light_grid=env['light_grid'], metered=env['metered'])
         lut = A.read_lut(archive, atm['colour_correction']) if atm['colour_correction'] else None
         return dict(env, record=record, limitations=A.LIMITATIONS, colour_correction=lut)
+
+    @staticmethod
+    def _add_facing(materials_json, facing, names, untranslated, meshes, decoded, doc, notes):
+        """Add the view-facing effect meshes to the materials document the .blend is made from (facing_record). A quad wider
+        than the model (a screen-filling glow or lens flare) starts hidden."""
+        from nwo.viewer.loader import without_effects
+        points = np.concatenate([np.asarray(m['positions'], np.float64).reshape(-1, 3)
+                                 for m in without_effects(decoded, meshes) or meshes])
+        size = float(np.linalg.norm(np.ptp(points, axis=0)))
+        skins = doc.get('skins') or []
+        bones = [doc['nodes'][n]['name'] for n in skins[0]['joints']] if skins else []
+        records = [facing_record(m, names[m['material']['index']], bones,
+                                 2.0 * float(np.abs(np.asarray(m['billboard'])[:, :3]).max()) > size)
+                   for m in facing if names[m['material']['index']] not in untranslated]
+        document = json.loads(Path(materials_json).read_text(encoding='utf-8'))
+        Path(materials_json).write_text(json.dumps(dict(document, facing=records)), encoding='utf-8')
+        if records:
+            notes.append('Visual effect quads that face the view turn to the active camera in the .blend (Geometry Nodes).')
+        hidden = dict.fromkeys(r['node'] for r in records if r['hidden'])
+        if hidden:
+            notes.append(f"Wider than the model, so hidden in the .blend: {', '.join(hidden)}.")
 
     def _blender_convert(self, folder, stem, doc, blob, formats, blender, materials_json=None, scene=False,
                          atmosphere=None, clips=()):

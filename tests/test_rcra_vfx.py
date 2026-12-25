@@ -426,16 +426,19 @@ class VendorEffectsTest(unittest.TestCase):
         entry = rmat.material_textures(self.source, [logo['material']], {})[logo['material']['index']]
         self.assertEqual(entry['forward']['kind'], rmat.TRANSLATED_KIND)
         self.assertIn('m_ColorRGFp16 (0, 6.52)', entry['forward']['limitation'])
-        # The export decode carries the nodes with a fixed facing and leaves out those that face the view.
+        # The export decode carries every drawn node, the view-facing ones with their offsets in ``billboard`` (the .blend
+        # turns them to its camera), and gives each particle of a small node its own draw state.
         export, _data = rcra_game.decode_model(self.source, key, path, False)
-        facing = [m for m in extra if m.get('billboard') is not None]
-        self.assertEqual(len(export['meshes']), len(decoded['meshes']) - len(facing))
-        exported = {m['material']['path'].rsplit('/', 1)[-1] for m in export['meshes'][len(decoded['meshes']) - len(extra):]}
-        self.assertIn('enm_neo_nefarious_swarmer_thrust_ring.material', exported)
-        self.assertNotIn('npc_weapon_vendor_holo_logo.material', exported)
+        effects = [m for m in export['meshes'] if m['index'] >= export['mesh_record_count']]
+        nodes = {m['effect_node'] for m in extra}
+        self.assertEqual({m['effect_node'] for m in effects}, nodes)
+        self.assertEqual({m['effect_node'] for m in effects if m.get('billboard') is not None},
+                         {m['effect_node'] for m in extra if m.get('billboard') is not None})
+        self.assertEqual(sum(len(m['positions']) for m in effects), sum(len(m['positions']) for m in extra))
+        rings = [m for m in effects if m['material']['path'].endswith('enm_neo_nefarious_swarmer_thrust_ring.material')]
+        self.assertEqual(len(rings), 5)
+        self.assertEqual(len({m['material']['index'] for m in rings}), 5)
         self.assertTrue(all(isinstance(m['triangles'], list) for m in export['meshes']))
-        rows = {r['effect'].rsplit('/', 1)[-1]: r for r in export['effects']}
-        self.assertTrue(any('billboard facing' in s for s in rows['npc_weapon_vendor_holo_logo.visualeffect']['skipped']))
         # Blender translates an effect material with its node's draw values and Blend Style, under its own cache key.
         from nwo.games.rcra.blender_export import material_entry
         ring = next(m for m in export['materials'] if m['path'].endswith('enm_neo_nefarious_swarmer_thrust_ring.material'))
