@@ -23,9 +23,8 @@ SHARED_LIGHTING_FILE = Path(__file__).resolve().parents[2] / "assets" / "lightin
 _LIGHTING_KEYS = ("hdri", "hdri_rotation_x_degrees", "hdri_rotation_z_degrees", "world_strength", "view_transform", "look", "exposure", "gamma",
                   "use_compositing")
 # Render Region padding (fractions of the model's own screen size): the longer screen axis gets the
-# first value, the shorter axis the second.  A model taller than wide gets at least the side value
-# horizontally, so the crop leaves breathing space beside it (the hand-widened npc_ryno_dealer.blend crop);
-# a wider model keeps the long padding, since the minimum would only add empty space at its sides.
+# first value (3 % at each end), the shorter axis the second (7.5 % at each side).  A model wider than tall gets
+# the third value on its longer axis instead (5 % at its left and right).
 # Optional "game_tonemap" setting (run.py --tonemap game): in place of the file's view transform, the game's display
 # chain as compositor nodes (nwo/pipeline/game_view_compositor.py) with an identity grade, as the model viewer's
 # "Game (captured)" tonemap: the captured exposure on top of the file's, then the tone curve. The lighting is unchanged.
@@ -38,9 +37,9 @@ def game_tonemap_stops(settings: Dict[str, Any]) -> float:
     return math.log2(float(view["exposure_multiplier"])) + float(settings["exposure"])
 
 
-REGION_PADDING_LONG = 0.10
-REGION_PADDING_SHORT = 0.07
-REGION_PADDING_SIDE = 0.25
+REGION_PADDING_LONG = 0.06
+REGION_PADDING_SHORT = 0.15
+REGION_PADDING_WIDE = 0.10
 # Build camera (Euler XYZ, degrees): a three-quarter view from the model's front right, 45 degrees round from the
 # front and 10 degrees down. Every build keeps this angle and only dollies the camera along its view axis.
 CAMERA_EULER_DEGREES = (80.0, 0.0, 45.0)
@@ -463,19 +462,18 @@ def apply_shared_lighting(scene: Any, lighting: Optional[Any] = None, hdri_path:
 
 
 def region_paddings(width_px: float, height_px: float, long_padding: float = REGION_PADDING_LONG,
-                    short_padding: float = REGION_PADDING_SHORT, side_padding: float = REGION_PADDING_SIDE) -> tuple:
+                    short_padding: float = REGION_PADDING_SHORT, wide_padding: float = REGION_PADDING_WIDE) -> tuple:
     """(pad_x, pad_y) fractions for a model box of ``width_px`` x ``height_px`` on screen.
 
     The longer screen axis (judged in pixels) takes ``long_padding``, the shorter takes ``short_padding``,
-    and for a model taller than wide the horizontal padding is raised to at least ``side_padding``.  The camera fit and the Render
-    Region both use this rule, so the axis that decides the camera distance is the one the crop pads."""
+    and the longer axis of a model wider than tall takes ``wide_padding``; each is split over the two sides.  The camera fit and the Render Region both use this rule, so the axis that decides the camera distance is the one the crop pads."""
     if height_px >= width_px:  # taller than wide: vertical gets the long padding
-        return max(short_padding, side_padding), long_padding
-    return long_padding, short_padding
+        return short_padding, long_padding
+    return wide_padding, short_padding
 
 
 def padded_region(bounds: Any, pixel_size: Any, long_padding: float = REGION_PADDING_LONG,
-                  short_padding: float = REGION_PADDING_SHORT, side_padding: float = REGION_PADDING_SIDE) -> tuple:
+                  short_padding: float = REGION_PADDING_SHORT, wide_padding: float = REGION_PADDING_WIDE) -> tuple:
     """Render Region fractions (min_x, min_y, max_x, max_y) around a model box.
 
     ``bounds`` is (x0, y0, x1, y1) in normalised camera-frame coordinates (origin bottom-left).
@@ -484,7 +482,7 @@ def padded_region(bounds: Any, pixel_size: Any, long_padding: float = REGION_PAD
     x0, y0, x1, y1 = (float(v) for v in bounds)
     width_px = (x1 - x0) * float(pixel_size[0])
     height_px = (y1 - y0) * float(pixel_size[1])
-    pad_x, pad_y = region_paddings(width_px, height_px, long_padding, short_padding, side_padding)
+    pad_x, pad_y = region_paddings(width_px, height_px, long_padding, short_padding, wide_padding)
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     half_w, half_h = (x1 - x0) * (1 + pad_x) / 2, (y1 - y0) * (1 + pad_y) / 2
     return (max(0.0, cx - half_w), max(0.0, cy - half_h), min(1.0, cx + half_w), min(1.0, cy + half_h))
@@ -575,7 +573,7 @@ def fit_render_region(scene: Any, long_padding: float = REGION_PADDING_LONG,
         render.border_max_x = render.border_max_y = 1.0
         return {"status": "full_frame_no_visible_mesh", "model_bounds": None,
                 "region": [0.0, 0.0, 1.0, 1.0], "padding_long": long_padding,
-                "padding_short": short_padding,
+                "padding_short": short_padding, "padding_wide": REGION_PADDING_WIDE,
                 "reason": "No visible mesh; preserving the diagnostic rig camera and full frame"}
     clip = np.vstack(clip_points)
     effect = np.concatenate(effects)
@@ -591,7 +589,7 @@ def fit_render_region(scene: Any, long_padding: float = REGION_PADDING_LONG,
     render.use_crop_to_border = True
     render.border_min_x, render.border_min_y, render.border_max_x, render.border_max_y = region
     return {"model_bounds": [float(v) for v in bounds], "region": [float(v) for v in region],
-            "padding_long": long_padding, "padding_short": short_padding}
+            "padding_long": long_padding, "padding_short": short_padding, "padding_wide": REGION_PADDING_WIDE}
 
 
 # --- Render size -------------------------------------------------------------------------------
@@ -778,7 +776,7 @@ def frame_camera_zoom(scene: Any, points: Any = None) -> Dict[str, Any]:
         clip = np.c_[cam, np.ones(len(cam))] @ projection.T
         return clip[:, :2] / clip[:, 3:4]
 
-    pads = (REGION_PADDING_SIDE, REGION_PADDING_LONG)
+    pads = (REGION_PADDING_SHORT, REGION_PADDING_LONG)
     lateral = np.zeros(3)  # sideways slide of the optical axis that centres the model on screen
     for _ in range(12):
         axis_point = centre + lateral
