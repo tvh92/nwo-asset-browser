@@ -711,6 +711,34 @@ print('LIGHT ' + json.dumps(dict(lit=lit, centre=centre, centre_without=centre_w
         self.assertTrue(np.isnan(want['albedo']).all() and np.isnan(want['normal']).all())
 
 
+class WorldDiscardTests(unittest.TestCase):
+    """_world_discard: a cut through a noise placed by the world position, not one by the screen position."""
+    def discard(self, camera, address=True):
+        g = sm5.Graph()
+        x = g.input('VIEW.x', 'f')
+        if camera:
+            x = g.op('add', x, g.input('CAMERA.x', 'f'))
+        else:   # reads the camera, but the noise stays with the screen
+            x = g.op('add', x, g.op('mul', g.input('CAMERA.x', 'f'), g.const('f', 0.5)))
+        zero = g.const('f', 0.0)
+        noise = g.op('frc', g.op('mul', x if address else g.input('TEXCOORD.x', 'f'), g.const('f', 3.0)))
+        return g, g.op('lt', g.op('add', noise, g.const('f', -0.5)), zero)
+
+    def test_world_noise_is_told_from_screen_noise(self):
+        self.assertTrue(rsurface._world_discard(*self.discard(True)))
+        self.assertFalse(rsurface._world_discard(*self.discard(False)))
+        self.assertFalse(rsurface._world_discard(*self.discard(True, address=False)))
+
+    def test_object_members_reach_the_interpolants(self):
+        from nwo.games.rcra import shaders as rshaders
+        members = {'m_CustomXYFp16': (rshaders.half_pair(0.25, 0.5),), 'm_CustomZRandFp16': (rshaders.half_pair(2.0, 0.75),),
+                   'm_ColorBMiscFp16': (rshaders.half_pair(4.0, 1.5),)}
+        with rshaders.draw_override(dict(object=members)):
+            self.assertEqual(rshaders.object_interpolants(), {'TEXCOORD7.x': 0.25, 'TEXCOORD7.y': 0.5, 'TEXCOORD7.z': 2.0,
+                                                              'TEXCOORD6.z': 0.75, 'TEXCOORD6.y': 1.5})
+        self.assertEqual(rshaders.object_interpolants(), {})
+
+
 def _q(x):
     return int(math.floor(min(max(x, 0.0), 1.0) * 255.0 + 0.5))
 
@@ -785,6 +813,31 @@ class RealSurfaceTests(unittest.TestCase):
             for alpha, clipped in ((threshold - 0.05, True), (threshold + 0.05, False), (0.95, False)):
                 out = rsurface.evaluate_recipe(recipe, values, lambda node, args, a=alpha: [0.5, 0.5, 0.5, a])
                 self.assertEqual(bool(out['clip']), clipped, (path, alpha))
+
+    def test_lightning_dissolves_through_a_noise_in_world_space(self):
+        """The electric arcs keep a point where a noise at its world position is above the draw's custom X: other points
+        differ, a moved camera does not, and a higher custom X cuts more."""
+        from nwo.games.rcra import shaders as rshaders
+        path = 'material/visualeffect/global/gbl_electric_volt_mesh/gbl_electric_volt_mesh.material'
+        kept = {}
+        for custom in (0.3, 0.6):
+            override = dict(object={'m_CustomXYFp16': (rshaders.half_pair(custom, 0.0),)})
+            with tempfile.TemporaryDirectory() as tmp:
+                entry = blender_export.material_entry(self.source, path, Path(tmp), override=override)
+
+            def clip(point, camera):
+                values = defaultdict(float, {'SV_IsFrontFace': True, 'TEXCOORD2.z': 1.0})
+                for c, p, x in zip('xyz', point, camera):
+                    values['VIEW.' + c], values['CAMERA.' + c] = p - x, x
+                noise = lambda node, args: [(round(args[0], 3) * 0.618 + round(args[1], 3) * 0.414) % 1.0] * 4   # noqa: E731
+                return bool(rsurface.evaluate_recipe(entry['recipe'], values, noise)['clip'])
+            points = [(0.37 * i, 0.21 * i, 0.5) for i in range(40)]
+            cut = [clip(p, (0.0, 0.0, 0.0)) for p in points]
+            self.assertEqual(cut, [clip(p, (4.0, -2.0, 6.0)) for p in points])
+            kept[custom] = cut.count(False)
+        self.assertGreater(40, kept[0.3])
+        self.assertGreater(kept[0.3], kept[0.6])
+        self.assertGreater(kept[0.6], 0)
 
     def test_view_direction_writer_takes_the_forward_view(self):
         """The dimensional glass normalises the direction to the camera: under review values that is NaN, so it is translated

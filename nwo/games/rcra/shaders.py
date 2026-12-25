@@ -152,6 +152,21 @@ def override_interpolants():
     return dict((DRAW_OVERRIDE.get() or {}).get('interpolants') or {})
 
 
+def object_interpolants():
+    """The interpolants the engine's model vertex program passes on from the object members a draw_override sets:
+    TEXCOORD6.yz = (Misc, Rand) and TEXCOORD7.xyz = custom X, Y, Z. {} without such members."""
+    import numpy as np
+    members, out = override_object(), {}
+    for member, low, high in (('m_CustomXYFp16', 'TEXCOORD7.x', 'TEXCOORD7.y'), ('m_CustomZRandFp16', 'TEXCOORD7.z', 'TEXCOORD6.z'),
+                              ('m_ColorBMiscFp16', None, 'TEXCOORD6.y')):
+        if member in members:
+            word, = members[member]
+            for name, half in ((low, word & 0xFFFF), (high, word >> 16)):
+                if name:
+                    out[name] = float(np.uint16(half).view(np.float16))
+    return out
+
+
 def half_pair(low, high):
     """Two fp16 values packed in one u32, low half first (m_ColorRGFp16, m_ColorBMiscFp16)."""
     import numpy as np

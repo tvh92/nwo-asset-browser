@@ -754,6 +754,12 @@ def _material_entry(source, material_path, folder, texture_cache=None, graph_cac
         del results['forward'], recipes['forward']
         if 'recipe' not in results:
             return dict(error=errors.get('recipe') or errors['forward'], graph=graph_path, blend=blend)
+    if 'recipe' in recipes and rsurface.reads_scene(recipes['recipe']):
+        # heat distortion: its albedo is the scene behind it, which the forward colour already passes on (lit_background)
+        errors['recipe'] = 'Unsupported: its albedo is the scene behind it, which the forward colour passes on instead'
+        del results['recipe'], recipes['recipe']
+        if 'forward' not in results:
+            return dict(error=errors['recipe'], graph=graph_path, blend=blend)
     if blend == 'modulate' and 'forward' in recipes and _reads_background(recipes['forward']):
         errors['forward'] = 'Unsupported: a modulate material that passes the scene behind through is not linear in it'
         del results['forward'], recipes['forward']

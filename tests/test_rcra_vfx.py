@@ -4,6 +4,7 @@ import os
 import struct
 import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -311,6 +312,20 @@ class VendorEffectsTest(unittest.TestCase):
         kinds = [(n['render_type_name'], n['emitter']) for n in decoded['nodes']]
         self.assertEqual(kinds, [('SingleQuad', None), ('MultiModels', 0), ('MultiQuads', 1)])
         self.assertEqual(decoded['nodes'][1]['asset'], 'visualeffect/model/ammo_pip_hologram_source_rays.model')
+
+    def test_heat_distortion_exports_without_the_scene_as_its_albedo(self):
+        """The vendor's exhaust distortion lights the scene behind it: Blender has no node for that scene, and the forward
+        colour already passes it on, so the entry carries no surface."""
+        from nwo.games import rcra_game
+        from nwo.games.rcra import blender_export, surface as rsurface
+        path = 'characters/weapons_vendor/weapons_vendor.model'
+        key = next(k for k in self.source.resolve(path) if self.source.entries[k]['type'] == 'model')
+        decoded, _data = rcra_game.decode_model(self.source, key, path, True)
+        row = next(m for m in decoded['materials'] if m.get('draw') and 'exhaust_heat_distortion' in m['path'])
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = blender_export.material_entry(self.source, row['path'], Path(tmp), override=row['draw'])
+        self.assertNotIn('recipe', {k for k in entry if entry[k]})
+        self.assertFalse(rsurface.reads_scene(entry['forward']))
 
     def test_vendor_conduit_attachments(self):
         found = vfx.conduit_effects(self.data('conduit/characters/npc/npc_civ_robot_04_vfx/weapons_vendor_vfx.conduit'))

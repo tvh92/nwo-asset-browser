@@ -1683,6 +1683,10 @@ def make_invisible(material):
 
 
 FACING_ATTRIBUTE, FACING_CODE = 'rc_facing_offset', 'rc_facing_code'
+# Quads of several nodes often share a centre (a flare's glow, streaks and core) and then lie in one plane, where Cycles
+# picks their order per sample and loses layers: grain. Each node's quads stand FACING_STEP nearer the camera than the last's,
+# in the effect's node order. The step is an export choice, not game data.
+FACING_LAYER, FACING_STEP = 'rc_facing_layer', 4e-3
 BEAM_ATTRIBUTE = 'rc_beam_end'   # a beam vertex's neighbour at the beam's other end (vertex index)
 FACING_GROUP = 'Rift Apart face the view'
 
@@ -1692,7 +1696,8 @@ def _facing_group():
     its quad's centre and moves by FACING_ATTRIBUTE along the view's axes (kCamera, code 1), or in a frame that looks at
     the camera with world Z as its up hint (kBillboard, code 2), as rcra_glsl.BILLBOARD_VERTEX does in the viewer.
     A beam (code 3) already lies along its tail and moves by the offset's x along normalize(way to the camera x tail). The
-    tail's direction is the way to BEAM_ATTRIBUTE's vertex times the offset's y, read after the rig, so it follows the rig."""
+    tail's direction is the way to BEAM_ATTRIBUTE's vertex times the offset's y, read after the rig, so it follows the rig.
+    Every quad also moves FACING_LAYER toward the camera."""
     group = bpy.data.node_groups.get(FACING_GROUP)
     if group is not None:
         return group
@@ -1762,7 +1767,8 @@ def _facing_group():
     link(vector('SCALE', side, scale=values.outputs['X']), offset.inputs['True'])
     move = nodes.new('GeometryNodeSetPosition')
     link(source.outputs[0], move.inputs['Geometry'])
-    link(offset.outputs[0], move.inputs['Offset'])
+    nearer = vector('SCALE', vector('NORMALIZE', toward.outputs['Vector']), scale=attribute(FACING_LAYER, 'FLOAT'))
+    link(vector('ADD', offset.outputs[0], nearer), move.inputs['Offset'])
     link(move.outputs[0], target.inputs[0])
     return group
 
@@ -1778,7 +1784,7 @@ def build_facing_effects(entries, records):
     additive, nodes = False, {}
     for record in records:
         nodes.setdefault((record['node'], record['hidden']), []).append(record)
-    for (node, hidden), rows in nodes.items():
+    for layer_index, ((node, hidden), rows) in enumerate(nodes.items()):
         centres, offsets, ends, uvs, faces, slots, bones = [], [], [], [], [], [], {}
         mesh = bpy.data.meshes.new(node)
         for row in rows:
@@ -1811,6 +1817,7 @@ def build_facing_effects(entries, records):
             'vector', [c for row in offsets for c in row[:3]])
         mesh.attributes.new(BEAM_ATTRIBUTE, 'INT', 'POINT').data.foreach_set('value', ends)
         mesh.attributes.new(FACING_CODE, 'FLOAT', 'POINT').data.foreach_set('value', [row[3] for row in offsets])
+        mesh.attributes.new(FACING_LAYER, 'FLOAT', 'POINT').data.foreach_set('value', [layer_index * FACING_STEP] * len(centres))
         obj = bpy.data.objects.new(node, mesh)
         for collection in collections:
             collection.objects.link(obj)

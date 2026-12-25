@@ -212,9 +212,11 @@ INTERPOLANT_NOTE = ' Interpolants the caller sets: %s.'
 
 
 def _draw_inputs(bindings, material_data):
-    """Bind the plain instance's draw alpha (material.draw_interpolants), then any interpolants of the current
-    rshaders.draw_override, on every translation of the material (surface, forward and its light splits)."""
+    """Bind the plain instance's draw alpha (material.draw_interpolants), then what the vertex program passes on from the
+    object members of the current rshaders.draw_override, then its interpolants, on every translation of the material
+    (surface, forward and its light splits)."""
     bindings.interpolants.update(rmaterial.draw_interpolants(material_data))
+    bindings.interpolants.update(rshaders.object_interpolants())
     bindings.interpolants.update(rshaders.override_interpolants())
 
 
@@ -514,6 +516,9 @@ VIEW_NOTE = ('The writer reads the view direction, which the review screen posit
              'point offset and camera position are inputs (VIEW, CAMERA), and screen coordinates are that offset.')
 
 
+VIEW_CLIP_NOTE = ('The writer discards by the world position (a dissolve through a noise in world space), which the review screen '
+                  'position fixes at one point. It is translated with the view of the forward profile instead: the camera-to-'
+                  'point offset and camera position are inputs (VIEW, CAMERA), and screen coordinates are that offset.')
 NAN_NOTE = ('Under the neutral values some terms are undefined (NaN): the program divides by a per-object or per-draw value '
             'the game sets at run time (an animation frame count, a random seed), which the neutral object holds at 0. '
             'Renderers resolve the NaN by D3D rules (blender_recipe); a texture read at an undefined address is undefined.')
@@ -537,7 +542,8 @@ def surface(graph_data, material_data, slot=rshaders.SLOT_GBUFFER, texture_sizes
     program's own lighting (the Blender export; the viewer draws that lighting itself).
 
     A writer whose terms depend on NaN under the review screen position (it reads the view direction) is translated again
-    with the forward profile's view (_ViewBindings, VIEW_NOTE), and that translation is used when it has no NaN.
+    with the forward profile's view (_ViewBindings, VIEW_NOTE), and that translation is used when it has no NaN. So is a
+    writer with a discard of its own whose depth-only program cuts by the world position (VIEW_CLIP_NOTE): both clip alike.
 
     ``program`` replaces the graph's writer with an engine program: dict(shader, cb2 [floats], units {binding: path},
     named {constant: value}, limitations [text], discard: False to drop the program's own discard, and optionally
@@ -548,16 +554,19 @@ def surface(graph_data, material_data, slot=rshaders.SLOT_GBUFFER, texture_sizes
     Returns dict(graph, terms {name: node}, textures {binding: path}, inputs [names], limitations [text]).
     Raises Unsupported when the writer is not the engine packing or keeps non-portable operations."""
     result = _surface(graph_data, material_data, slot, texture_sizes, _Bindings, program, blended_albedo)
-    if not _reads_nan(result):
+    clips_by_view = result.pop('clips_by_view')
+    if not _reads_nan(result) and not clips_by_view:
         return result
     try:
         viewed = _surface(graph_data, material_data, slot, texture_sizes, _ViewBindings, program, blended_albedo)
     except Unsupported:
         viewed = None
     if viewed is not None and not _reads_nan(viewed):
-        viewed['limitations'].append(VIEW_NOTE)
+        viewed.pop('clips_by_view')
+        viewed['limitations'].append(VIEW_CLIP_NOTE if clips_by_view else VIEW_NOTE)
         return viewed
-    result['limitations'].append(NAN_NOTE)
+    if _reads_nan(result):
+        result['limitations'].append(NAN_NOTE)
     return result
 
 
@@ -578,11 +587,13 @@ def _surface(graph_data, material_data, slot, texture_sizes, binding_class, prog
     g = tr.graph
     if program and not program.get('discard', True):   # the program's own discard is not the material's (fur shells)
         tr.discard = g.const('b', False)
-    depth_limitations = []
+    depth_limitations, clips_by_view = [], False
     if program is None and slot in (rshaders.SLOT_GBUFFER, rshaders.SLOT_GBUFFER_SHORT) \
             and rmaterial.material_blend(material_data) == 'opaque':
+        own_discard = g.value(tr.discard) is not False
         tr.discard = _depth_clip(g, tr.discard, graph_data, cb2, units, texture_sizes, binding_class, material_data,
                                  depth_limitations)
+        clips_by_view = own_discard and WORLD_CLIP_NOTE in depth_limitations
     out = lambda r, c: tr.outputs.get(('o', r, c))   # noqa: E731
     if any(out(r, c) is None for r, c in ((0, 0), (0, 1), (0, 2), (0, 3), (1, 0), (1, 1), (1, 2), (1, 3))):
         raise Unsupported('Writer does not write the NormalSpec and DiffuseEmis targets')
@@ -656,7 +667,8 @@ def _surface(graph_data, material_data, slot, texture_sizes, binding_class, prog
             notes = [x for x in lit['limitations'] if not (blended and x == FORWARD_UNLIT_NOTE)]
             limitations += [x for x in notes if x not in limitations] + ([BLENDED_ALBEDO_NOTE] if blended else [])
     limitations += class_limitations
-    return _portable(g, terms, bindings, graph_data, material_data, tr, limitations, 'Surface')
+    return dict(_portable(g, terms, bindings, graph_data, material_data, tr, limitations, 'Surface'),
+                clips_by_view=clips_by_view)
 
 
 DEPTH_CLIP_NOTE = ('Alpha test: the depth-only program (pass slot 8) discards where its coverage falls below the '
@@ -665,6 +677,7 @@ DEPTH_CLIP_NOTE = ('Alpha test: the depth-only program (pass slot 8) discards wh
 DEPTH_CLIP_FAILED_NOTE = 'The depth-only program (pass slot 8) does not translate (%s); its alpha test is not applied.'
 DEPTH_VIEW_NOTE = (' It reads the view (a fade near the camera, a dither): translated with the view of the forward '
                    'profile (VIEW, CAMERA).')
+WORLD_CLIP_NOTE = 'The alpha test cuts through a noise in world space.'
 DEPTH_TRIALS = 32
 
 
@@ -704,6 +717,41 @@ def _same_discard(plain, viewed, trials=DEPTH_TRIALS):
     return True
 
 
+def _world_discard(graph, root, trials=DEPTH_TRIALS):
+    """Whether a view-bound discard is a cut through a texture placed by the world position (a dissolve through a noise in
+    world space): it changes from point to point with every other input fixed, and not when only the camera moves (VIEW and
+    CAMERA change by opposite steps). _same_discard, whose texels do not depend on the address, cannot see it. A discard by
+    the screen position (a dither) changes with the camera and is not one: VIEW is no pixel position."""
+    import random
+    rng = random.Random(0x5EED)
+    names = {graph.nodes[i]['name'] for i in graph.reachable([root]) if graph.nodes[i]['op'] == 'input'}
+    if not names & {'CAMERA.x', 'CAMERA.y', 'CAMERA.z'}:
+        return False
+    varies = False
+    for _ in range(trials):
+        inputs = {n: rng.uniform(0.0, 1.0) if n.startswith('TEXCOORD.') else rng.uniform(-1.0, 1.0) for n in names}
+        inputs['SV_IsFrontFace'] = True
+        texels, results = {}, []
+
+        def texel(node, args, texels=texels):   # one random texel per texture and address
+            address = node.get('binding'), tuple(round(a, 2) if isinstance(a, float) and math.isfinite(a) else str(a)
+                                                 for a in args)
+            return texels.setdefault(address, [rng.uniform(0.0, 1.0) for _ in range(4)])
+        for point in range(4):
+            point = [rng.uniform(-8.0, 8.0) for _ in range(3)]
+            seen = []
+            for _camera in range(2):
+                camera = [rng.uniform(-8.0, 8.0) for _ in range(3)]
+                inputs.update({'CAMERA.' + c: x for c, x in zip('xyz', camera)})
+                inputs.update({'VIEW.' + c: p - x for c, p, x in zip('xyz', point, camera)})
+                seen.append(bool(sm5.evaluate(graph, [root], inputs, texel)[root]))
+            if seen[0] != seen[1]:
+                return False
+            results.append(seen[0])
+        varies = varies or len(set(results)) > 1
+    return varies
+
+
 def _depth_clip(g, discard, graph_data, cb2, units, texture_sizes, binding_class, material_data, limitations):
     """``discard`` ORed with the discard of the graph's depth-only program (pass slot 8), imported into ``g``. An opaque
     material's G-buffer pass draws after that program, at equal depth, so a pixel it discards is never written (the
@@ -711,19 +759,21 @@ def _depth_clip(g, discard, graph_data, cb2, units, texture_sizes, binding_class
 
     The program is translated with the writer's bindings and with the forward profile's view (_ViewBindings): some fade
     near the camera, which the review screen position puts about one unit away. The view-bound one is used unless the
-    other agrees with it (_same_discard) and so reads less. Appends DEPTH_CLIP_NOTE when the discard is not constant
-    false, DEPTH_CLIP_FAILED_NOTE when it does not translate."""
+    other agrees with it (_same_discard) and so reads less, or when it cuts by the world position (_world_discard).
+    Appends DEPTH_CLIP_NOTE when the discard is not constant false, DEPTH_CLIP_FAILED_NOTE when it does not translate."""
     try:
         if rshaders.SLOT_DEPTH not in rshaders.pass_table(graph_data):
             return discard
         shader = rshaders.pass_shader(graph_data, rshaders.SLOT_DEPTH)
     except ValueError:
         return discard
+    world = False
     try:
         chosen = viewed = _depth_translation(shader, cb2, units, texture_sizes, _ViewBindings, material_data)
         if binding_class is not _ViewBindings:
             plain = _depth_translation(shader, cb2, units, texture_sizes, binding_class, material_data)
-            if _same_discard(plain[:2], viewed[:2]):
+            world = _world_discard(*viewed[:2])
+            if not world and _same_discard(plain[:2], viewed[:2]):
                 chosen = plain
     except Unsupported as error:
         limitations.append(DEPTH_CLIP_FAILED_NOTE % error)
@@ -735,6 +785,8 @@ def _depth_clip(g, discard, graph_data, cb2, units, texture_sizes, binding_class
                      for i in graph.reachable([root]))
     limitations.append(DEPTH_CLIP_NOTE % bindings.interpolants.get(rmaterial.ALPHA_TEST_INPUT, 0.0)
                        + (DEPTH_VIEW_NOTE if reads_view else ''))
+    if world:
+        limitations.append(WORLD_CLIP_NOTE)
     depth, = _import(g, graph, [root])
     return depth if g.value(discard) is False else g.op('b_or', discard, depth)
 
