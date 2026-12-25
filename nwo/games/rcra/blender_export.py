@@ -447,8 +447,8 @@ def _reads_background(recipe):
 # A lit additive material's G-buffer surface stands in for its forward program's lighting in Blender only where the two
 # agree: the forward colour's key-light term (surface.forward_lighting: colour(L, LIGHT) - colour(L, 0)) equals the class-0
 # apply program (lighting.direct) run on the surface's terms, at random inputs and texels, within the G-buffer's 8-bit F0
-# and gloss (relative, with a floor). The unicroid wasp's hummingbird wing agrees within 0.9 %; star fields and the wine
-# glass light other terms (14 and 44 times off) and stay unlit.
+# and gloss (relative, with a floor). The unicroid wasp's hummingbird wing agrees within 0.9 %; star fields
+# light other terms (14 times off) and stay unlit. One on a forward technique is checked by _additive_reflectance.
 FORWARD_LIT_TOLERANCE = 0.02
 FORWARD_LIT_FLOOR = 0.05
 FORWARD_LIT_TRIALS = 24
@@ -477,22 +477,14 @@ def _specular_bracket(apply, inputs):
     return [min(o[k] for o in outs) for k in range(3)], [max(o[k] for o in outs) for k in range(3)]
 
 
-def forward_light_matches_surface(forward_lit, surface, apply, trials=FORWARD_LIT_TRIALS, seed=3, specular=False):
-    """None when the forward key-light term (recipe ``forward_lit``, terms colour.r/g/b of L and LIGHT) equals ``apply``
-    (lighting.direct of class 0) on the terms of ``surface`` (a G-buffer recipe), else the reason. With ``specular`` the
-    term is the forward program's specular term alone (surface.forward_specular), and it must lie between the apply
-    program's specular parts at the 8-bit F0 and gloss steps around the surface's (_specular_bracket), within the
-    tolerance. Each trial draws a normal (TEXCOORD2), a tangent (TEXCOORD3) and UVs, a key light on the
-    normal's side and a camera in front, and one texel per binding shared by both recipes; inputs neither names are
-    uniform in [-1, 1]."""
+def _light_trials(names, trials, seed):
+    """Yields (input values, sample function, depth) per trial of forward_light_matches_surface: ``names`` are the inputs."""
     import random
     rng = random.Random(seed)
-    names = set(forward_lit['inputs']) | set(surface['inputs'])
-    compared, worst = 0, 0.0
     for _trial in range(trials):
         texels = {}
 
-        def sample(node, _args):
+        def sample(node, _args, texels=texels):
             return texels.setdefault(node.get('binding'), [rng.uniform(0.1, 0.9) for _ in range(4)])
         values = {name: rng.uniform(-1.0, 1.0) for name in sorted(names)}
         n, light, view = _unit(rng), _unit(rng), _unit(rng)
@@ -510,14 +502,33 @@ def forward_light_matches_surface(forward_lit, surface, apply, trials=FORWARD_LI
                            'VIEW.' + c: view[k] * depth})
         for name in ('TEXCOORD.x', 'TEXCOORD.y', 'TEXCOORD1.x', 'TEXCOORD1.y'):
             values[name] = rng.random()
+        yield values, sample, depth
+
+
+def _apply_inputs(terms, values, depth):
+    """The class-0 apply program's inputs for a surface's evaluated ``terms`` in a trial, under a unit white key light."""
+    inputs = {name: terms[name] for name in lighting.INPUTS if name in terms}
+    inputs.update({name: values[name] for name in ('L.x', 'L.y', 'L.z', 'VIEW.x', 'VIEW.y', 'VIEW.z')})
+    inputs.update({'LIGHT.r': 1.0, 'LIGHT.g': 1.0, 'LIGHT.b': 1.0, 'DEPTH': depth})
+    return inputs
+
+
+def forward_light_matches_surface(forward_lit, surface, apply, trials=FORWARD_LIT_TRIALS, seed=3, specular=False):
+    """None when the forward key-light term (recipe ``forward_lit``, terms colour.r/g/b of L and LIGHT) equals ``apply``
+    (lighting.direct of class 0) on the terms of ``surface`` (a G-buffer recipe), else the reason. With ``specular`` the
+    term is the forward program's specular term alone (surface.forward_specular), and it must lie between the apply
+    program's specular parts at the 8-bit F0 and gloss steps around the surface's (_specular_bracket), within the
+    tolerance. Each trial draws a normal (TEXCOORD2), a tangent (TEXCOORD3) and UVs, a key light on the
+    normal's side and a camera in front, and one texel per binding shared by both recipes; inputs neither names are
+    uniform in [-1, 1]."""
+    compared, worst = 0, 0.0
+    for values, sample, depth in _light_trials(set(forward_lit['inputs']) | set(surface['inputs']), trials, seed):
         off = rsurface.evaluate_recipe(forward_lit, dict(values, **{'LIGHT.' + c: 0.0 for c in 'rgb'}), sample)
         on = rsurface.evaluate_recipe(forward_lit, dict(values, **{'LIGHT.' + c: 1.0 for c in 'rgb'}), sample)
         terms = rsurface.evaluate_recipe(surface, values, sample)
         if terms.get('class', 0.0) != 0.0:
             return 'its G-buffer surface is not lighting class 0'
-        inputs = {name: terms[name] for name in lighting.INPUTS if name in terms}
-        inputs.update({name: values[name] for name in ('L.x', 'L.y', 'L.z', 'VIEW.x', 'VIEW.y', 'VIEW.z')})
-        inputs.update({'LIGHT.r': 1.0, 'LIGHT.g': 1.0, 'LIGHT.b': 1.0, 'DEPTH': depth})
+        inputs = _apply_inputs(terms, values, depth)
         got = [on['colour.' + c] - off['colour.' + c] for c in 'rgb']
         if specular:
             lows, highs = _specular_bracket(apply, inputs)
@@ -550,6 +561,88 @@ def _forward_lit(source, graph, data, surface):
         return str(error)
     apply = lighting.direct(source.root, 0, disk=getattr(source, 'translation_disk_cache', None))
     return forward_light_matches_surface(lit, surface, apply) or True
+
+
+def forward_diffuse_matches_surface(lit, specular, surface, trials=FORWARD_LIT_TRIALS, seed=9):
+    """None when the forward key-light term (recipe ``lit``) less its specular term (recipe ``specular``) is the albedo of
+    ``surface`` under Lambert light, albedo x max(N.L, 0), at random inputs and texels (_light_trials), else the reason: a
+    tint above 1, a negative one or a two-sided light has no such albedo."""
+    compared, worst = 0, 0.0
+    names = set(lit['inputs']) | set(specular['inputs']) | set(surface['inputs'])
+    for values, sample, _depth in _light_trials(names, trials, seed):
+        dark, white = (dict(values, **{'LIGHT.' + c: x for c in 'rgb'}) for x in (0.0, 1.0))
+        off, on = (rsurface.evaluate_recipe(lit, v, sample) for v in (dark, white))
+        shine, terms = rsurface.evaluate_recipe(specular, white, sample), rsurface.evaluate_recipe(surface, values, sample)
+        facing = max(sum(terms['normal.' + c] * values['L.' + c] for c in 'xyz'), 0.0)
+        pairs = [(on['colour.' + c] - off['colour.' + c] - shine['colour.' + c], terms['albedo.' + c] * facing) for c in 'rgb']
+        if all(math.isfinite(x) for pair in pairs for x in pair):
+            compared += 1
+            worst = max([worst] + [abs(a - b) / max(FORWARD_LIT_FLOOR, abs(b)) for a, b in pairs])
+    if not compared:
+        return 'no finite trial'
+    if worst > FORWARD_LIT_TOLERANCE:
+        return 'its key-light diffuse term is not its albedo under Lambert light (%.3g relative)' % worst
+    return None
+
+
+def _additive_reflectance(source, graph, data, surface):
+    """_blended_reflectance of a lit additive material: its F0 and gloss read from the program (_blended_reflectance) or
+    solved as a constant (_constant_reflectance), and its diffuse light checked too (forward_diffuse_matches_surface)."""
+    merged, recipe = _blended_reflectance(source, graph, data, surface)
+    if merged is None:
+        merged, recipe = _constant_reflectance(source, graph, data, surface)
+    if merged is None:
+        return None, recipe
+    try:
+        lit, specular = (rsurface.fold_nan(rsurface.export_recipe(
+            term(graph, data, texture_sizes=lambda path: texture_size(source, path))))
+            for term in (rsurface.forward_lighting, rsurface.forward_specular))
+    except (rsurface.Unsupported, ValueError, KeyError) as error:
+        return None, str(error)
+    reason = forward_diffuse_matches_surface(lit, specular, recipe)
+    return (None, reason) if reason else (merged, recipe)
+
+
+def solve_constant_f0(specular, surface, apply, trials=FORWARD_LIT_TRIALS, seed=5):
+    """The (r, g, b) F0 at which ``apply`` on ``surface`` gives the key-light specular term ``specular`` (recipe, as in
+    forward_light_matches_surface), or None. The apply program's specular is linear in F0 from the 8-bit step 128 up, so
+    each trial solves it from two steps; the median is only a candidate, which the caller checks."""
+    low, solved = (128.0 / 255.0) ** 2, []
+    for values, sample, depth in _light_trials(set(specular['inputs']) | set(surface['inputs']), trials, seed):
+        got = rsurface.evaluate_recipe(specular, dict(values, **{'LIGHT.' + c: 1.0 for c in 'rgb'}), sample)
+        inputs = _apply_inputs(rsurface.evaluate_recipe(surface, values, sample), values, depth)
+        ends = [rsurface.evaluate_recipe(apply, dict(inputs, **{'f0.' + c: f0 for c in 'rgb'}),
+                                         lambda *a: (0.0, 0.0, 0.0, 0.0)) for f0 in (low, 1.0)]
+        row = []
+        for c in 'rgb':
+            a, b = (end['specular.' + c] for end in ends)
+            if b - a > 1e-6 and math.isfinite(got['colour.' + c]):
+                row.append(low + (1.0 - low) * (got['colour.' + c] - a) / (b - a))
+        if len(row) == 3:
+            solved.append(row)
+    if not solved:
+        return None
+    return tuple(min(max(sorted(column)[len(column) // 2], 0.0), 1.0) for column in zip(*solved))
+
+
+def _constant_reflectance(source, graph, data, surface):
+    """_blended_reflectance for a program that holds its F0 as a constant, folded into the specular term: that F0
+    (solve_constant_f0) with the surface's own gloss, under the same check."""
+    try:
+        term = rsurface.forward_specular(graph, data, texture_sizes=lambda path: texture_size(source, path))
+        if rsurface.FORWARD_SPECULAR_NOTE not in term['limitations']:
+            return None, 'the forward colour has diffuse light factors with different coefficients'
+        specular = rsurface.fold_nan(rsurface.export_recipe(term))
+    except (rsurface.Unsupported, ValueError, KeyError) as error:
+        return None, str(error)
+    apply = lighting.direct(source.root, 0, disk=getattr(source, 'translation_disk_cache', None))
+    f0 = solve_constant_f0(specular, rsurface.blender_recipe(rsurface.export_recipe(surface)), apply)
+    if f0 is None:
+        return None, 'no constant F0 solves its specular term'
+    merged = rsurface.with_constant_reflectance(surface, f0)
+    recipe = rsurface.blender_recipe(rsurface.export_recipe(merged))
+    reason = forward_light_matches_surface(specular, recipe, apply, specular=True)
+    return (None, reason) if reason else (merged, recipe)
 
 
 def _blended_reflectance(source, graph, data, surface):
@@ -662,13 +755,16 @@ def _material_entry(source, material_path, folder, texture_cache=None, graph_cac
         if 'recipe' not in results:
             return dict(error=errors.get('recipe') or errors['forward'], graph=graph_path, blend=blend)
     stub_specular = None
-    if blend == 'blended' and 'forward' in recipes and 'recipe' in recipes \
+    if blend in ('blended', 'additive') and 'forward' in recipes and 'recipe' in recipes \
             and rsurface.BLENDED_ALBEDO_NOTE in results['recipe']['limitations']:
         # A lit blended forward technique: Cycles' specular stands in for the program's own (its F0 and gloss)
-        merged, recipe = _blended_reflectance(source, graph, data, results['recipe'])
+        reflectance = _additive_reflectance if blend == 'additive' else _blended_reflectance
+        merged, recipe = reflectance(source, graph, data, results['recipe'])
         if merged is None:
-            stub_specular = BLENDED_STUB_SPECULAR % recipe
+            stub_specular = BLENDED_STUB_SPECULAR % recipe if blend == 'blended' else None
         else:
+            if blend == 'additive':   # its forward diffuse colour, F0 and gloss: the renderer lights them in its place
+                forward_lit = True
             results['recipe'], recipes['recipe'] = merged, recipe
     try:
         images = _images(source, [(recipes[n], results[n]) for n in recipes], folder, texture_cache)
@@ -686,7 +782,7 @@ def _material_entry(source, material_path, folder, texture_cache=None, graph_cac
             elif blend == 'blended' and not draw_flags(data):
                 limitations.append(UNLIT_BLENDED_LIMITATION)
             elif blend == 'additive' and draw_flags(data):
-                forward_lit = _forward_lit(source, graph, data, recipes['recipe'])
+                forward_lit = forward_lit or _forward_lit(source, graph, data, recipes['recipe'])
                 if forward_lit is not True:
                     limitations.append('Additive and unlit by the renderer, though the material is lit: %s, so only its '
                                        'forward colour (every light 0) is added.' % forward_lit)

@@ -871,6 +871,23 @@ class RealSurfaceTests(unittest.TestCase):
             self.assertEqual(any(line.startswith('Additive and unlit by the renderer') for line in entry['limitations']),
                              not lit, path)
 
+    def test_lit_additive_glass_takes_its_forward_diffuse_and_constant_f0(self):
+        """The Headhunter's glass is additive, lit and on a forward technique: its stub writer stores black, and its program
+        holds an orange F0 as a constant. Blender lights the surface with both. The rift shards' magenta tint is above 1,
+        which no albedo holds, so they keep their forward colour alone."""
+        glass = 'material/equipment/weapon/wpn_sniper_rifle/wpn_sniper_rifle_glass.material'
+        shards = 'material/visualeffect/global/gbl_debris_chunk_rotating_01/projectile_dimensional_shards_01.material'
+        with tempfile.TemporaryDirectory() as tmp:
+            entries = {path: blender_export.material_entry(self.source, path, Path(tmp)) for path in (glass, shards)}
+        self.assertTrue(entries[glass].get('forward_lit'))
+        self.assertFalse(entries[shards].get('forward_lit', False))
+        recipe = entries[glass]['recipe']
+        f0 = [recipe['nodes'][recipe['terms']['f0.' + c]]['value'] for c in 'rgb']
+        for got, want in zip(f0, (1.0, 0.397, 0.0)):   # within the G-buffer's 8-bit gloss step
+            self.assertAlmostEqual(got, want, delta=0.02)
+        self.assertTrue(any(line.startswith('The forward program holds its F0 as a constant')
+                            for line in entries[glass]['limitations']))
+
     def test_lit_blended_glass_takes_its_forward_f0_and_gloss(self):
         """The escape ship's glass (gbl_arch_glass) is lit, blended and on a forward technique: its stub writer stores F0 0,
         but its forward program lights a GGX specular with the _g map's rgb as Schlick F0 and 0.85 x its alpha as gloss.

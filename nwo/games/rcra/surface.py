@@ -532,8 +532,8 @@ def surface(graph_data, material_data, slot=rshaders.SLOT_GBUFFER, texture_sizes
     array size, mip count) for programs that query sizes (nwo.games.rcra.texture.texture_size); without it they fail.
 
     An opaque material on a forward technique takes its albedo and unlit colour from its forward program (forward_albedo).
-    With ``blended_albedo``, a lit blended one on a forward technique takes the albedo too, but not the unlit colour, which
-    its forward colour already holds (BLENDED_ALBEDO_NOTE): for a renderer that lights the surface in place of the forward
+    With ``blended_albedo``, a lit blended or additive one on a forward technique takes the albedo too, but not the unlit
+    colour, which its forward colour already holds (BLENDED_ALBEDO_NOTE): for a renderer that lights the surface in place of the forward
     program's own lighting (the Blender export; the viewer draws that lighting itself).
 
     A writer whose terms depend on NaN under the review screen position (it reads the view direction) is translated again
@@ -640,7 +640,7 @@ def _surface(graph_data, material_data, slot, texture_sizes, binding_class, prog
     limitations += depth_limitations
     technique = program is None and rmaterial.forward_technique(graph_data)
     blend = rmaterial.material_blend(material_data) if technique else None
-    blended = bool(blended_albedo and blend == 'blended' and rmaterial.draw_flags(material_data))
+    blended = bool(blended_albedo and blend in ('blended', 'additive') and rmaterial.draw_flags(material_data))
     if technique and (blend == 'opaque' or blended):
         # a material the game draws in the forward layer: its albedo from the forward program's diffuse part
         try:
@@ -1871,6 +1871,9 @@ FORWARD_ALBEDO_NOTE = ('The game draws this graph with its forward program (tech
 BLENDED_ALBEDO_NOTE = ('Blended: the renderer lights this albedo in place of the forward program\'s own diffuse light, and '
                        'the result is blended by the forward alpha. The forward program\'s unlit part is not added here: '
                        'its forward colour (every light 0) already holds it.')
+CONSTANT_REFLECTANCE_NOTE = ('The forward program holds its F0 as a constant folded into its specular term: (%.4f, %.4f, %.4f), '
+                             'solved from that term and checked against the class-0 apply program at random lights and '
+                             "views. The gloss is the G-buffer writer's.")
 FORWARD_UNLIT_ZERO_NOTE = ' Its unlit part F0 is 0 at every tested input and texel.'
 FORWARD_UNLIT_ONLY_NOTE = ('The game draws this graph with its forward program (technique flag 0x200); its G-buffer writer is '
                            'a stub that stores black albedo. The forward program has no diffuse light factor (its colour '
@@ -2206,6 +2209,17 @@ def with_forward_reflectance(surface_result, reflectance):
     inputs = sorted({g.nodes[i]['name'] for i in reach if g.nodes[i]['op'] == 'input'})
     return dict(surface_result, terms=terms, textures=textures, inputs=inputs,
                 limitations=surface_result['limitations'] + [FORWARD_REFLECTANCE_NOTE])
+
+
+def with_constant_reflectance(surface_result, f0):
+    """``surface_result`` (surface) with the constants ``f0`` (r, g, b) as its F0, its own gloss kept, and
+    CONSTANT_REFLECTANCE_NOTE added."""
+    g = surface_result['graph']
+    terms = dict(surface_result['terms'], **{'f0.' + c: g.const('f', x) for c, x in zip('rgb', f0)})
+    reach = g.reachable(list(terms.values()))
+    return dict(surface_result, terms=terms,
+                inputs=sorted({g.nodes[i]['name'] for i in reach if g.nodes[i]['op'] == 'input'}),
+                limitations=surface_result['limitations'] + [CONSTANT_REFLECTANCE_NOTE % tuple(f0)])
 
 
 def _zero_inputs(g, terms, wanted):
