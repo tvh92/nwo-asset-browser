@@ -1610,6 +1610,52 @@ def _fur_mesh(obj, material):
     return mesh
 
 
+# Stitching and other blended strips lie on the opaque surface below them. A Cycles ray that crosses such a strip's
+# transparent part misses the surface at the same distance and shows what is behind it (black triangles along the seams of
+# Ratchet's gloves). The strips are lifted by this many metres: a presentation offset, not game data.
+LAYER_LIFT = 1.5e-4
+LAYER_ON_SURFACE = 1e-4   # metres: a blended face whose centre is closer than this lies on the surface
+
+
+def lift_coincident_layers():
+    """Move the blended faces that lie on an opaque face of their own mesh LAYER_LIFT along their vertex normals, in the
+    mesh and every shape key. Faces that only touch the surface (eyelashes at their roots, a glass pane at its frame) and
+    vertices an opaque face shares stay. Returns the number of vertices moved."""
+    from mathutils.bvhtree import BVHTree
+    moved, done = 0, set()
+    for obj in list(bpy.data.objects):
+        if obj.type != 'MESH' or obj.data in done or SHELL_LAYER_PROPERTY in obj:
+            continue
+        mesh = obj.data
+        blended = {i for i, slot in enumerate(obj.material_slots)
+                   if slot.material is not None and slot.material.get('rc_rcra_blend', 'opaque') != 'opaque'}
+        if not blended:
+            continue
+        done.add(mesh)
+        opaque = [tuple(face.vertices) for face in mesh.polygons if face.material_index not in blended]
+        if not opaque:
+            continue
+        scale = sum(obj.matrix_world.to_scale()) / 3.0 or 1.0
+        tree = BVHTree.FromPolygons([v.co for v in mesh.vertices], opaque)
+        lifted = set()
+        for face in mesh.polygons:
+            if face.material_index in blended and tree.find_nearest(face.center, LAYER_ON_SURFACE / scale)[0] is not None:
+                lifted.update(face.vertices)
+        lifted.difference_update(v for face in opaque for v in face)
+        if not lifted:
+            continue
+        offsets = {v: mesh.vertices[v].normal * (LAYER_LIFT / scale) for v in lifted}
+        for v, offset in offsets.items():
+            mesh.vertices[v].co += offset
+        for key in mesh.shape_keys.key_blocks if mesh.shape_keys else ():
+            for v, offset in offsets.items():
+                key.data[v].co += offset
+        mesh.update()
+        moved += len(lifted)
+        print('LAYERS LIFTED', obj.name, len(lifted), 'vertices', flush=True)
+    return moved
+
+
 EFFECT_TRANSPARENT_BOUNCES = 64
 
 

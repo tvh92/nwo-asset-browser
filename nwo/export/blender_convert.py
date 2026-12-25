@@ -7,7 +7,8 @@
 ``--materials`` (nwo.games.rcra.blender_export) replaces each named imported material with the game's translated
 material (nwo.export.rcra_blender; Tools of Destruction's in the .blend only, nwo.export.luna_blender) before any file is
 written, and draws fur shells in the .blend only
-(build_fur_shells, after FBX and USD are written; the .blend's Cycles transparent bounces are raised to cross them). ``--validate`` reopens a written .blend and checks
+(build_fur_shells, after FBX and USD are written; blended strips lying on a surface are lifted off it there too,
+lift_coincident_layers; the .blend's Cycles transparent bounces are raised to cross them). ``--validate`` reopens a written .blend and checks
 every translated material (its surface group, the BRDF group and its images) and, in a file that records the shared
 review lighting, that lighting (scene_defaults.check_shared_lighting); it exits non-zero on a problem.
 
@@ -153,8 +154,9 @@ if args.blend:
     scene_defaults.apply_new_scene_defaults(scene, configure_world=args.scene, configure_gpu=args.scene)
     # Fur shells go into the .blend only, after FBX and USD are written: those formats keep no coverage alpha.
     if entries or ps3_entries:
-        from nwo.export.rcra_blender import raise_transparent_bounces
+        from nwo.export.rcra_blender import lift_coincident_layers, raise_transparent_bounces
         if entries:
+            lift_coincident_layers()   # before the shells copy the meshes
             build_fur_shells(entries)
         raise_transparent_bounces(scene, bpy.data.materials)
     for obj in bpy.data.objects:   # rigs stay in the file (they drive the clips) but start hidden, as the pipeline's skeletons do
