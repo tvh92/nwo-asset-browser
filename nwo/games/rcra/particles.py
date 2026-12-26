@@ -111,10 +111,10 @@ def struct_u32(raw, offset):
 
 
 def emitter_value(effect, emitter, name, normalised, seconds, random=RANDOM):
-    """An emitter slot's curve value at a normalised time and seconds (the slot's time rate picks between them)."""
-    index = emitter['curves'][name][0]
+    """An emitter slot's value (vfx.slot_value) at a normalised time and seconds (the slot's time rate picks between
+    them)."""
     time = vfx.curve_time(emitter['rates'][name], seconds, normalised)
-    return vfx.curve_value(effect['curves'][index], time, random)
+    return vfx.slot_value(effect, emitter['curves'][name], time, random)
 
 
 def _spawn_times(effect, emitter, end):

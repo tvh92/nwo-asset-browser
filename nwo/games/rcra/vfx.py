@@ -17,6 +17,9 @@ Layout sources (docs/rift-apart.md, Visual effects):
   against the fixed thresholds 1.9 and 2.9 (``0x14015A740``): mode 1 the particle's random value u, mode 2 a value
   seeded by the particle and the effect instance, mode 3 a coin, 1 when u > 0.5 else 0. Each is one value for x, y and
   z; the values come from a 255-entry table of uniform numbers in [0, 1) (``0x141393A20``).
+- **Parameters** (section ``0x73CE6A3F``): named vectors a curve slot points at with its high 16 bits. The game copies the
+  table every frame (``0x1413A142C``), replaces the entries a caller has set by name, and multiplies the slot's curve value
+  by the entry, replaces it or adds to it (``0x14138D350``; ``slot_value``).
 - **Curve names:** ``EMITTER_CURVES`` from the spawn and update code that reads each slot (nwo.games.rcra.particles);
   ``NODE_CURVES`` 2 to 7 map onto the same render refs. Node slots 0 and 1 stay numbered.
 
@@ -35,12 +38,12 @@ CURVES = 0xD78E007C
 KEYS = 0xB1F4C248
 MATERIALS = 0xAF650E9E
 ASSETS = 0xB40E134B
-SETTINGS = 0x73CE6A3F
+PARAMETERS = 0x73CE6A3F
 SHAPES = 0x3F03BE86   # spawn-shape records, 0x78 bytes; an emitter's u32 +0x118 indexes them (0x14139551A)
 RECORD = 448
 # Record sizes the loader divides each section by (0x14136F9A0).
 STRIDES = {SHAPES: 120, 0xEFD8600D: 16, 0x01670690: 20, EMITTERS: RECORD, NODES: RECORD, MATERIALS: 8,
-           0xECC0D7AF: 24, ASSETS: 12, KEYS: 16, SETTINGS: 32, CURVES: 16}
+           0xECC0D7AF: 24, ASSETS: 12, KEYS: 16, PARAMETERS: 32, CURVES: 16}
 
 RENDER_TYPES = ('SingleQuad', 'MultiQuads', 'SingleLight', 'MultiLights', 'SingleSwipe', 'SingleTrail', 'MultiTrails',
                 'RadialBlur', 'MultiSplines', 'SingleEffect', 'MultiEffects', 'SingleModel', 'MultiModels',
@@ -64,6 +67,8 @@ EMITTER_CURVES = ('size_at_spawn', 'speed', 'burst', 'per_metre', 'rate', 'gap',
                   'emitter_position', 'shape_scales', 'follow', 'acceleration', 'turbulence', 'velocity', 'luminance',
                   'rotation', 'custom', 'scales', 'color', 'alpha')
 KEY_TIME = 65535.0
+# A parameter's operation on the curve value (u32 +0x1C; 0x14138D3F3). Any other number leaves the value as it is.
+OPERATIONS = ('multiply', 'replace', 'add')
 # Light nodes (render types 2 and 3): byte +0x17B in the reflected order kPyramidLight, kPointLight, kSpotLight
 # (0x14137A1E0 maps it onto the engine's light kinds), range +0x130, spot cone +0x120 / +0x124 degrees.
 LIGHT_TYPES = ('pyramid', 'point', 'spot')
@@ -112,15 +117,16 @@ def _floats(record, offset, count):
     return tuple(float(v) for v in struct.unpack_from('<%df' % count, record, offset))
 
 
-def _slots(record, offset, count, curve_count):
-    """[(curve index, override)]: the low 16 bits index the curves; the high 16 bits name a run-time override of the
-    effect instance (0 none; 0x14138D350 multiplies, replaces or adds its vector by the override's operation)."""
+def _slots(record, offset, count, curve_count, parameter_count):
+    """[(curve index, parameter index)]: the low 16 bits index the curves, the high 16 bits the parameters (0 none)."""
     slots = []
     for i in range(count):
         word = struct.unpack_from('<I', record, offset + 8 * i)[0]
         index = word & 0xFFFF
         if index >= curve_count:
             raise ValueError('Curve slot %d names curve %d of %d' % (i, index, curve_count))
+        if word >> 16 and word >> 16 >= parameter_count:
+            raise ValueError('Curve slot %d names parameter %d of %d' % (i, word >> 16, parameter_count))
         slots.append((index, word >> 16))
     return slots
 
@@ -197,13 +203,33 @@ def curve_value(curve, t=0.0, random=0.0, instance_random=None):
                  for c in range(3))
 
 
+def slot_value(effect, slot, t=0.0, random=0.0, instance_random=None):
+    """(x, y, z) of a curve slot (curve index, parameter index) at key time t, as 0x14138D350 returns it: the curve's
+    value, then its parameter's operation on it. The parameters hold the file's values, which the game uses unless an
+    actor or script sets the name at run time."""
+    curve, parameter = slot
+    value = curve_value(effect['curves'][curve], t, random, instance_random)
+    if not parameter:
+        return value
+    entry = effect['parameters'][parameter]
+    if entry['operation'] == 'multiply':
+        return tuple(v * p for v, p in zip(value, entry['value']))
+    if entry['operation'] == 'replace':
+        return entry['value']
+    if entry['operation'] == 'add':
+        return tuple(v + p for v, p in zip(value, entry['value']))
+    return value
+
+
 def decode_effect(data):
     """The effect's materials, assets, nodes, emitters and curves.
 
     ``data`` is the asset as stored (36-byte toc header, then the DAT1). Each node holds its render type, the paths of
     its asset and material (resolved through the effect's own lists, else None), its transform and scale, its draw
     order and its curve slots. A material is its path, or an inline material's name. Each emitter holds its name hash,
-    transform, curve slots and the fixed fields of EMITTER_FIELDS; ``shapes`` are its spawn-shape records. ``settings`` is the first three floats of section 0x73CE6A3F (not traced)."""
+    transform, curve slots and the fixed fields of EMITTER_FIELDS; ``shapes`` are its spawn-shape records.
+    ``parameters`` are the named vectors its slots point at: value, name hash, operation (OPERATIONS, else the number) and
+    whether a game-wide value of that name replaces it (+0x18)."""
     base = TOC_HEADER
     if data[base:base + 4] != b'1TAD':
         raise ValueError('Not a DAT1 visual effect')
@@ -224,6 +250,11 @@ def decode_effect(data):
     for name, crc in zip(names, path_crc64_many(names)):
         by_id.setdefault(int(crc), name)
     curves = decode_curves(data, base, table)
+    parameters = []
+    for record in _records(data, base, table, PARAMETERS):
+        name_hash, _unknown, _from_parent, shared, operation = struct.unpack_from('<5I', record, 0x0C)
+        parameters.append(dict(value=_floats(record, 0, 3), name_hash=name_hash, shared=bool(shared),
+                               operation=OPERATIONS[operation] if operation < len(OPERATIONS) else operation))
     shapes = []
     for i, record in enumerate(_records(data, base, table, SHAPES)):
         hash_ = struct.unpack_from('<I', record, 0x0C)[0]
@@ -237,7 +268,7 @@ def decode_effect(data):
         emitters.append(dict(
             fields, index=i, name_hash=struct.unpack_from('<I', record, 0x100)[0],
             rotation=_floats(record, 0x00, 9), position=_floats(record, 0x24, 3),
-            curves=dict(zip(EMITTER_CURVES, _slots(record, 0x120, 20, len(curves)))),
+            curves=dict(zip(EMITTER_CURVES, _slots(record, 0x120, 20, len(curves), len(parameters)))),
             rates=dict(zip(EMITTER_CURVES, _rates(record, 0x120, 20))), raw=record))
     emitter_by_hash = {e['name_hash']: e['index'] for e in emitters}
     nodes = []
@@ -263,11 +294,10 @@ def decode_effect(data):
             quad_style=QUAD_STYLES[record[0x17D]] if record[0x17D] < len(QUAD_STYLES) else None,
             pivot=_floats(record, 0x5C, 2),
             blend=BLEND_STYLES[record[0x17C]] if record[0x17C] < len(BLEND_STYLES) else None,
-            curves=None if multi else dict(zip(NODE_CURVES, _slots(record, 0x180, 8, len(curves)))),
+            curves=None if multi else dict(zip(NODE_CURVES, _slots(record, 0x180, 8, len(curves), len(parameters)))),
             rates=None if multi else dict(zip(NODE_CURVES, _rates(record, 0x180, 8))), raw=record))
-    settings = _records(data, base, table, SETTINGS)
     return dict(materials=materials, assets=assets, nodes=nodes, emitters=emitters, curves=curves, shapes=shapes,
-                settings=_floats(settings[0], 0, 3) if settings else None)
+                parameters=parameters)
 
 
 def _serialized(data, tag):

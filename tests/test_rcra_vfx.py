@@ -83,14 +83,15 @@ def effect():
     keys += half_key((0, 0, 0), 0xFFFF, (0, 0, 0), 1)
     curves = struct.pack('<IIIf', 0x11, 0, 1, 1.0) + struct.pack('<IIIf', 0x22, 1, 1, 1.0)
     curves += struct.pack('<IIIf', 0x33, 2, 3, 1.0)
-    slots = [1, 1, 1, 0, 1, 1, 0, 2 | (6 << 16)]            # the alpha slot carries a flag in its high half
+    slots = [1, 1, 1, 0, 1, 1 | (1 << 16), 0, 2 | (2 << 16)]   # scales and alpha name parameters 1 and 2 in their high halves
     nodes = node(11, plane, glow, position=(0, 0.725, 0), scale=(2, 2, 1), slots=slots, order=3,
                  rates=[0, 0, 0.5, 0, 0, 0, 0, -2])
     nodes += node(1, 0, inline, emitter_hash=0xABCD)
-    emitters = emitter(0xABCD, [1] * 18 + [0, 2])
-    settings = struct.pack('<3fI4I', 1, 1, 1, 1, 0, 0, 0, 0)
+    emitters = emitter(0xABCD, [1] * 18 + [0 | (3 << 16), 2])
+    parameters = b''.join(struct.pack('<3f5I', *row) for row in (
+        (1, 1, 1, 1, 0, 0, 0, 0), (0.5, 0.25, 2, 0x22, 0, 0, 0, 0), (0.5, 0, 0, 0x33, 0, 0, 1, 2), (3, 2, 1, 0x44, 0, 0, 0, 1)))
     sections = {vfx.MATERIALS: materials, vfx.ASSETS: assets, vfx.CURVES: curves, vfx.KEYS: keys,
-                vfx.NODES: nodes, vfx.EMITTERS: emitters, vfx.SETTINGS: settings}
+                vfx.NODES: nodes, vfx.EMITTERS: emitters, vfx.PARAMETERS: parameters}
     assert len(sections) == 7
     return HEADER + dat1(sections, strings), dict(glow=glow, inline=inline, plane=plane)
 
@@ -110,15 +111,32 @@ class EffectFormatTest(unittest.TestCase):
         self.assertEqual(single['scale'], (2.0, 2.0, 1.0))
         self.assertEqual(single['sort_order'], 3)
         self.assertIsNone(single['emitter'])
-        self.assertEqual(single['curves']['alpha'], (2, 6))
+        self.assertEqual(single['curves']['alpha'], (2, 2))
         self.assertEqual((single['rates']['luminance'], single['rates']['alpha'], single['rates']['color']), (0.5, -2.0, 0.0))
         self.assertEqual(multi['render_type_name'], 'MultiQuads')
         self.assertEqual(multi['material'], 'materialnode: material_2, materialgraph/fx/flash.materialgraph')
         self.assertIsNone(multi['curves'])
         self.assertEqual(multi['emitter'], 0)
         self.assertEqual(decoded['emitters'][0]['position'], (0.0, 2.0, 0.0))
-        self.assertEqual(decoded['emitters'][0]['curves']['color'], (0, 0))
-        self.assertEqual(decoded['settings'], (1.0, 1.0, 1.0))
+        self.assertEqual(decoded['emitters'][0]['curves']['color'], (0, 3))
+
+    def test_parameters_multiply_replace_and_add(self):
+        """A slot's high half names a record of section 0x73CE6A3F, which changes the curve's value (0x14138D350)."""
+        from nwo.games.rcra import effects, particles
+        data, _ids = effect()
+        decoded = vfx.decode_effect(data)
+        self.assertEqual([(p['value'], p['name_hash'], p['operation'], p['shared']) for p in decoded['parameters']],
+                         [((1.0, 1.0, 1.0), 1, 'multiply', False), ((0.5, 0.25, 2.0), 0x22, 'multiply', False),
+                          ((0.5, 0.0, 0.0), 0x33, 'add', True), ((3.0, 2.0, 1.0), 0x44, 'replace', False)])
+        self.assertEqual(vfx.slot_value(decoded, (1, 0), 0.0, 0.5), (0.75, 0.75, 0.75))   # 0 names no parameter
+        self.assertEqual(vfx.slot_value(decoded, (1, 1), 0.0, 0.5), (0.375, 0.1875, 1.5))
+        self.assertEqual(vfx.slot_value(decoded, (1, 2), 0.0, 0.5), (1.25, 0.75, 0.75))
+        self.assertEqual(vfx.slot_value(decoded, (1, 3), 0.0, 0.5), (3.0, 2.0, 1.0))
+        decoded['parameters'][3]['operation'] = 7   # the game leaves the value alone
+        self.assertEqual(vfx.slot_value(decoded, (1, 3), 0.0, 0.5), (0.75, 0.75, 0.75))
+        decoded = vfx.decode_effect(data)
+        self.assertEqual(effects.single_values(decoded, decoded['nodes'][0], 1.0)['size'].tolist(), [0.375, 0.1875, 1.5])
+        self.assertEqual(particles.emitter_value(decoded, decoded['emitters'][0], 'color', 0.0, 0.0), (3.0, 2.0, 1.0))
 
     def test_curve_keys_and_values(self):
         data, _ids = effect()
@@ -161,6 +179,9 @@ class EffectFormatTest(unittest.TestCase):
         dat = bytearray(data)
         offset, _size = vfx.sections(bytes(dat), 36)[vfx.NODES]
         struct.pack_into('<I', dat, 36 + offset + 0x180, 9)
+        with self.assertRaises(ValueError):
+            vfx.decode_effect(bytes(dat))
+        struct.pack_into('<I', dat, 36 + offset + 0x180, 1 | (4 << 16))   # a parameter past the fourth
         with self.assertRaises(ValueError):
             vfx.decode_effect(bytes(dat))
 

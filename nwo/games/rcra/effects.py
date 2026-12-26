@@ -241,9 +241,8 @@ def single_values(effect, node, seconds):
     luminance), alpha, custom, scales and rotation (radians), as the particle update reads them through node slots 2 to
     7 (0x14137DC67, 0x141391F00)."""
     def value(name):
-        index = node['curves'][name][0]
         time = vfx.curve_time(node['rates'][name], seconds, CURVE_TIME)
-        return np.asarray(vfx.curve_value(effect['curves'][index], time, CURVE_RANDOM), np.float64)
+        return np.asarray(vfx.slot_value(effect, node['curves'][name], time, CURVE_RANDOM), np.float64)
     alpha = value('alpha')
     return dict(colour=value('color') * value('luminance')[0], alpha=float(alpha[0]), alpha_test=float(alpha[1]),
                 custom=value('custom'), size=value('scales'), rotation=np.radians(value('rotation')))
