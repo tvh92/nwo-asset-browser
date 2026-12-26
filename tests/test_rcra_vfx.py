@@ -253,6 +253,12 @@ class EffectMeshTest(unittest.TestCase):
         self.assertAlmostEqual(light['intensity'], 2.0 * np.sqrt(1.25) * 0.5)
         self.assertEqual(effects.light_values(dict(colour=np.ones(3), size=np.ones(3), alpha=1.0), 0)['intensity'], 0.0)
 
+    def test_node_rotation_rows_are_its_local_axes(self):
+        """nefarious_boss_thruster_01's flame meshes: long along local +Z, turned down like the thruster's particles."""
+        from nwo.games.rcra import effects
+        node = dict(rotation=(1, 0, 0, 0, 0, 1, 0, -1, 0), position=(0, -0.5, 0), scale=(4, 4, 4))
+        np.testing.assert_allclose(effects.node_matrix(node) @ (0, 0, 1, 1), (0, -4.5, 0, 1))
+
     def test_mesh_is_placed_and_weighted_to_the_joint(self):
         from nwo.games.rcra import effects
         node = dict(rotation=(1, 0, 0, 0, 1, 0, 0, 0, 1), position=(0, 0.725, 0), scale=(2, 2, 1))

@@ -183,10 +183,15 @@ def facing_mesh(source_mesh, centre, local, facing):
     return mesh
 
 
+def node_rotation(node):
+    """The node's 3x3 for column vectors. The stored rows are its local axes, as an emitter's are (particles.simulate)."""
+    return np.asarray(node['rotation'], np.float64).reshape(3, 3).T
+
+
 def node_matrix(node):
-    """The node's transform: position, then the 3x3 (rows as stored), then the scale."""
+    """The node's transform: position, then its rotation, then the scale."""
     m = np.eye(4)
-    m[:3, :3] = np.asarray(node['rotation'], np.float64).reshape(3, 3) @ np.diag(node['scale'])
+    m[:3, :3] = node_rotation(node) @ np.diag(node['scale'])
     m[:3, 3] = node['position']
     return m
 
@@ -444,7 +449,7 @@ def attach(source, decoded, data, model_path, as_arrays=True):
                 row['skipped'].append('%s (facing %d)' % (label, node['raw'][0x178]))
                 continue
             place = np.eye(4)
-            place[:3, :3] = np.asarray(node['rotation'], np.float64).reshape(3, 3)
+            place[:3, :3] = node_rotation(node)
             place[:3, 3] = node['position']
             placed = matrix @ place
             flags = int(np.frombuffer(node['raw'], '<u8', 1, 0x18)[0])
