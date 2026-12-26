@@ -76,14 +76,14 @@ class BeamTests(unittest.TestCase):
         still, turned = beams.beam_mesh([quad()]), beams.beam_mesh([quad(angle=np.pi / 2)])
         np.testing.assert_allclose(turned['positions'], still['positions'])
         np.testing.assert_allclose(turned['billboard'][:, 0], still['billboard'][:, 0])
-        np.testing.assert_allclose(still['uv0'], [(0, 1), (1, 1), (1, 0), (0, 0)])
-        np.testing.assert_allclose(turned['uv0'], [(0, 0), (0, 1), (1, 1), (1, 0)], atol=1e-12)
+        np.testing.assert_allclose(still['uv0'], [(0, 0), (1, 0), (1, 1), (0, 1)])   # row 0 (stored 1) at +width
+        np.testing.assert_allclose(turned['uv0'], [(0, 1), (0, 0), (1, 0), (1, 1)], atol=1e-12)
         np.testing.assert_allclose(turned['billboard'][0], (-0.25, 0, 1, beams.BEAM_CODE), atol=1e-12)
 
     def test_negative_size_mirrors_and_no_tail_has_no_area(self):
         mirrored = beams.beam_mesh([quad(size=(-1.0, 1.0, 1.0))])
         np.testing.assert_allclose(mirrored['positions'], beams.beam_mesh([quad()])['positions'])
-        np.testing.assert_allclose(mirrored['uv0'], [(1, 1), (0, 1), (0, 0), (1, 0)])
+        np.testing.assert_allclose(mirrored['uv0'], [(1, 0), (0, 0), (0, 1), (1, 1)])
         self.assertEqual(set(mirrored['tangent_signs'].tolist()), {-1.0})
         empty = beams.beam_mesh([quad(tail=(0.0, 0.0, 0.0))])
         self.assertEqual(beams.facing_size(empty), 0.0)

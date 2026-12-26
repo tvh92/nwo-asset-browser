@@ -21,7 +21,8 @@ def beam_mesh(quads):
     with corners at +/-0.5, V toward the eye, width = scale y x |size x| and height = scale x x |size y|. The first two
     terms are the stored positions (V x tail is the same all along the tail) and the tangents hold the tail's direction.
     ``billboard`` is (offset along V x tail, the texture's turn as cosine and sine, BEAM_CODE). The angle turns the
-    texture, not the quad, and a negative size mirrors it. A particle that has not moved has no tail and no area."""
+    texture, not the quad, and a negative size mirrors it. The program's texture row runs from 0 at corner y +0.5 to 1 at
+    -0.5 (0x70324428's instructions 535 to 536 and 583 to 587); uv0 holds it in the decoder's flipped-V form. A particle that has not moved has no tail and no area."""
     positions, tangents, offsets, triangles, uvs, signs = [], [], [], [], [], []
     for n, quad in enumerate(quads):
         centre, tail = np.asarray(quad['centre'], np.float64), np.asarray(quad['tail'], np.float64)
@@ -34,7 +35,7 @@ def beam_mesh(quads):
             tangents.append(tail / length if length > 0 else (1.0, 0.0, 0.0))
             offsets.append(((quad['pivot'][1] + y) * height if length > 0 else 0.0, c * mirror_x, s * mirror_y, BEAM_CODE))
             u, v = x * mirror_x, -y * mirror_y
-            uvs.append((c * u - s * v + 0.5, s * u + c * v + 0.5))
+            uvs.append((c * u - s * v + 0.5, 0.5 - s * u - c * v))
             signs.append(mirror_x * mirror_y)
         triangles += [(4 * n, 4 * n + 1, 4 * n + 2), (4 * n, 4 * n + 2, 4 * n + 3)]
     count = len(positions)

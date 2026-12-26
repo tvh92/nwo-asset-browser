@@ -247,6 +247,7 @@ class EffectMeshTest(unittest.TestCase):
         self.assertEqual((len(flat['positions']), len(flat['triangles'])), (4, 2))
         self.assertEqual(set(flat['positions'][:, 2].tolist()), {2.0})        # in the local XY plane
         self.assertNotIn('billboard', flat)
+        np.testing.assert_allclose(flat['uv0'][:4], [(0, 0), (1, 0), (1, 1), (0, 1)])   # the texture's top row (stored 1) at +y
         facing = effects.quad_mesh(quads, 'camera')
         np.testing.assert_allclose(facing['positions'], [(0.0, 1.0, 2.0)] * 4)
         np.testing.assert_allclose(facing['billboard'], [(-1, -0.5, 0, 1), (1, -0.5, 0, 1), (1, 0.5, 0, 1), (-1, 0.5, 0, 1)])

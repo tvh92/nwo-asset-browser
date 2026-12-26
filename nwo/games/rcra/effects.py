@@ -289,8 +289,9 @@ def _corners(half_x, half_y, angle):
 
 def quad_mesh(quads, facing):
     """An effect-space mesh of quads, each dict(centre, size (full x, y), angle (radians, in its plane)): in the effect's
-    local XY plane facing +Z for a fixed facing, else at their centres with BILLBOARD_VERTEX offsets (UV0 in the
-    decoder's flipped-V form)."""
+    local XY plane facing +Z for a fixed facing, else at their centres with BILLBOARD_VERTEX offsets. The texture's top
+    row is at +y, along m_OrientB (the particle vertex program's instructions 535 to 536 and 602 to 626); UV0 holds it in
+    the decoder's flipped-V form, 1 at the top."""
     positions, offsets, triangles, uvs = [], [], [], []
     for n, quad in enumerate(quads):
         centre = np.asarray(quad['centre'], np.float64)
@@ -300,7 +301,7 @@ def quad_mesh(quads, facing):
                 offsets.append((x, y, 0.0, FACING_CODES[facing]))
             else:
                 positions.append(centre + (x, y, 0.0))
-        uvs += [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)]
+        uvs += [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
         triangles += [(4 * n, 4 * n + 1, 4 * n + 2), (4 * n, 4 * n + 2, 4 * n + 3)]
     count = len(positions)
     mesh = dict(positions=np.asarray(positions, np.float64).reshape(-1, 3), normals=np.tile([0.0, 0.0, 1.0], (count, 1)),
