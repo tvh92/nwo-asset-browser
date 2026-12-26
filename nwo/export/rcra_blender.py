@@ -1278,7 +1278,7 @@ def _surface_shader(tree, entry, images, uv_maps, colour_attribute, blended, tan
     """The surface group feeding the BRDF group; returns the shader socket (alpha clip applied when opaque)."""
     recipe = entry['recipe']
     fields = class_fields(recipe)
-    extras = 1 + max(k for _name, k in fields) if fields else 0
+    extras = 1 + max(k for _name, k in fields) if fields else 1 if entry.get('own_ambient') else 0
     if templates is None:
         surface = build_surface_group(recipe, images, uv_maps, colour_attribute, tangent=tangent, extras=extras)
     else:
@@ -1305,6 +1305,9 @@ def _surface_shader(tree, entry, images, uv_maps, colour_attribute, blended, tan
         tree.links.new(body, add.inputs[0])
         tree.links.new(glow.outputs[0], add.inputs[1])
         body = add.outputs[0]
+    if entry.get('own_ambient'):   # a forward program's own light (nwo.games.rcra.own_ambient)
+        from nwo.export.rcra_own_ambient import add_own_ambient
+        body = add_own_ambient(tree, s, b, body, entry['own_ambient']['base_scale'])
     clip = recipe['nodes'][recipe['terms']['clip']]
     if clip['op'] != 'const' or clip['value'] or 'coverage' in recipe['terms']:
         # alpha-tested (the writer's discard) or partly covered (a fur shell): a transparent mix

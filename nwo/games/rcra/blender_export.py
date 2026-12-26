@@ -765,6 +765,16 @@ def _material_entry(source, material_path, folder, texture_cache=None, graph_cac
         del results['forward'], recipes['forward']
         if 'recipe' not in results:
             return dict(error=errors.get('recipe') or errors['forward'], graph=graph_path, blend=blend)
+    own_light = None
+    if blend == 'opaque' and program is None and 'recipe' in recipes and any(
+            x.startswith(rsurface.FORWARD_OWN_LIGHT_NOTE.split('(%s)')[0]) for x in results['recipe']['limitations']):
+        # A forward program whose light one albedo cannot carry: its own terms, when they are of the form Blender draws
+        from nwo.games.rcra.own_ambient import own_ambient
+        merged, recipe, own_light = own_ambient(source, graph, data, results['recipe'])
+        if merged is None:
+            limitations.append('Its own light is not drawn in Blender: %s.' % recipe)
+        else:
+            results['recipe'], recipes['recipe'] = merged, recipe
     stub_specular = None
     if blend in ('blended', 'additive') and 'forward' in recipes and 'recipe' in recipes \
             and rsurface.BLENDED_ALBEDO_NOTE in results['recipe']['limitations']:
@@ -833,6 +843,8 @@ def _material_entry(source, material_path, folder, texture_cache=None, graph_cac
         entry['unlit'] = True
     if skin is not None:
         entry['skin_profile'] = skin
+    if own_light is not None:
+        entry['own_ambient'] = own_light
     if program is not None:
         try:
             entry.update(fur_shells(source, data, folder, texture_cache, material_path))

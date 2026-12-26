@@ -55,7 +55,7 @@ def _graph(source, material_key):
 # keeps the cache. The asset readers (READERS) are left out: the key holds the material and graph bytes they return.
 CODE_FILES = ('games/rcra/viewer_materials.py', 'games/rcra/surface.py', 'games/rcra/material.py', 'games/rcra/fur.py',
               'games/rcra/shaders.py', 'games/rcra/texture.py', 'games/rcra/unit_texture.py', 'games/rcra/blender_export.py',
-              'games/rcra/lighting.py', 'shaders/sm5.py', 'shaders/dxbc.py', 'formats/texture.py', 'common.py',
+              'games/rcra/lighting.py', 'games/rcra/own_ambient.py', 'shaders/sm5.py', 'shaders/dxbc.py', 'formats/texture.py', 'common.py',
               'viewer/rcra_glsl.py')
 READERS = ('games/rcra/source.py', 'games/rcra/dsar.py', 'games/rcra/toc.py', 'games/rcra/gdeflate.py')
 # Modules the CODE_FILES import that a translation does not use: display texture loading and Blender image export

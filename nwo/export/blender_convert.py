@@ -227,6 +227,10 @@ if args.blend:
                 coverage = rcra_coverage.apply_review(scene)
                 print('SCENE', 'additive light as coverage, W %.4g' % coverage['limit'] if coverage else
                       'additive light not carried as coverage: the view is not one the compositor reproduces', flush=True)
+        if entries:
+            from nwo.export import rcra_own_ambient
+            if rcra_own_ambient.bind_world(scene):   # after the lighting: these materials read the world's image
+                print('SCENE', 'own ambient light on the world', flush=True)
     else:
         bpy.ops.file.pack_all()
     # relative_remap off: the default save turns the HDRI's absolute path relative to the temp build folder, which

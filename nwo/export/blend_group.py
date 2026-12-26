@@ -214,6 +214,8 @@ def assemble(job):
              if not any(obj.type == 'MESH' and not obj.hide_render for obj in objects)]
     if empty:
         raise RuntimeError('No visible mesh in ' + ', '.join(empty))
+    from nwo.export.rcra_own_ambient import bind_world
+    bind_world(scene)   # the members' own-light groups as one, on this scene's world
     raise_transparent_bounces(scene, bpy.data.materials)   # a member behind the first may have fur or effects
     # Members stay where their exports put them (layered). The one camera, at the reference angle, is dollied to fit
     # every member; then the Render Region around them all.

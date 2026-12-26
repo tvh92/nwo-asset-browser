@@ -1639,6 +1639,19 @@ The group is the class-0 BRDF. Cycles has no closure that runs another apply pro
 
 The projected diffuse keeps ambient light; a single light falls off as Lambert on each side. Not drawn: class 1's and class 2's Henyey–Greenstein scatter terms (g = 0.65, small except at grazing views) and class 1's transmission through the shadow-map depth. Class 3 (hair) takes the class-0 group (`blender_export.CLASS_LIMITATION`). The glTF export's roughness is r² (`models.rcra_roughness`).
 
+#### Own ambient light in Blender
+
+The amoeboids' slime (`enm_amoeboid_01.materialgraph`) has diffuse light factors with different coefficients, which one albedo cannot carry. `nwo/games/rcra/own_ambient.py` takes its F0 and gloss from the key-light term and tests the whole program, at random inputs, against
+
+colour = 1.08 B + B lerp((0.5, 0.5, 0.6), 1, AO) (1 − y) E + B ((1 − s) P(R) + 0.2 s P(−V)) + specular
+
+- B is the base colour, s = (N·V)², y the BRDF lookup's second value, E the ambient light and P the environment probe: mirrored (R) at the edges, and straight through the body (−V) at the centre. The key light has no diffuse part.
+- The program does not normalise its bumped normal. With length n, its GGX of alpha α equals one of alpha α′ = √(1 − n²(1 − α²)) scaled by (α / α′)², so bumps blur and dim the highlight.
+
+A material that passes gets `own_ambient` in its entry, and `nwo/export/rcra_own_ambient.py` draws the terms in the group "RC RA Own ambient light". Another material keeps its unlit colour alone, with the reason in its limitations. The group reads the scene's world image, as the program reads its probe, so other models are not in its reflections. `bind_world` connects it after the lighting is set. A `.blend` exported without a scene has no world: the group is then a plain Diffuse BSDF, which the key light also lights.
+
+Not the game's: the light grid is the world's irradiance (second-order spherical harmonics, within 0.4 % of a Cycles diffuse sphere on average), y is Karis' fit, AO is 1, and the lobe's visibility term uses α′.
+
 **Anisotropic group** (class 4, "RC RA Anisotropic BRDF", `rcra_blender.build_anisotropic_group`). It has the class-0 diffuse, self-lit and occlusion terms. Its specular is two Metallic BSDFs (GGX, F82 with a white edge tint), mixed at 0.5. The surface group passes the five G-buffer fields as `Extra 0` to `Extra 4`. The group decodes the tangent from them, turns it into Blender space and maps the lobes with `lighting.cycles_anisotropic`:
 
 | Cycles input | Value |
@@ -1769,7 +1782,7 @@ The viewer reads the model's colour section (`0x5CBA9DE9`) as normalized bytes i
   - 73 draw with its diffuse coefficient as albedo, 36 of them eyes (`basic_eye`, the crowd eyeballs, `eye_colortint_random`).
   - 44 draw with an albedo and an unlit colour, 6 of them eyes (`eye_emissive`, `basic_eye_holo`, `basic_eye_dimensional`), the rest flares, arcs, glows, and the jellies and gels whose key and ambient light share one albedo.
   - 110 draw with an unlit colour alone: unlit holograms, tracers, glows and screen effects, the electricity arcs at the review exposure, the planet surfaces with the review key direction, and lit materials without a diffuse factor (`cy_solid_color`, `hero_solid_color_fresnel`).
-  - 2 draw with the fallback for different diffuse coefficients: the amoeboid (its rim as the unlit colour) and a dirt debris chunk. The viewer adds the program's whole key-light term; Blender draws the unlit colour alone.
+  - 2 draw with the fallback for different diffuse coefficients: the amoeboid (its self-lit colour as the unlit colour) and a dirt debris chunk. The viewer adds the program's whole key-light term. Blender draws the amoeboid's own light ([Own ambient light in Blender](#own-ambient-light-in-blender)) and the chunk's unlit colour alone.
   - 3 draw black, as the game does: the discoball test material (its own constants are 0) and two unlit glass chunks whose colour is the key light's colour times the engine's default probe, both 0 under the profile.
 
   The viewer adds the key-light term of 125 of the lit ones; the other 35 have no term that reads the key light. Their reflections (screen-space, probes) are not drawn, as for every forward program, and Blender draws no specular for them (the stub's F0 is 0). The other 13 keep the black stub, with the reason in their limitations: twelve photo-mode filters and a distortion bubble, whose unlit colour reads the scene behind.
