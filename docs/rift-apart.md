@@ -292,6 +292,39 @@ Sargasso centipede's pilot is `enm_neo_nefarious_shooter.model` at `igLoc_chair_
 `enm_sargasso_centipede_pilot.animset`. Its actor names
 the pilot's actor but not the attach point, so the user picks both.
 
+**Assemblies** (`Assembly`): some large objects have no model file of their own; a level builds them from many models. The
+Sargasso flagships are 83 to 86 parts, the prison ship 62 with its bridge. `dress.assemble` replaces the shown model with
+the whole object of a zone group ([Level zones](#level-zones)): each part's first look at its highest LOD, in its rest
+pose, with the materials its placement gives it. The result is static, without joints, locators or clips. Decals, lights,
+effects and actors placed beside the group are not part of it. `veh_jll_nexus_prison_ship.model`, a cutscene stand-in, has
+one unnamed grey material and no textures; `sar_barge_flag_ship_cine_01_anim.model` is a reduced cutscene barge.
+
+### Level zones
+
+`nwo/games/rcra/zones.py` reads the models a `.zone` places. The asset is a 36-byte toc header and a DAT1 with the 2016
+zones' section tags ([levels](levels.md)) but other records.
+
+| Section | Contents |
+| --- | --- |
+| `0xC6A5905E` | u64 asset id per placed model, then a u32 path offset for each |
+| `0x6987F172` | u32 offset of each instance record in `0x06ABCAB2` |
+| `0x06ABCAB2` | Instance records, 0x140 bytes each |
+| `0xE4158AC3` | Material overrides, 16 bytes each: u32 0, u32 CRC-32 of the material slot name, u64 material asset id |
+
+| Record offset | Field |
+| --- | --- |
+| +0x000 | 4 × 4 f32 matrix, row vectors (translation in row 3) |
+| +0x040 | 7 f32 bounds in model space: centre, radius, half extents |
+| +0x100 | u64 instance id |
+| +0x108 | u64 group id, shared by the parts of one placed object; 0: placed on its own |
+| +0x110 | u16 index into the model list; the u16 after it is another field, 0 in most records |
+| +0x134 | u32 first override row, 0xFFFFFFFF: none |
+
+- **Override count:** no count field is known. An instance's rows run to the next row some instance starts at, or to the end. Over a sample of zones 98% of the rows then name a slot of their model.
+- **Group frame:** a group stores no transform of its own. `group_frame` takes the largest part's axes, with the one nearest the level's up as up, and the middle of the parts' bounds: a presentation choice.
+- **Finding groups:** `assemblies` reads the installed zones the dag lists as users of a model. Groups with the same parts and overrides are one row with a count.
+- **Not decoded:** the other record fields, and the zones' actors, decals and lights.
+
 ### Locators
 
 `decode_model` returns `locators`: the named attach points of section `0x9F614FAB` (580 models, 10,126 locators, every name `igLoc_…`).

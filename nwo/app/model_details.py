@@ -46,6 +46,8 @@ def source_details(payload, used_by='', native_translation=True):
     if setup:
         if setup.paint is not None:
             lines.append(f'Paint: {setup.paint} (chosen under Materials)')
+        if setup.assembly is not None:
+            lines.append(f'Assembled as a level places it: {setup.assembly.text()}')
         lines += [f'Attached: {prop.text()}' for prop in setup.props]
         lines += [f'  {note}' for note in payload.get('setup_notes') or []]
     locators = payload.get('locators') or []

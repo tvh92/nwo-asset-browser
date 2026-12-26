@@ -23,7 +23,7 @@ HOOKS = frozenset({'list_models', 'decode_model', 'material_textures', 'model_te
                    'material_rules', 'effect_preview', 'texture_paths', 'load_texture', 'export_textures',
                    'material_maps', 'shadow_only', 'animation_library', 'blender_materials',
                    'blender_translation_units', 'model_looks', 'variant_names', 'dress',
-                   'paint_info', 'prop_clips', 'level_paths', 'load_level'})
+                   'paint_info', 'prop_clips', 'assemblies', 'level_paths', 'load_level'})
 
 
 class GameUnavailable(RuntimeError):
@@ -163,6 +163,10 @@ class Game:
     def prop_clips(self, source, source_path):
         """Labels of the clips an attached model can be posed with."""
         return self._hook('prop_clips')(source, source_path)
+
+    def assemblies(self, source, source_path):
+        """The objects levels build with this model as a part: [dict(zone, group, parts, copies)], largest first."""
+        return self._hook('assemblies')(source, source_path)
 
     def paint_info(self, source, materials):
         """{'own', 'count', 'materials'} of a model whose palette materials take a paint number, else None."""

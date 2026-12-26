@@ -8,6 +8,7 @@ from nwo.app.workers import LatestWork
 from nwo.common import remember_var
 from nwo.viewer.loader import SourcePreviewLoader
 
+ASSEMBLIES_LISTED = 25   # rows of the Assembled… menu
 OWN_PAINT = 'Own'   # the Paint box: the colours the model's materials hold themselves
 
 
@@ -44,8 +45,12 @@ class ViewControls:
         # What the shown model wears, per model id for this session: games.setup.ModelSetup (paint, attached models).
         self.setups={};self.attach_dialog=None
         self.attach_button=ttk.Button(viewrow,text='Attach…',style='Compact.TButton',command=self.open_attach)
+        self.assembly_button=ttk.Button(viewrow,text='Assembled…',style='Compact.TButton',command=self.open_assemblies)
+        self.assembly_menu=None;self.assembly_work=LatestWork();self.assembly_polling=False
         tip('Attach other models to this one: a tool in a hand, a pilot in a seat. Each is held at a locator or joint, follows '
             'the animations, and can stand in a frame of one of its own animations. Exports of the model include them.',self.attach_button)
+        tip('Show the whole object this model is a part of, as a level puts it together: a ship of hull pieces. '
+            'Exports of the model then hold the whole object.',self.assembly_button)
         tip('Shaded: the game BRDF (_c base colour, _g gloss, _n normals, self-lit) under the chosen lighting. It predicts the Blender review render, not game lighting.\nTextured: base colour only. Solid and Wireframe: geometry only.',mode_box)
         tip('Frame the whole model again.\nDrag orbits, right-drag pans, the wheel zooms.',reset_button)
 
@@ -200,12 +205,48 @@ class ViewControls:
                                         lambda path:self.source_loader.prop_clips(root,path),
                                         lambda model_id,props:self._set_setup(model_id,props=props))
 
+    def open_assemblies(self):
+        """Look up the level objects the shown model is a part of, then offer them in a menu."""
+        if self.source_payload is None or not self.source_selection:return
+        root,model_id,path=self.source_selection[0],self.source_payload['model_id'],self.source_payload['source_path']
+        self.assembly_button.configure(text='Searching…',state='disabled')
+        self.assembly_work.submit(lambda:(model_id,self.source_loader.assemblies(root,path)))
+        if not self.assembly_polling:self.assembly_polling=True;self._poll_assemblies()
+
+    def _poll_assemblies(self):
+        if self.closed:return
+        if self.assembly_work.events.empty():self.app.root.after(100,self._poll_assemblies);return
+        self.assembly_polling=False
+        _generation,result,error=self.assembly_work.events.get()
+        if self.source_payload is None:return
+        self._update_dress_controls(self.source_payload)
+        if not error and result[0]!=self.source_payload['model_id']:return   # another model is shown by now
+        from nwo.games.setup import Assembly
+        menu=self.assembly_menu=self.tk.Menu(self.app.root,tearoff=False)
+        if error:menu.add_command(label=f'The levels could not be read: {error}',state='disabled')
+        else:
+            model_id,rows=result
+            setup=self.setups.get(model_id);shown=setup.assembly if setup else None
+            choose=lambda assembly:self._set_setup(model_id,assembly=assembly)
+            menu.add_command(label=('✓ ' if shown is None else '')+'This model alone',command=lambda:choose(None))
+            for row in rows[:ASSEMBLIES_LISTED]:
+                assembly=Assembly(row['zone'],row['group'],row['parts'])
+                menu.add_command(label=('✓ ' if assembly==shown else '')+assembly.text()+(f" (placed {row['copies']} times)" if row['copies']>1 else ''),
+                                 command=lambda a=assembly:choose(a))
+            if not rows:menu.add_command(label='No level groups it with other models',state='disabled')
+            elif len(rows)>ASSEMBLIES_LISTED:menu.add_command(label=f'{len(rows)-ASSEMBLIES_LISTED} smaller ones not listed',state='disabled')
+        button=self.assembly_button
+        menu.tk_popup(button.winfo_rootx(),button.winfo_rooty()+button.winfo_height())
+
     def _update_dress_controls(self,payload):
         """The Paint box for a model with colour palettes, and Attach… for one with places to attach to."""
         setup=self.setups.get(payload['model_id']);game=getattr(self.source_loader,'game',None)
         can=game is not None and game.has('dress') and bool(payload.get('joint_names') or payload.get('locators'))
         self.attach_button.configure(text=f'Attached ({len(setup.props)})…' if setup and setup.props else 'Attach…')
         self.attach_button.pack(side='left',padx=4) if can else self.attach_button.pack_forget()
+        self.assembly_button.configure(text='Assembled ✓' if setup and setup.assembly else 'Assembled…',state='normal')
+        dressed=game is not None and game.has('dress')
+        self.assembly_button.pack(side='left',padx=4) if dressed else self.assembly_button.pack_forget()
         paint=payload.get('paint')
         if paint:
             self.paint_box.configure(values=(OWN_PAINT,*map(str,range(1,paint['count']+1))))

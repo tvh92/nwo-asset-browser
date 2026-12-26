@@ -8,7 +8,10 @@ replaced in the model's materials, so every translation, export and cache reads 
 
 Attached models. The game parents a prop to a locator or joint of the character. Here its meshes join the character's, placed
 at that point's rest transform and weighted to its joint, so they follow every clip and export. A prop with a skeleton
-stands in its rest pose or in one frame of one of its own clips: its own animation does not play."""
+stands in its rest pose or in one frame of one of its own clips: its own animation does not play.
+
+Assemblies. Some objects exist only as models a level zone places together (``rcra.zones``). ``assemble`` replaces the
+model with that whole object, every part at its place with the materials the level gives it."""
 import struct
 
 import numpy as np
@@ -190,6 +193,79 @@ def _clip_matrices(source, data, prop):
     return basis.T @ np.asarray(frames[min(max(prop.frame, 0), len(frames) - 1)], np.float64) @ basis
 
 
+def _merge_notes(decoded, part):
+    if part.get('undrawn_materials'):
+        decoded['undrawn_materials'] = {**(decoded.get('undrawn_materials') or {}), **part['undrawn_materials']}
+    notes = decoded.setdefault('material_notes', {})
+    for path, rows in (part.get('material_notes') or {}).items():
+        notes.setdefault(path, []).extend(row for row in rows if row not in notes.get(path, ()))
+
+
+def _placed_materials(source, materials, overrides):
+    """{slot index: material row} of a part, with the materials its level placement puts in its slots."""
+    from nwo.levels.zone_format import name_crc32
+    rows = {}
+    for i, material in enumerate(materials):
+        key = overrides.get(name_crc32(material.get('name') or ''))
+        entry = source.entries.get('%016x' % key) if key else None
+        rows[material.get('index', i)] = dict(material, path=entry['path']) if entry else dict(material)
+    return rows
+
+
+def assemble(source, decoded, assembly, as_arrays):
+    """Replace ``decoded``'s geometry with the whole object ``assembly`` (games.setup.Assembly): each part's first look at its
+    highest LOD, in its rest pose, at its place in the object. The result is static: it has no joints, locators or clips.
+    Returns notes on parts left out; raises ValueError when nothing can be shown."""
+    from nwo.formats.native_model import _selected_meshes
+    from nwo.games.rcra.effects import _mesh
+    from nwo.games.rcra.model import decode_for_viewer
+    from nwo.games.rcra.zones import placements
+    placed = placements(source, assembly.zone, assembly.group)
+    parts, left_out, materials, meshes = {}, {}, {}, []
+    first = max([m['index'] for m in decoded['meshes']] + [decoded['mesh_record_count'] - 1]) + 1
+    info = dict(undrawn_materials={}, material_notes={})
+    for instance in placed:
+        if instance.model not in parts:
+            parts[instance.model] = None
+            key = '%016x' % instance.model
+            path = key
+            try:
+                path = source.entries[key]['path']   # KeyError: not in this install
+                part = decode_for_viewer(source, key, path, as_arrays)[0]
+                chosen = set(_selected_meshes(part['looks'], part['mesh_record_count'], 'Highest', 0))
+                parts[instance.model] = part, [mesh for mesh in part['meshes'] if mesh['index'] in chosen]
+                _merge_notes(info, part)
+            except (ValueError, KeyError, OSError, struct.error) as error:
+                left_out[instance.model] = f'{path}: {error}'
+        if parts[instance.model] is None:
+            continue
+        part, own = parts[instance.model]
+        slots = _placed_materials(source, part['materials'], dict(instance.overrides))
+        for mesh in own:
+            row = slots.get((mesh.get('material') or {}).get('index')) or dict(name='', path=None)
+            material = materials.setdefault(row.get('path') or row.get('name'), dict(row, index=len(materials)))
+            made = _mesh(mesh, instance.matrix, first + len(meshes), material, None, as_arrays)
+            made.pop('morphs', None)
+            if np.linalg.det(instance.matrix[:3, :3]) < 0:   # a mirrored part: its triangles and tangent frames turn over
+                triangles = np.ascontiguousarray(np.asarray(made['triangles'])[:, ::-1])
+                signs = -np.asarray(made['tangent_signs'])
+                w = -np.asarray(made['tangent_w'])
+                made.update(triangles=triangles if as_arrays else triangles.tolist(),
+                            tangent_signs=signs if as_arrays else signs.tolist(), tangent_w=w if as_arrays else w.tolist())
+            made['prop'] = part['source']
+            meshes.append(made)
+    if not meshes:
+        raise ValueError('none of its parts has geometry')
+    indices = [mesh['index'] for mesh in meshes]
+    for look in decoded['looks']:
+        for level in look['lods']:
+            if level['count']:
+                level['meshes'] = list(indices)
+    decoded.update(meshes=meshes, materials=list(materials.values()), joints=[], locators=[], joint_count=0,
+                   skeleton_joint_count=0, shapes=[], **info)
+    return [f'Part left out: {reason}' for reason in left_out.values()]
+
+
 def attach_prop(source, decoded, worlds, prop, as_arrays):
     """Add ``prop``'s meshes and materials to ``decoded`` in every LOD of every look. Raises ValueError with the reason."""
     from nwo.formats.native_model import _selected_meshes
@@ -229,19 +305,20 @@ def attach_prop(source, decoded, worlds, prop, as_arrays):
         for level in look['lods']:
             if level['count']:
                 level['meshes'] = list(level['meshes']) + indices
-    if part.get('undrawn_materials'):
-        decoded['undrawn_materials'] = {**(decoded.get('undrawn_materials') or {}), **part['undrawn_materials']}
-    notes = decoded.setdefault('material_notes', {})
-    for path, rows in (part.get('material_notes') or {}).items():
-        notes.setdefault(path, []).extend(row for row in rows if row not in notes.get(path, ()))
+    _merge_notes(decoded, part)
 
 
 def dress(source, decoded, data, setup, as_arrays):
     """Apply ``setup`` to a decoded model and return the archive its materials are read from. ``decoded['setup_notes']``
     says why a prop was left out."""
     from nwo.games.rcra.effects import joint_rest_worlds
-    own = list(decoded['materials'])
     notes = decoded['setup_notes'] = []
+    if setup.assembly is not None:
+        try:
+            notes += assemble(source, decoded, setup.assembly, as_arrays)
+        except (ValueError, KeyError, OSError, struct.error) as error:
+            notes.append(f'Not assembled: {setup.assembly.text()}: {error}')
+    own = list(decoded['materials'])
     if setup.props:
         worlds = joint_rest_worlds(data, len(decoded.get('joints') or []))
         for prop in setup.props:

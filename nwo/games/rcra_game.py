@@ -103,6 +103,11 @@ def prop_clips(source, source_path):
     return read(source, source_path)
 
 
+def assemblies(source, source_path):
+    from nwo.games.rcra.zones import assemblies as read
+    return read(source, source_path)
+
+
 def paint_info(source, materials):
     from nwo.games.rcra.dress import paint_info as read
     return read(source, materials)
@@ -218,6 +223,6 @@ GAME = Game(id='rcra', title='Rift Apart', detect=detect, open_source=open_sourc
                        texture_paths=texture_paths, load_texture=load_texture, export_textures=export_textures,
                        material_maps=material_maps, list_models=list_models, animation_library=animation_library,
                        blender_materials=blender_materials, blender_translation_units=blender_translation_units,
-                       model_looks=model_looks, variant_names=variant_names, dress=dress, paint_info=paint_info,
+                       model_looks=model_looks, variant_names=variant_names, dress=dress, assemblies=assemblies, paint_info=paint_info,
                        prop_clips=prop_clips),
             display_tonemap='Game (Rift Apart)')

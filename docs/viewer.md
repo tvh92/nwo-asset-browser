@@ -100,6 +100,8 @@ Select one source row to load its geometry. Archive metadata is loaded once; onl
 
 **Attach…** (Rift Apart, `nwo/app/attach_dialog.py`): attach other models to a locator or joint of the one shown, each with a pose (a frame of one of its own animations), offset, rotation and scale. Animations that name the shown model are listed first. Paint and attached models ([Rift Apart](rift-apart.md#paint-and-attached-models)) are kept per model until the app closes. **Extract selected** exports a dressed model as the 3D view shows it, says so in the log and adds it to the name (`npc_helper_bot_Maynard_paint2`).
 
+**Assembled…** (Rift Apart): lists the objects levels build with the shown model as a part, such as a ship of hull pieces, and shows the chosen one whole ([Rift Apart](rift-apart.md#paint-and-attached-models)). Search for a part (`sar_prop_flag_ship`, `prisonship_hull`), open it and pick the object. The choice is kept per model until the app closes, and **Extract selected** exports the whole object. **This model alone** goes back.
+
 **Pose:** the model is drawn in its bind/rest pose until an animation is played. Attachments and runtime animation blending are not reproduced.
 
 **Unsupported layouts** show the decoder's reason and clear the previous geometry. Loose-file transform mode has no native archive identity and says so.

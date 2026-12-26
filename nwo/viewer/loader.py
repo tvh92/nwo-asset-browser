@@ -419,6 +419,12 @@ class SourcePreviewLoader:
             archive=self._ensure_archive(source_root);game=self.game
         return game.prop_clips(archive,source_path)
 
+    def assemblies(self, source_root, source_path):
+        """The objects levels build with a model as a part (games.setup.Assembly): ``Game.assemblies``."""
+        with self.lock:
+            archive=self._ensure_archive(source_root);game=self.game
+        return game.assemblies(archive,source_path)
+
     def layer_partners(self, clip_index):
         """Clips the additive clip plays over in the game, best first (``AnimationLibrary.layer_partners``)."""
         with self.lock:

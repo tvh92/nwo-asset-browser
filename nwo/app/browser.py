@@ -544,7 +544,7 @@ class AssetBrowser(ViewControls, AnimationControls, SavedReview):
         self._close_clip_picker()   # release the grabbed Animation list before anything below can wait
         self.closed=True
         self.playback.close()
-        self.meta_work.close();self.detail_work.close();self.artifact_work.close();self.source_work.close();self.material_work.close();self.anim_work.close();self.clip_list_work.close();self.motion_work.close()
+        self.meta_work.close();self.detail_work.close();self.artifact_work.close();self.source_work.close();self.material_work.close();self.anim_work.close();self.clip_list_work.close();self.motion_work.close();self.assembly_work.close()
         self.model_textures.close();self.archive_textures.close();self.flash_tab.close();self.level_panel.close()
         self.gallery.close()
         self.links.close()
