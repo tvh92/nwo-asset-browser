@@ -159,7 +159,7 @@ Region check against the in-game Novalis frame at 10 to 15 degrees elevation (sR
 
 Two front ends share one implementation:
 
-- Standalone window: `python -m nwo.levels.viewer` (`nwo/levels/viewer.py`).
+- Standalone window: `python -m nwo.levels.viewer` (`nwo/levels/viewer.py`). Its **Saved games** menu lists each game with levels that has a remembered folder (the viewer's own memory in `level_viewer.json`, else the browser's `game.<id>.source`); picking one opens that folder at its last level, or the first level listed.
 - The **Level** asset type in the asset browser (`nwo/app/browser.py`). The level list sits in the browser's left pane; clicking a level loads it, and a typed `.level` or `.zone` archive path loads on Enter. The source root is the browser's.
 
 ### Modules

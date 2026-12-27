@@ -9,7 +9,7 @@ background thread; the view fills in as models, then materials and textures, arr
 
 --capture loads the level, saves one frame and exits (for proofs). The source root defaults to the
 asset browser's saved one; the last level and source root are remembered in
-%APPDATA%/NWO Asset Browser/level_viewer.json.
+%APPDATA%/NWO Asset Browser/level_viewer.json, and each game's folder and last level too (Saved games menu).
 """
 from __future__ import annotations
 
@@ -21,8 +21,9 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from nwo.app.theme import apply_theme, windows_prefers_dark  # noqa: E402
+from nwo.app.theme import apply_theme, track, windows_prefers_dark  # noqa: E402
 from nwo.common import settings_dir, write_settings  # noqa: E402
+from nwo.games import GAMES  # noqa: E402
 from nwo.levels.panel import DEFAULT_LEVEL, LevelPanel  # noqa: E402
 from nwo.levels.viewport import LevelViewport  # noqa: E402
 
@@ -44,6 +45,29 @@ def default_settings():
                 level=own.get("level") or DEFAULT_LEVEL,
                 output=browser.get("output") or "",
                 appearance=own.get("appearance") or browser.get("appearance") or "")
+
+
+def saved_games(own, browser):
+    """(game, folder, level) for each game with levels that has a remembered folder, in the browser's game order.
+
+    The viewer's own memory comes first: its folder and last level for the game (``game.<id>.source`` and
+    ``game.<id>.level`` in level_viewer.json), then the asset browser's folder (``game.<id>.source`` in settings.json).
+    A level goes only with the folder it was remembered with."""
+    rows = []
+    for game in GAMES:
+        if not game.has("levels"):
+            continue
+        key = f"game.{game.id}."
+        if own.get(key + "source"):
+            rows.append((game, own[key + "source"], own.get(key + "level") or ""))
+        elif browser.get(key + "source"):
+            rows.append((game, browser[key + "source"], ""))
+    return rows
+
+
+def remember_game(values, game, folder, level):
+    """``values`` (level_viewer.json) with the game's folder and last level set."""
+    return {**values, f"game.{game.id}.source": folder, f"game.{game.id}.level": level}
 
 
 def is_dark(appearance):
@@ -115,6 +139,38 @@ def main(argv=None):
             source.set(chosen)
     ttk.Button(top, text="Browse…", command=browse).pack(side="left")
 
+    def loaded_game():
+        """The game of the archive the panel has open for the source root, or None."""
+        archive = panel.archive
+        if archive is None or panel.archive_root != str(source.get() or ""):
+            return None
+        return getattr(archive, "level_game", None)
+
+    def open_saved(folder, level):
+        source.set(folder)
+        panel.open_game(level or None)
+
+    def fill_saved_games():
+        """The Saved games menu, made anew each time it opens: every game with a remembered folder, the current one marked."""
+        own = _read_json(SETTINGS_DIR / "level_viewer.json")
+        browser = _read_json(SETTINGS_DIR / "settings.json")
+        game = loaded_game()
+        current = game.id if game is not None else None
+        menu.delete(0, "end")
+        for item, folder, level in saved_games(own, browser):
+            found = Path(folder).exists()
+            menu.add_command(label=f"{'✓ ' if item.id == current else ''}{item.title}  —  {folder}{'' if found else '  (not found)'}",
+                             state="normal" if found else "disabled",
+                             command=lambda folder=folder, level=level: open_saved(folder, level))
+        if menu.index("end") is None:
+            menu.add_command(label="No games opened yet", state="disabled")
+    saved_button = ttk.Menubutton(top, text="Saved games")
+    saved_button.pack(side="left", padx=(12, 0))
+    menu = track(tk.Menu(saved_button, tearoff=False, postcommand=fill_saved_games),
+                 background="panel", foreground="fg", activebackground="accent",
+                 activeforeground="select_fg", disabledforeground="disabled_fg")
+    saved_button.configure(menu=menu)
+
     def dark_mode_changed():
         apply_theme(root, ttk, dark_var.get())
         values = _read_json(SETTINGS_DIR / "level_viewer.json")
@@ -169,8 +225,12 @@ def main(argv=None):
 
     def close():
         if not args.capture:
-            save_settings({**_read_json(SETTINGS_DIR / "level_viewer.json"), "source": source.get(),
-                           "level": panel.loaded_level or panel.level_var.get()})
+            own = _read_json(SETTINGS_DIR / "level_viewer.json")
+            values = {**own, "source": source.get(), "level": panel.loaded_level or panel.level_var.get()}
+            game = loaded_game()
+            if game is not None:
+                values = remember_game(values, game, source.get(), panel.loaded_level or own.get(f"game.{game.id}.level", ""))
+            save_settings(values)
         panel.close()
         root.destroy()
     root.protocol("WM_DELETE_WINDOW", close)

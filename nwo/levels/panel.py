@@ -555,6 +555,7 @@ class LevelPanel:
         self._stats_due = False
         self.zone_vars, self.zone_rows, self.progress = {}, {}, {}
         self.closed, self.loaded_level, self.levels, self.listed_root = False, None, [], None
+        self.open_pending = None   # set by open_game: the level to load once the source's list arrives ("" = the first)
         # Viewport and controls, side by side or stacked per ``layout`` (the model viewer's arrangement); drag the sash to resize.
         self.frame = Splitter(parent, side=self.CONTROLS_WIDTH, stacked=self.CONTROLS_HEIGHT, width=720, height=500)
         main = self.frame.first
@@ -888,14 +889,27 @@ class LevelPanel:
         root = str(self.source_root() or "")
         if self.levels and self.listed_root == root:
             return
-        if self.listed_root not in (None, root):   # another game or folder: its level leaves the view
-            self.cancel.set()
-            self.generation, self.loaded_level, self.progress = self.generation + 1, None, {}
-            self._clear_zones()
-            self._fill_level_list([])
-            self.view.clear("Choose a level from the list.")
-            self._use_world(None)
+        if self.listed_root not in (None, root):
+            self._forget_level()
         self.list_levels()
+
+    def open_game(self, level=None):
+        """Switch to the game of the source root (the Saved games menu): list its levels, then load ``level``, or the
+        first level listed when it is not one of them or none is given."""
+        root = str(self.source_root() or "")
+        if self.listed_root not in (None, root):
+            self._forget_level()
+        self.open_pending = level or ""
+        self.list_levels()
+
+    def _forget_level(self):
+        """Another game or folder: its level leaves the view."""
+        self.cancel.set()
+        self.generation, self.loaded_level, self.progress = self.generation + 1, None, {}
+        self._clear_zones()
+        self._fill_level_list([])
+        self.view.clear("Choose a level from the list.")
+        self._use_world(None)
 
     def _clear_zones(self):
         for child in self.zone_list.winfo_children():
@@ -1211,8 +1225,15 @@ class LevelPanel:
         elif kind == "levels":
             self._fill_level_list(item[1])
             self.status_var.set(f"{len(item[1])} levels in the archive.")
+            pending, self.open_pending = self.open_pending, None
+            if pending is not None:
+                choice = pending if pending in item[1] else (item[1][0] if item[1] else None)
+                if choice:
+                    self.level_var.set(choice)
+                    self.load()
             return
         elif kind == "list_error":
+            self.open_pending = None
             self.status_var.set(item[1])
             return
         elif kind == "zones":
