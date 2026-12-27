@@ -1070,6 +1070,9 @@ class ModelViewport(_TkFrame):
         if surface[0]:
             args, options = self._native_program_args(entry, surface, instanced, scene)
             return self._shading.native_program(*args, **options)
+        if level and entry.get('vertex_tint') and not instanced:   # texture x vertex colour (Jak and Daxter)
+            from nwo.viewer.vertex_tint import program
+            return program(self)
         if instanced:
             return self._shading.instanced_program(scene=True) if scene else self._shading.instanced_program()
         return self._shading.program(self._bone_count or 1)[:2]
@@ -1115,7 +1118,7 @@ class ModelViewport(_TkFrame):
         """One material's texture_preview entry with its textures uploaded: {role: (GL id, sRGB)} + parameters.
 
         ``by_path`` maps texture path -> (GL id, sRGB) or None and is shared across materials."""
-        uploaded = {key: entry[key] for key in ("k", "g_mode", "self_lit", "spec", "gloss", "pick", "tint", "spec_tint", "forward", "arch_sequence", "vehicle", "facing_glow", "bright_center", "flat_surface", "liquid_flow", "no_shadow_cast", "shadow_only", "zurkon", "vertex_lit", "hig_effect", "slide") if key in entry}
+        uploaded = {key: entry[key] for key in ("k", "g_mode", "self_lit", "spec", "gloss", "pick", "tint", "spec_tint", "forward", "arch_sequence", "vehicle", "facing_glow", "bright_center", "flat_surface", "liquid_flow", "no_shadow_cast", "shadow_only", "zurkon", "vertex_lit", "hig_effect", "slide", "vertex_tint") if key in entry}
         if "two_color_metal" in entry:
             uploaded["two_color_metal"] = entry["two_color_metal"]
         if "puddles" in entry:

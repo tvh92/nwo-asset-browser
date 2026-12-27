@@ -62,8 +62,8 @@ def _vertex_colours(decoded, meshes):
         # A PS3 tie's baked light multiplier and alpha (nwo.games.luna.tie.vertex_light), read by nwo.viewer.luna_tod.
         light=np.concatenate([np.asarray(mesh['vertex_light'],np.float64) for mesh in meshes])
         return dict(vertex_colours=np.rint(np.clip(light,0.0,1.0)*255.0).astype(np.uint8))
-    if decoded.get('game')=='hig' and meshes and all(_present(mesh.get('vertex_colour')) for mesh in meshes):
-        # The stored vertex colours, 128 a whole, read by nwo.viewer.hig_effects only.
+    if decoded.get('game') in ('hig','jak1') and meshes and all(_present(mesh.get('vertex_colour')) for mesh in meshes):
+        # The stored vertex colours, 128 a whole, read by nwo.viewer.hig_effects and nwo.viewer.vertex_tint only.
         light=np.concatenate([np.asarray(mesh['vertex_colour'],np.float64) for mesh in meshes])
         return dict(vertex_colours=np.rint(np.clip(light*128.0,0.0,255.0)).astype(np.uint8))
     if decoded.get('game')!='rcra' or not any(_present(mesh.get('colors')) for mesh in meshes):return {}

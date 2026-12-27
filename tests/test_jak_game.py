@@ -133,6 +133,22 @@ class SourceTests(Temporary):
         self.assertEqual(hooks.model_texture_list(source, decoded['materials'])[0]['path'], 'textures/vi1-pris/grass')
         self.assertEqual(hooks.material_rules(source, decoded['materials'])[decoded['materials'][0]['path']]['rule_kind'], 'jak preview')
 
+    def test_the_vertex_colours_reach_the_view_except_on_decals(self):
+        from nwo.viewer.loader import mesh_payload
+        source = self.open()
+        decoded, _data = hooks.decode_model(source, source.resolve('models/crate')[0], 'models/crate', True)
+        self.assertEqual(np.unique(mesh_payload(decoded, 'Highest', 0)['vertex_colours']).tolist(), [128])   # as stored
+        decal = 1 << 28   # the bit says that the vertex colour counts
+        for mode, tinted in ((MODE | decal, True), (MODE & ~decal, False)):
+            material = dict(index=0, path=hooks.material_path('textures/vi1-pris/grass', mode))
+            self.assertIs(hooks.material_textures(source, [material], {})[0]['vertex_tint'], tinted)
+
+    def test_the_tint_comes_before_the_light(self):
+        from nwo.viewer import vertex_tint
+        vertex, fragment = vertex_tint.sources()
+        self.assertIn('vVertexTint = aVertexTint.rgb * (255.0 / 128.0);', vertex)
+        self.assertLess(fragment.index('c.rgb *= vVertexTint'), fragment.index(vertex_tint.BASE_COLOUR))
+
     def test_textures_open_and_export(self):
         source = self.open()
         path = 'textures/vi1-pris/grass'

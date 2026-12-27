@@ -13,10 +13,10 @@ from nwo.games.ps2 import mesh
 
 CODEC = 'opengoal-fr3'
 RULE_KIND = 'jak preview'
-LIMITATION = ('Jak preview: the texture only, lit by the viewer. The game multiplies it by each vertex\'s own colour, which '
-              'is not drawn yet, so much of a character (Jak\'s coat and hair) shows white or grey. Its lights and '
-              'environment maps are not drawn either, and blended surfaces are drawn solid. Where the draw mode tests alpha, '
-              'texels under its reference value are cut out.')
+LIMITATION = ('Jak preview: the texture times each vertex\'s own colour, as in the game (a decal is the texture alone), lit by '
+              'the viewer. The game\'s lights and environment maps are not drawn, blended surfaces are drawn solid, and the '
+              'alpha of the vertices is not used. Where the draw mode tests alpha, texels under its reference value are cut '
+              'out.')
 
 # The archive surface is the one the PS2 games' texture code reads.
 load_texture, texture_header, texture_paths = ps2.load_texture, ps2.texture_header, ps2.texture_paths
@@ -117,8 +117,7 @@ def decode_model(source, model_id, source_path, as_arrays):
             lods.append(mesh._lod(len(lods), mine))
     if not meshes:
         raise ValueError(f'{source_path} has no drawn triangles')
-    notes = ['At rest: its skeleton and animations are read but not shown yet',
-             'Its vertex colours, which colour much of it in the game, are not drawn yet']
+    notes = ['At rest: its skeleton and animations are read but not shown yet']
     if envmap:
         notes.append('Its environment map (the shine) is not drawn')
     if eyes:
@@ -172,6 +171,7 @@ def material_textures(source, materials, cache, translations=None, hd=False):
             entry['_c'] = ps2._cached(source, cache, texture)
             if alpha_cut(mode) and entry['_c'] is not None:
                 entry['alpha_cut'] = alpha_cut(mode)
+            entry['vertex_tint'] = mode is None or not mode.decal
         if translations is not None and material.get('path'):
             translations[material['path']] = None
         result[material['index']] = entry

@@ -14,12 +14,12 @@ The level files (FR3) are compressed with zstd, which Python 3.14 has built in. 
 
 ## What is supported
 
-- **Shown:** characters and objects at rest in the 3D view with their levels of detail, and the Textures tab with export. The shading is a labelled preview: the texture, lit by the viewer, with the texels cut out that the draw mode discards.
-- **Read, not shown yet:** vertex colours, skeletons, animation clips, blend shapes, environment-map passes, and the levels' terrain, scenery, foliage, collision, wind and eight time-of-day palettes.
+- **Shown:** characters and objects at rest in the 3D view with their levels of detail, and the Textures tab with export. The shading is a labelled preview: the texture times the vertex colour (`nwo/viewer/vertex_tint.py`; a decal is the texture alone), lit by the viewer, with the texels cut out that the draw mode discards.
+- **Read, not shown yet:** skeletons, animation clips, blend shapes, environment-map passes, and the levels' terrain, scenery, foliage, collision, wind and eight time-of-day palettes.
 - **Not read yet:** placed objects, cutscene clips, eye tracks, fog, sun, sky, ocean, particles, moods.
 - **Not available yet:** model export and the level viewer.
 
-The game multiplies a character's texture by its vertex colours, so without them much of a character is white or grey in the preview.
+The preview uses the viewer's light, not the game's, and leaves out the alpha of the vertices, which differs from a whole in about 2% of the draws. The game composes eyes while it runs, so many characters have blank ones.
 
 ## Files
 
