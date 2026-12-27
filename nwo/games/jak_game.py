@@ -6,6 +6,7 @@ extracts the game from the user's disc, so a disc image is not read.
 """
 from __future__ import annotations
 
+from importlib import import_module
 from pathlib import Path
 
 from nwo.games.base import Game
@@ -40,16 +41,16 @@ def problem(folder) -> str | None:
     return None
 
 
-def _hook(name):
+def _hook(name, module='hooks'):
     def call(*args, **kwargs):
-        from nwo.games.jak import hooks
-        return getattr(hooks, name)(*args, **kwargs)
+        return getattr(import_module(f'nwo.games.jak.{module}'), name)(*args, **kwargs)
     call.__name__ = name
     return call
 
 
 HOOKS = ('decode_model', 'material_textures', 'model_texture_list', 'material_rules', 'effect_preview', 'texture_header',
          'texture_paths', 'load_texture', 'export_textures', 'level_paths')
+LEVEL_HOOKS = ('load_level',)
 
 
 def open_source(folder, output, log):
@@ -68,8 +69,9 @@ def list_models(folder, output, progress=None):
         source.close()
 
 
-# Static models and textures. Skeletons and clips are read (``JakSource.rig``) but not shown; export and the level viewer are not there yet.
+# Static models and textures. Skeletons and clips are read (``JakSource.rig``) but not shown; export is not there yet.
 GAME = Game(id='jak1', title=TITLE, detect=lambda folder: data_folder(folder) is not None, open_source=open_source,
-            capabilities=frozenset({'models', 'textures'}),
-            hooks=dict(list_models=list_models, **{name: _hook(name) for name in HOOKS}),
+            capabilities=frozenset({'models', 'textures', 'levels'}),
+            hooks=dict(list_models=list_models, **{name: _hook(name) for name in HOOKS},
+                       **{name: _hook(name, 'scene') for name in LEVEL_HOOKS}),
             display_tonemap='Khronos PBR Neutral', output_in_documents=True)

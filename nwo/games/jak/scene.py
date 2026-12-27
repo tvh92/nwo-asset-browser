@@ -1,0 +1,269 @@
+"""The levels of Jak and Daxter for the level viewer: the background loader.
+
+``load_level`` posts the events the PS2 loader (``nwo.games.ps2.scene``) posts. A level is drawn as "Game vertex light": texture x stored
+colour x 2 with the game's fog, which is what OpenGOAL's shaders tfrag3, etie_base, tie_wind and shrub do. The stored colour is the mix of the
+eight palettes at noon (``goal.py``).
+
+What a draw mode asks of OpenGL follows ``setup_opengl_from_draw_mode`` in OpenGOAL's
+game/graphics/opengl_renderer/background/background_common.cpp, the place of scenery in the wind ``render_tree_wind`` in Tie3.cpp, and
+the mix of the palettes ``interp_time_of_day_slow`` (ISC, Copyright (c) 2020-2026 OpenGOAL Team).
+
+Only the finest level of detail is posted. Collision and the coarse terrain the game shows of a level from afar start hidden
+(the viewer's "Collision/helpers"). Not drawn: the second pass with the shine (environment maps), placed objects, sky, ocean and particles.
+"""
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+from nwo.games.jak import draw_mode, fr3, goal, hooks
+from nwo.games.jak.draw_mode import AlphaFail, AlphaTest, Blend
+from nwo.games.jak.source import _Picture
+from nwo.games.ps2.scene import CLAMP, WRAP, geometry, groups
+from nwo.viewer.vertex_tint import KEY as TINT
+
+ZONES = ('terrain', 'ties', 'shrubs', 'distant', 'collision')
+HIDDEN = ('distant', 'collision')
+FAR_TERRAIN = ('lowres', 'lowres-trans')
+WHOLE = 128             # the light byte that leaves a texture as it is
+ALPHA_WHOLE = 127.0     # what the alpha test's reference counts in
+NEVER = 2.0             # more alpha than there is
+COLLISION = 'materials/collision'
+_ERRORS = (ValueError, IndexError, KeyError, OSError)
+
+
+# -- light and surfaces --------------------------------------------------------------------------------
+
+def palette(colours, weights):
+    """(colours, 4) bytes: the eight palettes mixed as the game does, in 64ths. Alpha stops at a whole."""
+    shares = (np.asarray(weights) * 64).astype(np.int64)
+    mixed = np.tensordot(shares, colours.astype(np.int64), 1) >> 6
+    return np.minimum(mixed, (255, 255, 255, WHOLE)).astype(np.uint8)
+
+
+def surface(mode):
+    """The ``vertex_lit`` flags of a draw mode: what its alpha does, and how it is added to the picture."""
+    if mode is None:
+        return dict(opaque=True)
+    tested = mode.alpha_test_enabled and mode.alpha_test == AlphaTest.GEQUAL
+    least = mode.alpha_ref / ALPHA_WHOLE if tested else 0.0
+    if not mode.blend_enabled or mode.blend in (Blend.DISABLED, Blend.SRC_SRC_SRC_SRC):
+        return dict(cut=least) if least and mode.alpha_fail == AlphaFail.KEEP else dict(opaque=True)
+    # Blended. What fails the test still writes its colour, so the reference only says from where on depth is written.
+    no_depth = not mode.depth_write or mode.alpha_test_enabled and mode.alpha_test == AlphaTest.NEVER
+    flags = dict(soft=True, after=True, solid=NEVER if no_depth else least)
+    if mode.blend == Blend.SRC_DST_SRC_DST:
+        return flags
+    if mode.blend == Blend.SRC_0_SRC_DST:
+        return dict(flags, blend=1)
+    if mode.blend == Blend.SRC_0_FIX_DST:
+        return dict(flags, blend=1, opaque=True)   # added whole, whatever its alpha
+    if mode.blend == Blend.ZERO_SRC_SRC_DST:
+        return dict(flags, blend=2)
+    raise ValueError(f'draw mode 0x{mode.value:08X} blends in a way that no level of Jak and Daxter uses')
+
+
+def has_area(positions, tris):
+    """Whether any triangle does; the ground of the title screen has none."""
+    a, b, c = (positions[tris[:, i]] for i in range(3))
+    return bool(np.cross(b - a, c - a).any())
+
+
+def face_normals(positions, tris):
+    """(V, 3) normals from the triangles, for what stores none; the game lights it by its colours alone. Strips do not agree on
+    a side, so each triangle is taken to face up."""
+    a, b, c = (positions[tris[:, i]] for i in range(3))
+    face = np.cross(b - a, c - a)
+    face *= np.where(face[:, 1:2] < 0, -1, 1)
+    return np.stack([np.bincount(tris.reshape(-1), np.repeat(face[:, i], 3), len(positions)) for i in range(3)], 1)
+
+
+class _Pictures:
+    """A level file's textures for the shared texture code: its own copies, without a search through other files."""
+
+    def __init__(self, source, stem, level):
+        self.log, self.names = source.log, hooks._names(source, stem)
+        self.held = dict(zip(self.names, level.textures))
+
+    def picture(self, path):
+        return _Picture(self.held[path])
+
+    def name(self, number):
+        return self.names[number] if 0 <= number < len(self.names) else None
+
+
+# -- the loader ----------------------------------------------------------------------------------------------
+
+class _Loader:
+    def __init__(self, source, path, out, cancel, zone_filter):
+        if path not in source.levels:
+            raise ValueError(f'{path} is not a level of this install')
+        self.source, self.path, self.out, self.cancel, self.zone_filter = source, path, out, cancel, zone_filter
+        self.started, stem = time.perf_counter(), path.split('/', 1)[1]
+        self.level = source.level(stem)
+        self.pictures = _Pictures(source, stem, self.level)
+        self.light = self.read_light()
+        self.materials, self.cache, self.models, self.points = set(), {}, 0, []
+
+    def zone(self, name):
+        return f'{self.path}/{name}'
+
+    def wanted(self, name):
+        return not self.zone_filter or name in self.zone_filter or self.zone(name) in self.zone_filter
+
+    def error(self, what, error):
+        self.out.put(('error', what, f'{type(error).__name__}: {error}' if isinstance(error, Exception) else error))
+
+    def read_light(self):
+        try:
+            return self.source.moods.light(self.level.name)
+        except _ERRORS as error:
+            self.error('time of day', f'not read from the install, so the first palette is shown without fog: {error}')
+            return goal.Light((1.0,) + (0.0,) * 7, None, False)
+
+    # -- pieces: (zone, model path, positions in metres, texture coordinates, colour bytes, normals or None, {material path: triangles})
+
+    def piece(self, zone, name, vertices, colours, draws):
+        """``draws``: [(mode, texture number, triangles)]. The vertices of a decal are repeated with a whole colour."""
+        faces, extra = {}, []
+        for mode, texture, tris in draws:
+            if not len(tris):
+                continue
+            if draw_mode.decode(mode).decal:
+                used, local = np.unique(tris, return_inverse=True)
+                tris = local.reshape(-1, 3) + len(vertices.position) + sum(map(len, extra))
+                extra.append(used)
+            faces.setdefault(hooks.material_path(self.pictures.name(texture), mode), []).append(tris)
+        if not has_area(vertices.position, np.concatenate([tris for _mode, _texture, tris in draws])):
+            return None
+        columns = [vertices.position / np.float32(fr3.METRE), vertices.uv, colours, vertices.normal]
+        if extra:
+            used = np.concatenate(extra)
+            whole = colours[used].copy()
+            whole[:, :3] = WHOLE
+            columns = [None if c is None else np.concatenate([c, whole if c is colours else c[used]]) for c in columns]
+        return (zone, f'{zone}/{self.level.name}/{name}', *columns, {path: np.concatenate(rows).astype(np.int64) for path, rows in faces.items()})
+
+    def terrain(self, zone):
+        for number, tree in enumerate(self.level.tfrag[0]):
+            if (tree.kind in FAR_TERRAIN) == (zone == 'distant'):
+                vertices = tree.vertices()
+                yield self.piece(zone, f'{tree.kind}{number}', vertices, palette(tree.colours, self.light.weights)[vertices.colour],
+                                 [(draw.mode, draw.texture, tree.triangles(draw)[0]) for draw in tree.draws])
+
+    def ties(self):
+        shine = fr3.TIE_CATEGORIES.index('normal-envmap-second')   # from here on: the second draws of the first ones
+        for number, tree in enumerate(self.level.tie[0]):
+            vertices = tree.vertices()
+            colours = palette(tree.colours, self.light.weights)[vertices.colour]
+            yield self.piece('ties', str(number), vertices, colours,
+                             [(draw.mode, draw.texture, tree.triangles(draw)[0]) for draw in tree.draws[:tree.categories[shine]]])
+            if tree.wind_draws:
+                yield self.piece('ties', f'{number}_wind', *self.placed(tree, vertices, colours))
+
+    @staticmethod
+    def placed(tree, vertices, colours):
+        """What sways, each instance in its place, at rest: (vertices, colours, draws)."""
+        draws, used, total = [], [], 0
+        for draw in tree.wind_draws:
+            tris, instance = draw.triangles()
+            keys, local = np.unique(tris.astype(np.int64) + (instance.astype(np.int64)[:, None] << 32), return_inverse=True)
+            draws.append((draw.mode, draw.texture, local.reshape(-1, 3) + total))
+            used.append(keys)
+            total += len(keys)
+        keys = np.concatenate(used)
+        which, vertex = keys >> 32, keys & 0xFFFFFFFF
+        return fr3.Vertices(fr3._place(vertices.position[vertex], tree.wind_instances['matrix'], which), vertices.uv[vertex],
+                            vertices.colour[vertex]), colours[vertex], draws
+
+    def shrubs(self):
+        for number, tree in enumerate(self.level.shrub):
+            vertices = tree.vertices()
+            colours = palette(tree.colours, self.light.weights)[vertices.colour].astype(np.int64)
+            colours[:, :3] = np.minimum(colours[:, :3] * vertices.rgba * 4 * WHOLE // 255 ** 2, 255)
+            yield self.piece('shrubs', str(number), vertices, colours.astype(np.uint8),
+                             [(draw.mode, draw.texture, tree.triangles(draw)) for draw in tree.draws])
+
+    def collision(self):
+        """Grey, lighter the more it faces up: the viewer's choice, as the game never draws it."""
+        found = self.level.collision
+        tris = np.arange(len(found)).reshape(-1, 3)
+        if has_area(found['position'], tris):
+            positions = found['position'] / np.float32(fr3.METRE)
+            normals = face_normals(positions, tris)
+            up = normals[:, 1] / np.maximum(np.linalg.norm(normals, axis=1), 1e-12)
+            colours = np.repeat((50 + 70 * up).astype(np.uint8)[:, None], 4, 1)
+            colours[:, 3] = WHOLE
+            yield 'collision', f'collision/{self.level.name}', positions, np.zeros((len(found), 2), np.float32), colours, normals, {COLLISION: tris}
+
+    # -- posting
+
+    def post(self, piece):
+        zone, path, positions, uvs, colours, normals, faces = piece
+        if normals is None or not normals.any(axis=1).all():
+            made = face_normals(positions, np.concatenate(list(faces.values())))
+            normals = made if normals is None else np.where(normals.any(axis=1, keepdims=True), normals, made)
+
+        def name(slot):
+            return dict(path=slot, name=slot.split('/')[-2] if slot != COLLISION else 'collision')
+        shape = geometry([dict(positions=positions, normals=normals, uvs=uvs, faces=faces)], name)
+        shape['instance_colours'] = colours[None]
+        _rows, _flips, placed = groups([np.eye(4)])
+        self.out.put(('model', path, shape, zone in HIDDEN, [(self.zone(zone), placed)]))
+        self.models += 1
+        self.post_materials([m for m in shape['materials'] if m['path'] not in self.materials])
+
+    def post_materials(self, todo):
+        entries, found = hooks.material_textures(self.pictures, todo, self.cache), {}
+        for material in todo:
+            entry, mode = entries[material['index']], None
+            entry.pop(TINT, None)   # the Model tab's; here the light holds the vertex colour
+            if material['path'] != COLLISION:
+                mode = hooks._material(material['path'])[1]
+            if entry['_c'] is not None:
+                address = [CLAMP if mode.clamp_s else WRAP, CLAMP if mode.clamp_t else WRAP]
+                # The viewer uploads a texture once for a path, with the edges of its first user; draws differ in theirs.
+                entry['_c'] = dict(entry['_c'], path=f'{entry["_c"]["path"]}#{address[0]}{address[1]}', sampler=dict(address=address))
+            entry['vertex_lit'] = surface(mode)
+            found[material['path']] = entry
+        self.materials.update(found)
+        if found:
+            self.out.put(('materials', found))
+
+    def run(self):
+        from nwo.levels.scene import core_bounds
+        out, light = self.out, self.light
+        # Without the sky, which is not drawn yet, the fog's colour stands behind a level under the open sky.
+        out.put(('world', dict(background=light.fog['colour'] if light.sky and light.fog else (0.0, 0.0, 0.0), fog=light.fog, sky=None)))
+        makers = dict(terrain=lambda: self.terrain('terrain'), ties=self.ties, shrubs=self.shrubs,
+                      distant=lambda: self.terrain('distant'), collision=self.collision)
+        zones = [name for name in ZONES if self.wanted(name)]
+        out.put(('zones', [self.zone(name) for name in zones]))
+        for name in zones:
+            count = 0
+            try:
+                for piece in makers[name]():
+                    if self.cancel.is_set():
+                        return
+                    if piece is None:
+                        continue
+                    if name not in HIDDEN or not self.points:
+                        self.points.append(piece[2][::97])
+                        out.put(('bounds', core_bounds(np.concatenate(self.points))))   # frame the level while the rest loads
+                    self.post(piece)
+                    count += 1
+            except _ERRORS as error:
+                self.error(self.zone(name), error)
+            out.put(('zone', dict(zone=self.zone(name), instances=count, models=count, actors=0)))
+        seconds = time.perf_counter() - self.started
+        out.put(('done', dict(geometry_seconds=seconds, total_seconds=seconds, translation_cache=None, models=self.models,
+                              materials=len(self.materials), actors=None, actor_seconds=0.0)))
+
+
+def load_level(source, path, out, cancel, zone_filter=None):
+    """Background loader of one level; posts to ``out`` until ``cancel`` is set."""
+    try:
+        _Loader(source, path, out, cancel, zone_filter).run()
+    except _ERRORS as error:
+        out.put(('fatal', f'{type(error).__name__}: {error}'))

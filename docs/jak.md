@@ -15,9 +15,10 @@ The level files (FR3) are compressed with zstd, which Python 3.14 has built in. 
 ## What is supported
 
 - **Shown:** characters and objects at rest in the 3D view with their levels of detail, and the Textures tab with export. The shading is a labelled preview: the texture times the vertex colour (`nwo/viewer/vertex_tint.py`; a decal is the texture alone), lit by the viewer, with the texels cut out that the draw mode discards.
-- **Read, not shown yet:** skeletons, animation clips, blend shapes, environment-map passes, and the levels' terrain, scenery, foliage, collision, wind and eight time-of-day palettes.
-- **Not read yet:** placed objects, cutscene clips, eye tracks, fog, sun, sky, ocean, particles, moods.
-- **Not available yet:** model export and the level viewer.
+- **Levels:** terrain, scenery and foliage in the level viewer, with the light the game stores in them at noon and its fog ([Levels](#levels)).
+- **Read, not shown yet:** skeletons, animation clips, blend shapes and environment-map passes.
+- **Not read yet:** placed objects, cutscene clips, eye tracks, sun, sky, ocean, particles.
+- **Not available yet:** model export.
 
 The preview uses the viewer's light, not the game's, and leaves out the alpha of the vertices, which differs from a whole in about 2% of the draws. The game composes eyes while it runs, so many characters have blank ones.
 
@@ -27,10 +28,22 @@ The preview uses the viewer's light, not the game's, and leaves out the alpha of
 | --- | --- | --- |
 | `out/jak1/fr3/<level>.fr3` | A level's textures, terrain (tfrag), instanced pieces (tie), foliage (shrub), collision and characters (merc). `GAME.fr3` holds what all levels share | `fr3.py`, `draw_mode.py` |
 | `decompiler_out/jak1/raw_obj/*-ag.go` | Art groups: skeletons and clips | `art.py`, `anim.py` |
+| `goal_src/jak1/engine/gfx/mood/mood-tables.gc`, `goal_src/jak1/engine/level/level-info.gc` | The light and fog of each level by the hour | `goal.py` |
 
 An install without the art groups still shows its models at rest.
 
 **Names.** `models/<name>`, `textures/<page>/<name>`, `levels/<file>`. Copies in several levels are one entry when their contents agree; one that differs gets `@<level>`. `-lod0`, `-lod1` and so on are levels of detail of one entry. OpenGOAL's own level `test-zone` is left out.
+
+## Levels
+
+`scene.py` loads a level for the level viewer, which draws it as "Game vertex light" (`nwo/levels/vertex_lit.py`): texture x stored colour x 2, then the fog, as OpenGOAL's shaders do.
+
+- **Zones:** `terrain`, `ties` (scenery), `shrubs`, `distant` (the coarse terrain the game shows of a level from afar) and `collision`. The last two start hidden; "Collision/helpers" shows them. Collision is grey, lighter the more it faces up, which is the viewer's choice. Only the finest level of detail is loaded.
+- **Time of day:** always noon. A vertex names a colour that eight palettes hold, one for each snapshot of the day. `goal.py` reads the mood tables from the install's `goal_src/jak1` when a level is opened, and takes from them the palettes for the hour and the fog. Caves, the Lava Tube and the Citadel use the first palette at any hour, as their code does; the final boss's arena is lit as before its film. Lamps, lava, lightning and fades that the code adds to the palettes while the game runs are left out, so places lit by them are darker than in the game.
+- **Surfaces:** `surface` turns a draw mode into what the viewer does with its alpha: cut out below the reference, blended, or added. A test checks it for every mode the levels use.
+- **Not drawn:** the shine of environment maps, so metal and glass look flat; placed objects, sky, sun, ocean, lava, water and particles, so many levels have open floors. Behind a level under the open sky stands the colour of its fog. Scenery in the wind stands still.
+
+Without `goal_src` in the install a level opens with its first palette and no fog, and says so.
 
 ## Values that are easy to get wrong
 
@@ -58,4 +71,4 @@ OpenGOAL's GLB export leaves out the first two joints' matrices and the scale ru
 python -m nwo.games.jak.inspect --game <data folder> --output-root <folder> --summary --verify
 ```
 
-`--verify` decodes every model, skeleton, clip, texture and level, and lists each failure by cause. `tests/test_jak_*.py` run on built data; the parts that read an install need `JAK1_OPENGOAL`, the data folder of Jak 1 (`<install>/active/jak1/data`), and skip without it.
+`--verify` decodes every model, skeleton, clip, texture and level, loads every level scene, and lists each failure by cause. `tests/test_jak_*.py` run on built data; the parts that read an install need `JAK1_OPENGOAL`, the data folder of Jak 1 (`<install>/active/jak1/data`), and skip without it.

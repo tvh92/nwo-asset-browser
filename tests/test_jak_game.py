@@ -67,10 +67,9 @@ class DetectionTests(Temporary):
 
 class RecordTests(unittest.TestCase):
     def test_capabilities(self):
-        self.assertEqual(JAK1.capabilities, {'models', 'textures'})
+        self.assertEqual(JAK1.capabilities, {'models', 'textures', 'levels'})
         self.assertFalse(JAK1.has_animation_library())
-        self.assertFalse(JAK1.own_levels)   # the level viewer comes later; the list is there
-        self.assertIn('level_paths', JAK1.hooks)
+        self.assertTrue(JAK1.own_levels)
 
     def test_output_never_goes_into_the_install(self):
         with patch('nwo.games.base.documents_folder', return_value=Path('/documents')):

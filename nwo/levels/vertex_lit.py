@@ -9,6 +9,9 @@ behind it is there already. (The PS2 games lower the test's bound for a fade by 
 A material's ``vertex_lit`` entry and a sky shell name their ``blend`` mode, 0 alpha, 1 added, 2 subtracted, set by
 ``nwo.viewer.hig_effects.set_blend`` (Secret Agent Clank on PS2 has the last two). Levels whose world names ``effects`` "hig" are drawn there.
 
+The entry may also say how its alpha is tested (Jak and Daxter, nwo.games.jak.scene): ``cut``, the alpha below which nothing is drawn and
+from which on it is whole; ``solid`` in place of ``SOLID``; and ``after``, for a surface that lies on another of the same shape.
+
 A model's colours lie in one RGBA8 texture, row after row of instances: the instance's number rides in the unused fourth
 number of its first matrix row (nwo.games.ps2.scene) and the vertex's is gl_VertexID. The functions take the
 ``LevelViewport``; the world is its loader's dict(fog, background, sky). A sky shell may name ``turn``, (the clock in seconds,
@@ -129,13 +132,16 @@ in vec2 vUV; in vec4 vColour; in float vDepth; flat in vec2 vFade;
 uniform sampler2D uTex; uniform int uHasTex; uniform int uOpaque; uniform int uSoft;   // uSoft: the pass, 0 solid, 2 solid but fading, 1 the rest
 uniform int uMetal;
 uniform int uBlend;        // nwo.viewer.hig_effects: 0 alpha, 1 added, 2 subtracted
+uniform float uCut;        // above 0: less alpha is not drawn, the rest is whole
+uniform float uSolid;      // the alpha from which on the solid pass draws
 """ + FOG + """
 void main() {
     vec4 texel = uHasTex != 0 ? texture(uTex, vUV) : vec4(1.0);
     float alpha = uOpaque != 0 ? 1.0 : clamp(texel.a * vColour.a, 0.0, 1.0);
+    if (uCut > 0.0) alpha = alpha < uCut ? 0.0 : 1.0;
     bool add = uBlend != 0 || vFade.y > 0.5;
     alpha *= vFade.x;
-    int pass = alpha < 0.75 || add || uMetal != 0 ? 1 : vFade.x < 1.0 ? 2 : 0;
+    int pass = alpha < uSolid || add || uMetal != 0 ? 1 : vFade.x < 1.0 ? 2 : 0;
     if (pass != uSoft || alpha < 0.004) discard;
     vec3 colour = fogged(min(texel.rgb * vColour.rgb, vec3(1.0)), vDepth, uBlend != 0);
     gl_FragColor = vec4(colour * alpha, add ? 0.0 : alpha);
@@ -204,11 +210,12 @@ uniform sampler2D uTex; uniform int uHasTex;
 void main() { gl_FragColor = uHasTex != 0 ? texture2D(uTex, vUV) * vColour : vColour; }
 """
 UNIFORMS = ("uTex", "uRows", "uVertices", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange",
-            "uFogReciprocal", "uFogPlanes", "uBlend", "uLights", "uSlide", "uMetal", "uMetalSphere", "uLightCentre", *level_motion.UNIFORMS,
+            "uFogReciprocal", "uFogPlanes", "uBlend", "uCut", "uSolid", "uLights", "uSlide", "uMetal", "uMetalSphere", "uLightCentre", *level_motion.UNIFORMS,
             *(f"{name}[{i}]" for name in ("uLightAt", "uLightColour") for i in range(8)))
 SECOND_UNIFORMS = ("uSecond", "uSecondSlide", "uSecondTex", "uSecondColour", "uSecondShare")
 SECOND_UNIT = 3
 GL_COLOR_ARRAY, GL_RGBA, GL_RGBA8, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_REPEAT = 0x8076, 0x1908, 0x8058, 0x2600, 0x812F, 0x2901
+GL_LESS, GL_LEQUAL = 0x0201, 0x0203
 
 
 def _program(view, key, vertex, fragment, attributes, names):
@@ -335,6 +342,7 @@ def draw_models(view, drawn, last=True):
     view._begin_attributes()
     gl.glBlendFunc.argtypes = [ctypes.c_uint, ctypes.c_uint]
     gl.glDepthMask.argtypes = [ctypes.c_ubyte]
+    gl.glDepthFunc.argtypes = [ctypes.c_uint]
     gl.glIsEnabled.restype, gl.glIsEnabled.argtypes = ctypes.c_ubyte, [ctypes.c_uint]
     culled = bool(gl.glIsEnabled(view.GL_CULL_FACE))
     gl.glPolygonMode(view.GL_FRONT_AND_BACK, view.GL_FILL)
@@ -354,7 +362,7 @@ def draw_models(view, drawn, last=True):
                 flags = (entry or {}).get("vertex_lit") or {}
                 if soft != 1 and flags.get("metal") or soft == 2 and not model.get("fades"):   # metal only blends
                     continue
-                if soft and not (model.get("fades") or light["soft"] and not flags.get("opaque") or flags.get("soft")):
+                if soft and not (model.get("fades") or light["soft"] and not (flags.get("opaque") or flags.get("cut")) or flags.get("soft")):
                     continue
                 if blend != flags.get("blend", 0):
                     blend = flags.get("blend", 0)
@@ -369,6 +377,9 @@ def draw_models(view, drawn, last=True):
                     sh.glUniform1i(u["uHasTex"], 1 if texture else 0)
                     sh.glUniform1i(u["uOpaque"], 1 if flags.get("opaque") else 0)
                     sh.glUniform1i(u["uBlend"], blend)
+                    sh.glUniform1f(u["uCut"], flags.get("cut", 0.0))
+                    gl.glDepthFunc(GL_LEQUAL if flags.get("after") else GL_LESS)
+                    sh.glUniform1f(u["uSolid"], flags.get("solid", SOLID))
                     sh.glUniform1i(u["uMetal"], 1 if flags.get("metal") else 0)
                     slide = flags.get("slide") or (entry or {}).get("slide")   # the clock -> the texture's offset
                     sh.glUniform2f(u["uSlide"], *(slide(view.game_time()) if slide else (0.0, 0.0)))
@@ -385,6 +396,7 @@ def draw_models(view, drawn, last=True):
                 view._draw_span(model, span, instances)
     finally:
         end_blend(view)
+        gl.glDepthFunc(GL_LESS)
         for unit in (SECOND_UNIT, level_motion.UNIT, 1, 0):
             sh.glActiveTexture(view.GL_TEXTURE0 + unit)
             gl.glBindTexture(view.GL_TEXTURE_2D, 0)

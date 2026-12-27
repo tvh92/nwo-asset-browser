@@ -8,13 +8,15 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import queue
 import sys
+import threading
 import time
 
 import numpy as np
 
 from nwo.common import write
-from nwo.games.jak import anim, draw_mode, fr3, hooks
+from nwo.games.jak import anim, draw_mode, fr3, hooks, scene
 
 
 def summary(source):
@@ -42,6 +44,16 @@ def check_level(level):
                 counts[kind] += len(found)
     counts['collision'] = len(level.collision) // 3
     return counts
+
+
+def check_scene(source, path):
+    """The level viewer's loader reads a level, its light and its materials without an error."""
+    events = queue.Queue()
+    scene.load_level(source, path, events, threading.Event())
+    events = list(events.queue)
+    wrong = [event[1:] for event in events if event[0] in ('error', 'fatal')]
+    if wrong or events[-1][0] != 'done':
+        raise ValueError(f'the level scene fails: {wrong}')
 
 
 def check_rig(source, key):
@@ -104,6 +116,7 @@ def verify(source):
     for path in source.levels:
         stem = path.split('/', 1)[1]
         run('level', path, lambda: triangles.__setitem__(path, dict(check_level(fr3.load(source.files[stem])))))
+        run('scene', path, lambda: check_scene(source, path))
     return dict(totals=dict(sorted(totals.items())), failures=dict(failures.most_common()), examples=examples,
                 level_triangles=triangles, seconds=round(time.perf_counter() - started, 1))
 

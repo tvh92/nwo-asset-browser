@@ -24,7 +24,7 @@ import threading
 import numpy as np
 
 from nwo.common import read, sha, write
-from nwo.games.jak import anim, art, fr3
+from nwo.games.jak import anim, art, fr3, goal
 
 INDEX_VERSION = 1
 LEVELS_KEPT = 2
@@ -214,7 +214,7 @@ class JakSource:
             raise ValueError(f'{folder} has no {COMMON}.fr3. Install the game in OpenGOAL first.')
         stats = [(stem, path.stat().st_size, path.stat().st_mtime_ns) for stem, path in self.files.items()]
         self.layout_identity = sha(repr((INDEX_VERSION, _PARSER_SHA, stats)).encode())
-        self.warnings, self._levels, self._lock, self._art = [], OrderedDict(), threading.RLock(), None
+        self.warnings, self._levels, self._lock, self._art, self._moods = [], OrderedDict(), threading.RLock(), None, None
         index = self._cached_index()
         if index is None:
             index = self._build_index()
@@ -305,6 +305,14 @@ class JakSource:
                 for message in errors:
                     self.log('warning', message=message)
             return self._art
+
+    @property
+    def moods(self):
+        """The ``goal.Moods`` of the install: the light of its levels by the time of day."""
+        with self._lock:
+            if self._moods is None:
+                self._moods = goal.Moods(self.data_path / 'goal_src/jak1')
+            return self._moods
 
     def rig(self, key):
         """The ``Rig`` of a model, None when the install has no skeleton for it. Its levels of detail share it."""
