@@ -1,0 +1,368 @@
+"""``JakSource``: the models, textures and levels of one OpenGOAL install, indexed across its level files (FR3).
+
+Every level file carries its own copy of the textures and characters it uses. Copies under one name are one entry when
+their contents agree; a model that differs between levels gets ``@<level>``. The levels of detail of a model (``-lod0``,
+``-lod1``, ...; ``-geo`` stands for the finest) are one entry. ``test-zone``, OpenGOAL's own custom level, is left out.
+
+Paths: ``models/<name>``, ``textures/<page>/<name>``, ``levels/<FR3 file name>``. ``GAME.fr3`` holds what every level
+shares and is not a level. The index is computed once per install and kept in the game's cache folder; it holds names,
+sizes and hashes, no game data.
+
+The skeletons and clips are in other files, the art groups of ``decompiler_out/jak1/raw_obj`` (``art.py``). They are listed
+when first asked for, which takes under a second, and an install without them still shows its models at rest.
+"""
+from __future__ import annotations
+
+from collections import Counter, OrderedDict
+from dataclasses import dataclass, field
+from pathlib import Path
+import hashlib
+import json
+import re
+import threading
+
+import numpy as np
+
+from nwo.common import read, sha, write
+from nwo.games.jak import anim, art, fr3
+
+INDEX_VERSION = 1
+LEVELS_KEPT = 2
+GROUPS_KEPT = 4
+COMMON = 'GAME'
+CUSTOM = frozenset({'test-zone'})
+_PARSER_SHA = sha(b''.join((Path(__file__).resolve().parent / name).read_bytes() for name in ('source.py', 'fr3.py')))
+
+
+def safe(name):
+    return re.sub(r'[^A-Za-z0-9_-]+', '_', name)
+
+
+def key_of(path):
+    return hashlib.sha1(path.encode()).hexdigest()[:16]
+
+
+def split_lod(name):
+    """(model, level of detail) of a character's name."""
+    found = re.fullmatch(r'(.+?)-(?:lod(\d+)|geo)', name)
+    return (found[1], int(found[2] or 0)) if found else (name, 0)
+
+
+def texture_path(texture):
+    return f'textures/{texture.page}/{texture.name}'
+
+
+def _digest(*parts):
+    total = hashlib.sha1()
+    for part in parts:
+        total.update(part)
+    return total.hexdigest()[:16]
+
+
+def _model_digest(level, model, pictures):
+    """What a copy of a character looks like: its corners, their texture coordinates, its pictures and draw modes."""
+    parts, drawn = [], False
+    for effect in model.effects:
+        for draw in effect.draws:
+            stream = level.merc.indices[draw.first:draw.first + draw.count]
+            used = stream[stream != fr3.RESTART]
+            if len(used) and used.max() >= len(level.merc.vertices):
+                raise ValueError(f'{model.name} names a vertex that is not there')
+            corners = level.merc.vertices[used]
+            drawn = drawn or draw.triangle_count > 0
+            picture = pictures[draw.texture] if 0 <= draw.texture < len(pictures) else str(draw.texture)
+            parts += [corners['position'].tobytes(), corners['uv'].tobytes(), f'{picture}:{draw.mode};'.encode()]
+    return _digest(*parts), drawn
+
+
+def scan_level(level):
+    """The index rows of one parsed level file."""
+    pictures, textures, models = [], [], []
+    for number, texture in enumerate(level.textures):
+        height, width = texture.pixels.shape[:2]
+        digest = _digest(f'{width}x{height}:'.encode(), texture.pixels.tobytes())
+        pictures.append(digest)
+        textures.append([texture_path(texture), number, width, height, digest])
+    for number, model in enumerate(level.merc.models):
+        digest, drawn = _model_digest(level, model, pictures)
+        name, lod = split_lod(model.name)
+        models.append([name, lod, number, digest, drawn])
+    return dict(textures=textures, models=models)
+
+
+def _variants(copies):
+    """Copies of one name, {level: {lod: (number, digest, drawn)}}, merged where no shared level of detail differs:
+    [(levels, {lod: (level, number, digest, drawn)})], the one most levels hold first."""
+    found = []
+    for level, lods in sorted(copies.items(), key=lambda item: (-len(item[1]), item[0])):
+        for levels, merged in found:
+            if all(lod not in merged or merged[lod][2] == row[1] for lod, row in lods.items()):
+                break
+        else:
+            levels, merged = [], {}
+            found.append((levels, merged))
+        levels.append(level)
+        for lod, row in lods.items():
+            merged.setdefault(lod, (level, *row))
+    found.sort(key=lambda variant: (-len(variant[0]), min(variant[0])))
+    return [(sorted(levels), merged) for levels, merged in found]
+
+
+def build_index(scans):
+    """The model and texture rows of ``scans`` {level file name: ``scan_level``}."""
+    copies, pictures = {}, {}
+    for stem, scan in sorted(scans.items()):
+        for name, lod, number, digest, drawn in scan['models']:
+            copies.setdefault(safe(name), {}).setdefault(stem, {}).setdefault(lod, (number, digest, drawn))
+        for path, number, width, height, digest in scan['textures']:
+            held = pictures.setdefault(path, {}).setdefault(digest, dict(levels=[], number=number, width=width, height=height))
+            if stem not in held['levels']:
+                held['levels'].append(stem)
+    models, textures = [], []
+    for name, by_level in sorted(copies.items()):
+        for position, (levels, lods) in enumerate(_variants(by_level)):
+            path = f'models/{name}' + (f'@{levels[0]}' if position else '')
+            models.append(dict(path=path, levels=levels, drawn=any(row[3] for row in lods.values()),
+                               lods=[[lod, *lods[lod][:2]] for lod in sorted(lods)]))
+    for path, by_digest in sorted(pictures.items()):
+        ordered = sorted(by_digest.values(), key=lambda held: (-len(held['levels']), held['levels'][0]))
+        for position, held in enumerate(ordered):
+            textures.append(dict(path=path + (f'@{held["levels"][0]}' if position else ''), width=held['width'],
+                                 height=held['height'], locator=[held['levels'][0], held['number']], levels=held['levels']))
+    return dict(models=models, textures=textures)
+
+
+class ArtLibrary:
+    """The art groups of a folder: which skeleton each model hangs on and which clips each skeleton plays."""
+
+    def __init__(self, folder):
+        self.files = {path.name[:-len('-ag.go')]: path for path in sorted(Path(folder).glob('*-ag.go'))}
+        self.errors, self._groups, self._lock = [], OrderedDict(), threading.RLock()
+        self.models, self.clips, groups, homeless = {}, {}, {}, []
+        for stem, path in self.files.items():
+            try:
+                group = art.read(path.read_bytes())
+            except (OSError, ValueError) as error:
+                self.errors.append(f'{path.name} is left out: {error}')
+                continue
+            groups[stem] = group
+            for model in group.of(art.Model):
+                self.models[model.name] = (art.carrier(group, model), model)
+        for stem, group in groups.items():
+            for clip in group.of(art.Clip):
+                skeletons = art.fitting(groups[clip.group], clip) if clip.group in groups else []
+                if not skeletons:
+                    homeless.append(clip.name)
+                for skeleton in skeletons:
+                    self.clips.setdefault(skeleton.name, []).append((stem, clip))
+        for rows in self.clips.values():
+            rows.sort(key=lambda row: row[1].slot)
+        if homeless:
+            self.errors.append(f'{len(homeless)} clips have no skeleton that plays them: {", ".join(homeless[:5])}')
+
+    def group(self, stem):
+        """The art group in the file ``stem``; the last few are kept."""
+        with self._lock:
+            group = self._groups.pop(stem, None) or art.read(self.files[stem].read_bytes())
+            self._groups[stem] = group
+            while len(self._groups) > GROUPS_KEPT:
+                self._groups.popitem(last=False)
+            return group
+
+
+@dataclass
+class Rig:
+    """What moves a model: its skeleton, its clips [(art group file, ``art.Clip``)] and its number of blend shapes."""
+    skeleton: art.Skeleton
+    clips: list
+    shapes: int
+    library: ArtLibrary = field(repr=False)
+
+    def track(self, index):
+        """(``anim.Track``, blend-shape weights (frames, shapes) or None) of a clip."""
+        stem, clip = self.clips[index]
+        group = self.library.group(stem)
+        return anim.track(group, clip), anim.shapes(group, clip, self.shapes)
+
+
+class _Picture:
+    """What the shared texture code asks of a picture (``ps2.gs.Picture``). FR3 stores RGBA8 with the PS2's alpha."""
+
+    def __init__(self, texture):
+        self.stored = texture.pixels
+        self.palette, self.pixels = b'', texture.pixels.tobytes()
+
+    def rgba(self):
+        """(height, width, 4) uint8; alpha 128 is opaque in the game and becomes 255."""
+        out = self.stored.copy()
+        out[..., 3] = np.minimum(255, (out[..., 3].astype(np.uint16) * 255 + 64) // 128)
+        return out
+
+
+class JakSource:
+    """The archive surface (the duck type ``LunaSource`` has) over one OpenGOAL data folder."""
+    verify_repeats = False
+    TEXTURE_SUFFIX = 'rgba'   # a texture's stored form: width x height x RGBA8, alpha 128 opaque
+
+    def __init__(self, data, output, log=None, cache_dir=None):
+        self.data_path, self.root, self.output = Path(data), Path(data), Path(output)
+        self.log = log or (lambda *_a, **_k: None)
+        self.cache_dir = Path(cache_dir) if cache_dir else Path(output)
+        folder = self.data_path / 'out/jak1/fr3'
+        self.files = {path.stem: path for path in sorted(folder.glob('*.fr3')) if path.stem not in CUSTOM}
+        if COMMON not in self.files:
+            raise ValueError(f'{folder} has no {COMMON}.fr3. Install the game in OpenGOAL first.')
+        stats = [(stem, path.stat().st_size, path.stat().st_mtime_ns) for stem, path in self.files.items()]
+        self.layout_identity = sha(repr((INDEX_VERSION, _PARSER_SHA, stats)).encode())
+        self.warnings, self._levels, self._lock, self._art = [], OrderedDict(), threading.RLock(), None
+        index = self._cached_index()
+        if index is None:
+            index = self._build_index()
+        self._apply(index)
+
+    # -- the index -----------------------------------------------------------------------------------
+
+    def _index_path(self):
+        return self.cache_dir / f'index_{sha(str(self.data_path.resolve()).encode())[:12]}.json'
+
+    def _cached_index(self):
+        try:
+            index = json.loads(read(self._index_path()))
+        except (OSError, ValueError):
+            return None
+        return index if index.get('identity') == self.layout_identity else None
+
+    def _build_index(self):
+        scans, errors = {}, []
+        for stem, path in self.files.items():
+            self.log('info', message=f'Reading {path.name}')
+            try:
+                scans[stem] = scan_level(fr3.load(path))
+            except fr3.UnsupportedVersion as error:
+                raise ValueError(f'{path.name} of this OpenGOAL install has FR3 version {error.version}. This build reads '
+                                 f'version {", ".join(map(str, fr3.VERSIONS))} (OpenGOAL v0.4.3).') from None
+            except ValueError as error:
+                if stem == COMMON:
+                    raise
+                errors.append(f'{path.name} is left out: {error}')
+        index = dict(build_index(scans), identity=self.layout_identity, errors=errors,
+                     levels=sorted(stem for stem in scans if stem != COMMON))
+        try:
+            write(self._index_path(), json.dumps(index).encode())
+        except OSError as error:
+            self.log('warning', message=f'The index is not cached: {error}')
+        return index
+
+    def _apply(self, index):
+        self.index = index
+        self.warnings += index['errors']
+        for message in index['errors']:
+            self.log('warning', message=message)
+        self.levels = [f'levels/{stem}' for stem in index['levels']]
+        self.entries, self.by_path = {}, {}
+        for kind, rows in (('model', index['models']), ('texture', index['textures'])):
+            for row in rows:
+                key = key_of(row['path'])
+                # 'ps2' is the name the texture code shared with the PS2 readers looks under.
+                self.entries[key] = {'path': row['path'], 'type': kind, 'jak' if kind == 'model' else 'ps2': row}
+                self.by_path[row['path']] = [key]
+
+    # -- contents ------------------------------------------------------------------------------------
+
+    def level(self, stem):
+        """The parsed level file ``stem``; the last few are kept."""
+        with self._lock:
+            level = self._levels.pop(stem, None)
+            if level is None:
+                level = fr3.load(self.files[stem])
+            self._levels[stem] = level
+            while len(self._levels) > LEVELS_KEPT:
+                self._levels.popitem(last=False)
+            return level
+
+    def picture(self, path):
+        keys = self.resolve(path)
+        if not keys or self.entries[keys[0]]['type'] != 'texture':
+            raise KeyError(path)
+        stem, number = self.entries[keys[0]]['ps2']['locator']
+        return _Picture(self.level(stem).textures[number])
+
+    def model(self, key):
+        entry = self.entries.get(key)
+        if entry is None or entry['type'] != 'model':
+            raise KeyError(key)
+        return entry['jak']
+
+    @property
+    def art(self):
+        """The ``ArtLibrary`` of the install."""
+        with self._lock:
+            if self._art is None:
+                folder = self.data_path / 'decompiler_out/jak1/raw_obj'
+                self._art = ArtLibrary(folder)
+                errors = self._art.errors if self._art.files else [f'{folder} has no art groups: no skeletons or animations']
+                self.warnings += errors
+                for message in errors:
+                    self.log('warning', message=message)
+            return self._art
+
+    def rig(self, key):
+        """The ``Rig`` of a model, None when the install has no skeleton for it. Its levels of detail share it."""
+        _lod, stem, number = self.model(key)['lods'][0]
+        skeleton, model = self.art.models.get(self.level(stem).merc.models[number].name, (None, None))
+        return skeleton and Rig(skeleton, self.art.clips.get(skeleton.name, []), model.shapes, self.art)
+
+    # -- the archive surface -------------------------------------------------------------------------
+
+    def resolve(self, reference):
+        return list(self.by_path.get(reference, []))
+
+    def ids_of_type(self, kind):
+        return [k for k, e in sorted(self.entries.items(), key=lambda kv: kv[1]['path']) if e['type'] == kind]
+
+    def type_counts(self):
+        return dict(Counter(e['type'] for e in self.entries.values()))
+
+    def bytes(self, key, language=None):
+        """(bytes, sha256): a texture's RGBA8, or a model's vertices and texture coordinates, level of detail by level."""
+        entry = self.entries.get(key)
+        if entry is None:
+            raise KeyError(key)
+        if entry['type'] == 'texture':
+            data = self.picture(entry['path']).pixels
+        else:
+            chunks = []
+            for _lod, stem, number in entry['jak']['lods']:
+                level = self.level(stem)
+                for effect in level.merc.models[number].effects:
+                    for draw in effect.draws:
+                        stream = level.merc.indices[draw.first:draw.first + draw.count]
+                        chunks.append(level.merc.vertices[stream[stream != fr3.RESTART]].tobytes())
+            data = b''.join(chunks)
+        return data, sha(data)
+
+    def asset_data(self, key):
+        return self.bytes(key)[0]
+
+    def asset_references(self, key):
+        return []
+
+    def decode(self, key):
+        entry = self.entries[key]
+        data, digest = self.bytes(key)
+        target = self.output / 'decoded_sources' / key / (safe(entry['path'].rsplit('/', 1)[-1]) + '.bin')
+        try:
+            if sha(read(target)) == digest:
+                return target
+        except OSError:
+            pass
+        write(target, data)
+        return target
+
+    def checkpoint(self):
+        pass
+
+    def close(self):
+        with self._lock:
+            self._levels.clear()
+            self._art = None

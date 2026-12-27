@@ -19,6 +19,7 @@ The features below are for R&C 2016, which is now in maintenance only; active de
 - **Tools of Destruction, Quest for Booty, A Crack in Time, All 4 One, Full Frontal Assault, Into the Nexus (PS3):** the game's title folder in an RPCS3 install (`dev_hdd0\game\NPUA80965`, `NPUA80145`, `NPUA80966`, `NPUA80695`, `NPUA80642` and `NPUA80908`, or your region's), or a disc copy's `PS3_GAME`. It is read in place, and nothing is written to it.
 - **Ratchet & Clank, Going Commando, Up Your Arsenal, Deadlocked (PS2):** a disc image (`.iso`). It is read in place, and nothing is written to it.
 - **Size Matters, Secret Agent Clank (PS2 or PSP):** a disc image, the same way.
+- **Jak and Daxter: The Precursor Legacy:** its data folder in an [OpenGOAL](https://opengoal.dev/) install (`active\jak1\data`). It is read in place, and nothing is written to it.
 
 ## Rift Apart
 
@@ -36,12 +37,17 @@ Click **Disc image…** and pick the `.iso`. The first open indexes the disc, wh
 
 Click **Disc image…** and pick the `.iso` of Size Matters or Secret Agent Clank, each on PS2 or PSP. Supported: characters, weapons, skins, level pieces, level ground and skies in the 3D view, their animation clips, the Textures tab, model export with skeletons, skin weights and clips, and whole levels in the level viewer with the games' own vertex light. See-through, additive and glowing materials are drawn as the games draw them (Secret Agent Clank on PS2: in levels only); the light on a single model is the viewer's. Details: [docs/hig.md](docs/hig.md).
 
+## Jak and Daxter
+
+Install the game in OpenGOAL, then pick `<install>\active\jak1\data` as **Source**. Supported so far: characters and objects at rest in the 3D view, and the Textures tab. The shading is a labelled texture preview without the game's vertex colours, so much of a character shows white or grey. Animation, export and levels are not available yet. Details: [docs/jak.md](docs/jak.md).
+
 ## Requirements
 
 - Windows 10/11 with an OpenGL-capable GPU.
 - Python 3.11 or later from python.org, with Tkinter (tested on 3.14).
 - Python package `numpy` (required: the app does not start without it).
 - Optional Python packages: `pillow` (Textures tab and PNG export), `lz4` (faster archive decompression).
+- Jak and Daxter on Python 3.11 to 3.13 also needs `backports.zstd` (`py -m pip install backports.zstd`); Python 3.14 has zstd built in.
 - Optional: Blender 5.0 for FBX/USD/`.blend` export and the research pipeline.
 
 ```bash
@@ -97,7 +103,7 @@ Use `pyw` instead of `py` to launch the windows without a console. Settings are 
 | `nwo/flash/` | Flash UI renderer and planet-map export |
 | `nwo/export/` | glTF/GLB/OBJ export and Blender conversion |
 | `nwo/formats/` | Decoders for the archive, asset index, models, skeletons, textures, materials and animation |
-| `nwo/games/` | Game detection and per-game support, including the Rift Apart reader (`rcra/`), the PS3 reader (`luna/`), the PS2 reader (`ps2/`) and the Size Matters and Secret Agent Clank reader (`hig/`) |
+| `nwo/games/` | Game detection and per-game support, including the Rift Apart reader (`rcra/`), the PS3 reader (`luna/`), the PS2 reader (`ps2/`), the Size Matters and Secret Agent Clank reader (`hig/`) and the Jak and Daxter reader (`jak/`) |
 | `nwo/shaders/` | Materialgraph shader analysis (GCN decoding, translation, shader families) |
 | `nwo/pipeline/` | Research Blender pipeline, the game's deferred BRDF for Blender, scene defaults, per-weapon assemblies |
 | `assets/` | Shared review lighting (settings and HDRI) and the captured game-view tables |
@@ -117,6 +123,7 @@ Documentation:
 - [PS3 games](docs/ps3.md)
 - [PS2 games](docs/ps2.md)
 - [Size Matters and Secret Agent Clank](docs/hig.md)
+- [Jak and Daxter](docs/jak.md)
 
 ## Tests
 
@@ -124,7 +131,7 @@ Documentation:
 py -m unittest discover -s tests -t .
 ```
 
-Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` at the other PS3 games', or `RAC1_ISO` / `RAC2_ISO` / `RAC3_ISO` / `RAC4_ISO` at the PS2 disc images, or `RACSM_PS2_ISO` / `RACSM_PSP_ISO` / `SAC_PSP_ISO` / `SAC_PS2_ISO` at those of Size Matters and Secret Agent Clank.
+Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` at the other PS3 games', or `RAC1_ISO` / `RAC2_ISO` / `RAC3_ISO` / `RAC4_ISO` at the PS2 disc images, or `RACSM_PS2_ISO` / `RACSM_PSP_ISO` / `SAC_PSP_ISO` / `SAC_PS2_ISO` at those of Size Matters and Secret Agent Clank, or `JAK1_OPENGOAL` at the data folder of Jak and Daxter in an OpenGOAL install.
 
 ## Packaging
 
@@ -140,6 +147,7 @@ This project is licensed under the GNU General Public License v3.0; see [`LICENS
 - Rift Apart layouts follow ALERT's `dat1lib` and [RCRA-Forge](https://github.com/ROStudios25/RCRA-Forge) (GPL-3.0), as credited in [docs/rift-apart.md](docs/rift-apart.md); no RCRA-Forge code is included.
 - `nwo/games/luna/` (the PS3 reader) is a Python port of the reading code of [ReLunacy](https://github.com/VELD-Dev/ReLunacy) by NefariousTechSupport, VELD-Dev and contributors, GPL-3.0, and `nwo/games/luna/data/tod.classes` and `qfb.classes` are ReLunacy's class-name tables. The format research it rests on is credited in [docs/ps3.md](docs/ps3.md#credits).
 - `nwo/games/ps2/` (the PS2 reader) is written from [Wrench](https://github.com/chaoticgd/wrench) (GPL-3.0-or-later) and [OpenRAC](https://github.com/OpenRAC/OpenRAC)'s notes (MIT); its liquids, rain, glows and created objects follow [Lombyte](https://github.com/lombyte-project/Lombyte) (GPL-3.0), its packed animation frames [ratchet3-pc-remaster](https://github.com/sneid1/ratchet3-pc-remaster) (GPL-3.0). Its name tables come from Wrench and [Replanetizer](https://github.com/RatchetModding/Replanetizer) (GPL-3.0). See [docs/ps2.md](docs/ps2.md#credits).
+- `nwo/games/jak/` (the Jak and Daxter reader) follows the source of [OpenGOAL](https://github.com/open-goal/jak-project), ISC; its notice is in `nwo/games/jak/__init__.py`.
 - `third_party/opengnm/gcn_types.h`: opengnm, MIT. See its `LICENSE`. Provides the GCN opcode tables for the shader decoder.
 - `assets/lighting/golden_gate_hills_1k.exr`: a downscaled copy of *Golden Gate Hills* from [Poly Haven](https://polyhaven.com/a/golden_gate_hills), CC0.
 

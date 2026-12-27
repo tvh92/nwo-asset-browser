@@ -87,6 +87,8 @@ class Game:
     # The model viewer's tonemap (ModelViewport.TONEMAPS) that is this game's own display transform: the default for
     # the browser and the gallery thumbnails.
     display_tonemap: str = 'Game (captured)'
+    # True for a game read inside another program's install, which never receives output (OpenGOAL's).
+    output_in_documents: bool = False
 
     def __post_init__(self):
         unknown = set(self.capabilities) - CAPABILITIES
@@ -119,7 +121,8 @@ class Game:
     def default_output(self, source) -> Path:
         """Output root for a newly picked source: beside it, or under Documents for an installed game or a disc image."""
         source = Path(source)
-        if source.is_file() or is_installed_game(source):   # a disc image often sits among other games' images
+        # A disc image often sits among other games' images.
+        if self.output_in_documents or source.is_file() or is_installed_game(source):
             return documents_folder() / APP_TITLE / f'{self.title} Output'
         return source.parent / f'{source.name} {self.output_suffix}'
 
