@@ -1,6 +1,6 @@
 """Tables in OpenGOAL's GOAL source (``goal_src/jak1``), read from the user's install when a level is opened: the time of day.
 
-Follows goal_src/jak1/engine/gfx/mood/mood-tables.gc (the tables), mood.gc (``update-mood-palette``, ``update-mood-fog``,
+Follows goal_src/jak1/engine/gfx/mood/mood-tables.gc (the tables and the ``light-kit`` functions), mood.gc (``update-mood-palette``, ``update-mood-fog``,
 ``update-mood-sky-texture``, ``update-mood-quick`` and each level's function), engine/gfx/sky/sky.gc (the sun's place) and
 engine/level/level-info.gc (ISC, Copyright (c) 2020-2026 OpenGOAL Team). The
 tables are game data: nothing of them is kept here.
@@ -9,7 +9,7 @@ A level has eight snapshots of its light. A table says for every hour which two 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from pathlib import Path
 import re
@@ -75,6 +75,31 @@ class Light:
     ocean: str | None = None                   # the name of its sea's map (nwo.games.jak.ocean)
 
 
+def _settings(form, names, found):
+    """Collect in ``found`` what a function sets in the parts of its first argument: {(part, part, ...): value}, or the values after the call's
+    first argument for ``update-light-kit``, whose key has its name in front. ``names``: {local name: its parts}."""
+    if not isinstance(form, list) or not form:
+        return
+
+    def parts(path):
+        return (*names[path[1]], *path[2:]) if isinstance(path, list) and path[:1] == ['->'] and path[1] in names else None
+    head = form[0]
+    if head == 'let':
+        inner = {row[0]: parts(row[1]) for row in form[1]}
+        names = {**names, **{name: value for name, value in inner.items() if value}}
+        for part in form[2:]:
+            _settings(part, names, found)
+    elif head == 'set!' and parts(form[1]) and isinstance(form[2], str):
+        found[parts(form[1])] = form[2]
+    elif head == 'set-vector!' and parts(form[1]):
+        found.update({(*parts(form[1]), axis): value for axis, value in zip('xyzw', form[2:])})
+    elif head == 'update-light-kit' and form[1] in names:
+        found[(head, *names[form[1]])] = form[3]
+    elif isinstance(head, list) or head not in ('set!', 'set-vector!', 'update-light-kit'):
+        for part in form:
+            _settings(part, names, found)
+
+
 def mix(hours, time):
     """{snapshot: share} at ``time`` in hours, from a table's 24 records."""
     row, part = hours[int(time) % 24], time % 1
@@ -108,11 +133,17 @@ class Moods:
     def __init__(self, folder):
         engine = Path(folder) / 'engine'
         self.folder, self.tables, self.moods, self.levels, self.orbit, computed = Path(folder), {}, {}, {}, None, []
+        self.kits = {}     # {mood: the function that sets its groups of lights}
+        functions = {}
         for form in parse((engine / 'gfx/mood/mood-tables.gc').read_text(encoding='utf-8')):
             if form[0] == 'define' and form[2][:1] == ['new']:
                 self.tables[form[1]] = form[2]
             elif form[0] == 'set!' and form[1][0] == '->' and len(form[1]) == 3 and isinstance(form[2], str):
                 self.moods.setdefault(form[1][1], {})[form[1][2]] = form[2]
+            elif form[0] == 'defun':
+                functions[form[1]] = form
+            elif len(form) == 2 and form[0] in functions and form[0].endswith('light-kit'):
+                self.kits[form[1]] = functions[form[0]]
             elif form[0] in ('update-mood-erase-color', 'update-mood-erase-color2', 'vector4-lerp!'):
                 computed.append(form)
         for form in parse((engine / 'level/level-info.gc').read_text(encoding='utf-8')):
@@ -168,6 +199,26 @@ class Moods:
         lean = up * math.sin(tilt)
         return ((-(lean * math.cos(rise) - side * math.sin(rise)), up * math.cos(tilt), -(side * math.cos(rise) + lean * math.sin(rise))),
                 tuple(value / 128 for value in colour), fade)
+
+    def group(self, level, number, light):
+        """The ``Light`` of what an entity's ``light-index`` puts in another of the level's groups of lights: its own directions, and a share
+        of the level's ambient light. KeyError for a group that is not set by plain numbers."""
+        info, found = self.levels[level], {}
+        _settings(self.kits[info['mood']], {'arg0': ()}, found)
+        name = info['mood-func']
+        for form in parse((self.folder / 'engine/gfx/mood/mood.gc').read_text(encoding='utf-8')):
+            if form[:2] == ['defun', name]:
+                _settings(form, {'arg0': ()}, found)
+        group = 'light-group', str(number)
+
+        def vector(*path):
+            return tuple(float(found[(*group, *path, axis)]) for axis in 'xyz')
+        lights = []
+        for part in ('dir0', 'dir1', 'dir2'):
+            level_of = float(found[(*group, part, 'levels', 'x')])
+            lights.append((vector(part, 'direction'), tuple(value * level_of for value in vector(part, 'color'))))
+        share = float(found[('update-light-kit', *group)])
+        return replace(light, ambient=tuple(value * share for value in light.ambient), lights=tuple(lights))
 
     def light(self, level, time=NOON):
         """The ``Light`` of a level by its name; KeyError when the source does not know it."""

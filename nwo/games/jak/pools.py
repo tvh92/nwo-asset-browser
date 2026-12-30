@@ -8,8 +8,8 @@ install's object files. Where the pools stand, their waves and their colours are
 A pool is a character whose vertices lie on a grid. A table of 16 x 16 heights, a sum of a few sine waves, repeats over it and takes the
 place of the vertices' own heights and of the slope of their normals. It is lit like a character: by the mood, times the pool's own colour.
 
-Not here: the sparks over dark eco and deadly water, the bucket's own group of lights (it gets its level's), and what a pool does in the
-story: the one in the sunken helix stands where it waits, at the bottom. Places are in metres and in the game's axes, Y up.
+The sparks over dark eco and deadly water are in ``sparks.py``. Not here: what a pool does in the story: the one in the sunken helix stands where it waits,
+at the bottom. Places are in metres and in the game's axes, Y up.
 The drawing is ``nwo.levels.jak_pools``.
 """
 from __future__ import annotations
@@ -149,10 +149,15 @@ class Tables:
         return style
 
 
-def actors(path):
-    """The pools in a level's ``-actors.json``."""
-    return [row for row in json.loads(Path(path).read_text(encoding='utf-8')) or []
-            if row.get('etype') in KINDS and 'look' in (row.get('lump') or {})]
+def entities(source, level):
+    """The rows of a level's ``-actors.json``, none without the file."""
+    path = source.data_path / f'decompiler_out/jak1/entities/{level}-actors.json'
+    return json.loads(path.read_text(encoding='utf-8')) or [] if path.is_file() else []
+
+
+def actors(rows):
+    """The pools among the actors."""
+    return [row for row in rows if row.get('etype') in KINDS and 'look' in (row.get('lump') or {})]
 
 
 # -- a pool --------------------------------------------------------------------------------------------
@@ -220,7 +225,7 @@ class Pool:
     offset: float                # of the surface from the waves, in heights
     grid: np.ndarray             # (n, 2): column and row in the table
     up: float                    # the stored normals' height
-    uvs: np.ndarray
+    rest_uvs: np.ndarray
     colours: np.ndarray          # (n, 4), 1 a whole
     tris: np.ndarray
     picture: np.ndarray          # RGBA8, alpha 255 a whole
@@ -234,6 +239,10 @@ class Pool:
     deadly: bool = False
     period: tuple | None = None  # (seconds, where in it 0 is, the share of it that it is deadly)
     light: object = field(default=None, repr=False)      # goal.Light
+    sparks: object = field(default=None, repr=False)     # nwo.games.jak.sparks.PoolSparks
+
+    def uvs(self, _seconds):
+        return self.rest_uvs
 
     def distance(self, eye):
         """Metres from the camera to the sphere around it, which the game measures its fades by."""
@@ -248,6 +257,12 @@ class Pool:
             return self.style.scale, 1.0
         beat = math.cos(5 * (int(seconds * 300) & 0xFFFF) / TURN * 2 * math.pi) ** 2
         return self.dark_eco * (1 + beat), 0.5 + beat / 2
+
+    def deadly_at(self, seconds):
+        if self.period is None:
+            return self.deadly
+        length, start, share = self.period
+        return (seconds / length + start) % 1 < share
 
     def danger(self, seconds):
         """0 to 1: how deadly it looks."""
@@ -306,6 +321,8 @@ def _pool(source, stem, tables, light, actor):
     style = tables.style(actor['etype'], number)
     grid, shine = extras(source.art.group(file), model_name)
     level = source.level(stem)
+    if lump.get('light-index', 0):
+        light = source.moods.group(level.name, lump['light-index'], light)
     model = next((model for model in level.merc.models if model.name == model_name), None)
     if model is None:
         raise KeyError(f'{model_name} is not in the level file')
@@ -324,15 +341,15 @@ def _pool(source, stem, tables, light, actor):
         period = (*lump['sync'][:2], share) if 0 < share < 1 else None
     return Pool(name=lump['name'], style=style, dark_eco=0.0 if KINDS[actor['etype']][0] != 'dark-eco-pool' else 1.5 if number == MISTY_POOL else 3.0,
                 matrices=matrices, flat=positions[:, (0, 2)] / METRE, offset=float(np.rint(positions[:, 1].min() / model.xyz_scale)),
-                grid=grid_places(positions, grid), up=float(vertices['normal'][:, 1].max()), uvs=vertices['uv'].astype(np.float64),
-                colours=vertices['rgba'] / WHOLE, tris=tris.reshape(-1, 3), picture=_picture(level.textures[draw.texture]), decal=mode.decal,
+                grid=grid_places(positions, grid), up=float(vertices['normal'][:, 1].max()), rest_uvs=vertices['uv'].astype(np.float64),
+                colours=vertices['rgba'] / WHOLE, tris=tris.reshape(-1, 3), picture=picture(level.textures[draw.texture]), decal=mode.decal,
                 blended=mode.blend_enabled, shine=shine if effect.envmap else None,
-                shine_picture=_picture(level.textures[effect.envmap_texture]) if effect.envmap and shine else None,
+                shine_picture=picture(level.textures[effect.envmap_texture]) if effect.envmap and shine else None,
                 centre=world[:3, 3] + centre, radius=radius, level=float(world[1, 3]),
                 deadly=bool(int(lump.get('water-height', (0,) * 4)[3]) & DEADLY), period=period, light=light)
 
 
-def _picture(texture):
+def picture(texture):
     """RGBA8 with alpha 255 a whole."""
     out = texture.pixels.copy()
     out[..., 3] = np.minimum((out[..., 3].astype(np.int64) * 255 + 64) // 128, 255)
@@ -341,14 +358,17 @@ def _picture(texture):
 
 def read_pools(source, stem, light, error):
     """The ``Pool`` of every such actor of a level file. ``error`` is called with the name and the exception of one that is not read."""
-    path = source.data_path / f'decompiler_out/jak1/entities/{source.level(stem).name}-actors.json'
-    if not path.is_file():
-        return []
-    placed, found = actors(path), []
+    from nwo.games.jak import sparks
+    placed, found, held = actors(entities(source, source.level(stem).name)), [], {}
     tables = Tables(source.moods.folder) if placed else None
     for actor in placed:
         try:
             found.append(_pool(source, stem, tables, light, actor))
         except (ValueError, IndexError, KeyError, OSError, StopIteration) as problem:
             error(actor['lump'].get('name', actor['etype']), problem)
+            continue
+        try:
+            found[-1].sparks = sparks.read_sparks(source, KINDS[actor['etype']][0], held, len(found))
+        except (ValueError, IndexError, KeyError, OSError) as problem:
+            error(f"the sparks of {actor['lump'].get('name', actor['etype'])}", problem)
     return found

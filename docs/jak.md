@@ -18,7 +18,7 @@ The level files (FR3) are compressed with zstd, which Python 3.14 has built in. 
 - **Levels:** terrain, scenery and foliage in the level viewer, with the light the game stores in them at noon, its fog, its sky, its sea and its pools of water, dark eco, lava and mud ([Levels](#levels)).
 - **Jak II:** the same for its characters, objects and textures, with the skull gems of the metal heads (`composed.py`), which stand still here. Its level files are read, but the level viewer does not open them yet: their light is in other tables.
 - **Read, not shown yet:** skeletons, animation clips, blend shapes and environment-map passes.
-- **Not read yet:** placed objects other than pools, cutscene clips, eye tracks, particles.
+- **Not read yet:** placed objects other than pools and lava falls, cutscene clips, eye tracks, particles other than the sparks over pools.
 - **Not available yet:** model export.
 
 The preview uses the viewer's light, not the game's, and leaves out the alpha of the vertices, which differs from a whole in about 2% of the draws. The game composes eyes while it runs, so many characters have blank ones.
@@ -31,7 +31,7 @@ The preview uses the viewer's light, not the game's, and leaves out the alpha of
 | `decompiler_out/jak1/raw_obj/*-ag.go` | Art groups: skeletons and clips | `art.py`, `anim.py` |
 | `goal_src/jak1/engine/gfx/mood/mood-tables.gc`, `goal_src/jak1/engine/level/level-info.gc`, `goal_src/jak1/engine/gfx/sky/sky.gc` | The light, fog, sky and sun of each level by the hour | `goal.py`, `sky.py` |
 | `goal_src/jak1/engine/gfx/ocean/ocean-tables.gc`, `ocean-frames.gc` | Where the sea lies, its colours and its waves | `ocean.py` |
-| `decompiler_out/jak1/entities/<level>-actors.json`, `goal_src/jak1/engine/common-obs/water-anim.gc`, `dark-eco-pool.gc` and the levels' own files | Where the pools stand, their models, waves and colours | `pools.py` |
+| `decompiler_out/jak1/entities/<level>-actors.json`, `goal_src/jak1/engine/common-obs/water-anim.gc`, `dark-eco-pool.gc` and the levels' own files | Where the pools and falls of lava stand, their models, waves, colours and sparks | `pools.py`, `falls.py`, `sparks.py` |
 
 An install without the art groups still shows its models at rest.
 
@@ -46,8 +46,10 @@ An install without the art groups still shows its models at rest.
 - **Surfaces:** `surface` turns a draw mode into what the viewer does with its alpha: cut out below the reference, blended, or added. A test checks it for every mode the levels use.
 - **Sky:** `sky.py` builds what the game draws around the camera: the roof (the level's eight sky textures mixed for the hour), two sliding layers of clouds, the colour under the horizon and the sun's sprites. The stars, the green sun and the moon are left out, as it is always noon. A level whose sky cannot be read has the colour of its fog behind it, and says so.
 - **Sea:** `ocean.py` reads the level's map and computes the waves and the picture on the surface as the game's console programs do; `nwo/levels/jak_ocean.py` draws them. The flat sea comes before the level, the waves around the camera after it, half transparent close by. It is the zone `sea`. A map has no sea under the land of any level that shares it. The game shows that land from the neighbouring level, but the viewer loads one level, so it fills those holes with sea wherever the level itself has no ground under the surface. That filler is the viewer's choice, not game data.
-- **Pools:** `pools.py` reads the `water-anim` actors: water, dark eco, lava and mud. `nwo/levels/jak_pools.py` draws them after the level, in the zone `pools`. A pool's vertices lie on a grid, over which a table of 16 x 16 heights repeats; it is a sum of up to three sine waves. The heights replace the stored ones, and waves flatten between two distances from the camera that each pool sets. Pools are lit like characters, by the mood times the pool's own colour, with their shine. The electrified water of the Lost Precursor City switches on and off as in the game. The helix pool stands at the bottom, where it waits. Sparks are left out, and the bucket in Rock Village has its level's light instead of its own.
-- **Not drawn:** the shine of environment maps on anything but sea and pools, so metal and glass look flat; other placed objects and particles. Scenery in the wind stands still.
+- **Pools:** `pools.py` reads the `water-anim` actors: water, dark eco, lava and mud. `nwo/levels/jak_pools.py` draws them after the level, in the zone `pools`. A pool's vertices lie on a grid, over which a table of 16 x 16 heights repeats; it is a sum of up to three sine waves. The heights replace the stored ones, and waves flatten between two distances from the camera that each pool sets. Pools are lit like characters, by the mood times the pool's own colour, with their shine. The electrified water of the Lost Precursor City switches on and off as in the game. The helix pool stands at the bottom, where it waits. An actor's `light-index` puts it in another of its level's groups of lights, as the bucket in Rock Village (`Moods.group`).
+- **Lava falls:** `falls.py` places the falls and flows of the Lava Tube. They loop their only clip while their picture slides, and are drawn with the pools. Village 3's two `lavaspoutdrip` actors are left out: no code in the game makes them.
+- **Sparks:** `sparks.py` runs the game's particles over dark eco and electrified water, and `nwo/levels/jak_sparks.py` draws them. It reads the `defpart` tables, but only the fields that these sparks use, and refuses others. The lots come from a seed, so bursts are of the game's kind but never the same ones.
+- **Not drawn:** the shine of environment maps on anything but sea and pools, so metal and glass look flat; other placed objects and particles, such as the smoke and embers in the Lava Tube. Scenery in the wind stands still.
 
 Without `goal_src` in the install a level opens with its first palette and no fog, sky or sea, and says so.
 

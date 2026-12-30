@@ -4,6 +4,7 @@ import math
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import types
 import unittest
 
@@ -47,7 +48,7 @@ def pool(**changes):
     matrix[1, 3] = 10
     light = goal.Light((1.0,), None, False, ambient=(0.5, 0.5, 0.5), lights=(((0.0, 1.0, 0.0), (0.5, 0.25, 0.0)),), shine=(1.0, 0.5, 194 / 255))
     values = dict(name='p', style=pools.Style(pools.Waves(1.0, ((64.0, 1, 0, 1.0),)), 2.0, 10.0, 20.0), dark_eco=0.0, matrices=np.stack([matrix] * 2),
-                  flat=np.array([(0.0, 0.0), (1.0, 0.0)]), offset=0.0, grid=np.array([(0, 0), (20, 0)]), up=1.0, uvs=np.zeros((2, 2)),
+                  flat=np.array([(0.0, 0.0), (1.0, 0.0)]), offset=0.0, grid=np.array([(0, 0), (20, 0)]), up=1.0, rest_uvs=np.zeros((2, 2)),
                   colours=np.ones((2, 4)), tris=np.zeros((0, 3), int), picture=None, decal=False, blended=True, shine=(-1 / 4096, 2.0, (128, 128, 192)),
                   shine_picture=None, centre=np.array((0.0, 10.0, 0.0)), radius=5.0, level=10.0, light=light)
     return pools.Pool(**(values | changes))
@@ -76,11 +77,14 @@ class TableTests(unittest.TestCase):
         self.assertEqual((style.near, style.far, style.waves.terms), (10, 20, ((20.0, 2, 0, 0.0),)))
 
     def test_the_actors_of_a_level(self):
-        path = self.folder / 'x-actors.json'
+        path = self.folder / 'decompiler_out/jak1/entities/x-actors.json'
+        path.parent.mkdir(parents=True)
+        install = SimpleNamespace(data_path=self.folder)
+        self.assertEqual(pools.entities(install, 'x'), [])
         path.write_text(json.dumps([dict(etype='mud', lump=dict(look=1)), dict(etype='mud', lump={}), dict(etype='crate', lump=dict(look=1))]))
-        self.assertEqual(len(pools.actors(path)), 1)
+        self.assertEqual(len(pools.actors(pools.entities(install, 'x'))), 1)
         path.write_text('null')
-        self.assertEqual(pools.actors(path), [])
+        self.assertEqual(pools.entities(install, 'x'), [])
 
 
 class PoolTests(unittest.TestCase):

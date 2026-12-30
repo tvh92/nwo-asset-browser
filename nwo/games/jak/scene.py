@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from nwo.games.jak import draw_mode, fr3, goal, hooks, ocean, pools, sky
+from nwo.games.jak import draw_mode, falls, fr3, goal, hooks, ocean, pools, sky
 from nwo.games.jak.draw_mode import AlphaFail, AlphaTest, Blend
 from nwo.games.jak.source import _Picture
 from nwo.games.ps2.scene import CLAMP, WRAP, geometry, groups
@@ -149,8 +149,11 @@ class _Loader:
         if not self.wanted(POOLS):
             return []
         try:
-            return pools.read_pools(self.source, self.path.split('/', 1)[1], self.light,
-                                    lambda name, error: self.error(f'{self.zone(POOLS)}/{name}', error))
+            stem = self.path.split('/', 1)[1]
+
+            def report(name, error):
+                self.error(f'{self.zone(POOLS)}/{name}', error)
+            return pools.read_pools(self.source, stem, self.light, report) + falls.read_falls(self.source, stem, report)
         except _ERRORS as error:
             self.error(self.zone(POOLS), error)
         return []

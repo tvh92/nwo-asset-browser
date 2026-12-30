@@ -1,6 +1,6 @@
 """Drawing of the pools of a Jak and Daxter level (``nwo.games.jak.pools``) with the "Game vertex light".
 
-The world's ``pools`` are ``nwo.games.jak.pools.Pool``. Like the game's characters they come after the level: first the opaque ones (mud, lava,
+The world's ``pools`` are ``nwo.games.jak.pools.Pool`` and ``falls.Fall``; their sparks come last (``jak_sparks``). Like the game's characters they come after the level: first the opaque ones (mud, lava,
 dark eco), then the water, the farthest first. Each is the game's two passes in one draw: the picture in the light and the fog, then the shine
 added by the alpha the first left in the frame (merc2 and emerc in OpenGOAL's game/graphics/opengl_renderer/shaders). The place in the shine's
 picture is the look from the camera, seen from where the surface's normal is straight ahead, and is computed at the vertices as there.
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from nwo.levels import jak_sparks
 from nwo.levels.jak_ocean import client_arrays, native_eye, replace_pixels, zone_shown
 from nwo.levels.vertex_lit import FOG, FOG_UNIFORMS, GL_CLAMP_TO_EDGE, GL_REPEAT, _pixels, _program, delete_textures, set_fog
 
@@ -46,7 +47,7 @@ void main() {
 UNIFORMS = ("uTex", "uShineTex", "uShine", "uBlended", *FOG_UNIFORMS)
 
 
-def _texture(view, pixels, edge):
+def upload(view, pixels, edge):
     height, width = pixels.shape[:2]
     name, gl = _pixels(view, width, height, None), view._gl
     gl.glBindTexture(view.GL_TEXTURE_2D, name)
@@ -65,7 +66,7 @@ def _textures(view, pool):
     for pixels, edge in ((pool.picture, GL_REPEAT), (BLANK if pool.shine_picture is None else pool.shine_picture, GL_CLAMP_TO_EDGE)):
         key = id(pixels), edge
         if key not in held:
-            held[key] = _texture(view, pixels, edge)
+            held[key] = upload(view, pixels, edge)
         out.append(held[key])
     return out
 
@@ -79,7 +80,7 @@ def draw(view):
     shown = sorted((pool for pool in pools if not pool.hidden(eye)), key=lambda pool: (pool.blended, -pool.distance(eye)))
     gl, sh = view._gl, view._shading
     program, u = _program(view, "jak_pools", VERTEX, FRAGMENT, {}, UNIFORMS)
-    textures = [_textures(view, pool) for pool in shown]
+    textures, sparkling = [_textures(view, pool) for pool in shown], []
     with client_arrays(view, normals=True) as (pointer, uint):
         sh.glUseProgram(program)
         sh.glUniform1i(u["uTex"], 0)
@@ -87,7 +88,10 @@ def draw(view):
         set_fog(view, u)
         for pool, names in zip(shown, textures):
             positions, normals, colours = (np.ascontiguousarray(a, np.float32) for a in pool.surface(eye, seconds))
-            uvs, tris = np.ascontiguousarray(pool.uvs, np.float32), np.ascontiguousarray(pool.tris, np.uint32)
+            if pool.sparks:
+                pool.sparks.advance(pool, eye, seconds, positions)
+                sparkling.append(pool.sparks)
+            uvs, tris = np.ascontiguousarray(pool.uvs(seconds), np.float32), np.ascontiguousarray(pool.tris, np.uint32)
             for unit, name in ((1, names[1]), (0, names[0])):
                 sh.glActiveTexture(view.GL_TEXTURE0 + unit)
                 gl.glBindTexture(view.GL_TEXTURE_2D, name)
@@ -101,6 +105,8 @@ def draw(view):
             gl.glTexCoordPointer(2, view.GL_FLOAT, 0, pointer(uvs))
             gl.glColorPointer(4, view.GL_FLOAT, 0, pointer(colours))
             gl.glDrawElements(view.GL_TRIANGLES, tris.size, uint, pointer(tris))
+    if sparkling:
+        jak_sparks.draw(view, sparkling)
 
 
 def release(view, world):
