@@ -419,6 +419,72 @@ def ocean(program, placed, pictures):
                 waves=[(pictures(kind + 0x28 + k), speeds[k], drifts[k]) for k in range(2)])
 
 
+# -- Going Commando's open seas ----------------------------------------------------------------------------
+
+# {class: its update function in the USA v2.00 level program it was read from}; the classes have the same code in every level.
+OPEN_SEAS = {2583: 'level 1, 0x3BCDD8', 2366: 'level 6, 0x404680', 4789: 'level 9, 0x3819A0'}
+OPEN_WAVES = (2.0, (0.04, 0.04)), (3.0, (0.0, -0.04))   # speed and drift of the two layers, alike in the programs of all nine levels
+NO_DEPTH = effects.NO_DEPTH
+SWAMP = dict(near=(0x30, 0x30, 0x10, 0x80), middle=(0x06, 0x10, 0x0C, 0x80), inner=(0x60, 0x60, 0x10, 0x50), outer=(0x60, 0x60, 0x10, 0),
+             ahead=224.0)                                 # class 2583 sets these over what the disc stores
+WIDE = {16: dict(wide=2, near_side=175.0)}                 # what class 2366 does in this level only
+LOW = {13: 88.0}                                          # its class leaves it out while Ratchet is under this height, in this level only
+PVARS_2, BOXES_2 = 0x5C, 0x68                             # the gameplay file's settings (their table, then their bytes) and its boxes
+
+
+def _heights(level, part):
+    """(lowest, highest) of the terrain of ``part`` of a level that is loaded in parts, then of the others; () for one in a piece."""
+    if len(level.entry.chunks) < 2:
+        return ()
+    own = world.World(level)
+    names = {0: 'terrain', **{chunk: f'terrain_chunk_{chunk}' for chunk, _sector, _count in level.entry.chunks if chunk}}
+    ranges = {}
+    for name, block in own.terrain_blocks():
+        heights = np.reshape(world.terrain(block, own.sets, level.game)[0]['positions'], (-1, 3))[:, 1]   # in the viewer's axes
+        ranges[name] = float(heights.min()), float(heights.max())
+    mine = ranges.pop(names.get(part), None)
+    return (mine, *ranges.values()) if mine else ()
+
+
+def open_seas(level):
+    """([``effects.OpenSea``'s settings], {name: RGBA picture}) of a level of Going Commando."""
+    if level.game != 'rac2':
+        return [], {}
+    gameplay, pictures, found = level.gameplay(), Pictures(level), []
+    word, size, number, *_rest = world._MOBYS['rac2']
+    table, data = struct.unpack_from('<2i', gameplay, PVARS_2)
+    boxes = world._table(gameplay, BOXES_2, 0x80)
+    box = lambda i: np.frombuffer(boxes[i].tobytes(), '<f4', 16).reshape(4, 4)[:, :3].astype(float)
+    for row in world._table(gameplay, word, size):
+        row = row.tobytes()
+        kind, index = struct.unpack_from('<i', row, number)[0], struct.unpack_from('<i', row, 0x68)[0]
+        if kind not in OPEN_SEAS or index < 0:
+            continue
+        offset, length = struct.unpack_from('<2i', gameplay, table + index * 8)
+        own = gameplay[data + offset:data + offset + length]
+        near, middle, sky, inner, outer, height, cell, texture, under, rise, ahead = struct.unpack_from('<4s4s4s4s4s2fi3f', own)
+        sea = dict(near=tuple(near), middle=tuple(middle), sky=tuple(sky), inner=tuple(inner), outer=tuple(outer), level=height, cell=cell,
+                   under=max(under, LOW.get(level.number, under)), rise=rise, ahead=ahead, haze=False, wide=1, near_side=87.0, solid=NO_DEPTH, deep=NO_DEPTH, lift=None,
+                   bob=0.1, heights=(), flat=pictures(0x16),
+                   waves=[(pictures(texture + 0x3F + k), speed, drift) for k, (speed, drift) in enumerate(OPEN_WAVES)])
+        words = lambda at, count: [i for i in struct.unpack_from(f'<{count}i', own, at) if 0 <= i < len(boxes)]
+        hides, lower = [], []
+        if kind == 2583:
+            sea.update(SWAMP, haze=True, deep=0, lift=0.0)
+            hides, lower = words(0x30, 2), words(0x40, 8)
+        elif kind == 2366:
+            sea.update(bob=struct.unpack_from('<f', own, 0x3C)[0], solid=0x10 if near[3] & 0x80 else NO_DEPTH,
+                       heights=_heights(level, struct.unpack_from('<i', own, 0x38)[0]))
+            sea.update(WIDE.get(level.number, {}))
+            hides = words(0x30, 2)
+        else:
+            sea.update(bob=struct.unpack_from('<f', own, 0x34)[0], solid=0x10 if struct.unpack_from('<i', own, 0x38)[0] else NO_DEPTH, lift=0.05,
+                       heights=_heights(level, struct.unpack_from('<i', own, 0x30)[0]))
+            hides, lower = words(0x40, 4), words(0x50, 4)
+        found.append(dict(sea, hides=[box(i) for i in hides], lower=[(box(i), float(box(i)[3][2]) + 0.15) for i in lower]))
+    return found, pictures.named
+
+
 # -- seas and lava ------------------------------------------------------------------------------------------
 
 # The liquid grids: OpenRAC's docs/engine/systems/WORLD_ANIMATION.md, section 4, and port/game/rac1-pal/hand/level_liquid_grid.c

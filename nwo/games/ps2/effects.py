@@ -482,6 +482,64 @@ class Ocean:
         return surface(np.concatenate(positions)[order], np.concatenate(uvs)[order], np.concatenate(colours)[order], runs)
 
 
+class OpenSea(Ocean):
+    """Going Commando's sea, swamp or lava without an end, after the draw and update functions of its three classes in the level
+    programs (USA v2.00, read as disassembly): ``Ocean`` with waves that do not weaken with height. ``settings``: as there without
+    ``high`` and ``race``, and ``bob``: how far it rises and sinks, ``wide`` and ``near_side``: how wide its flat part is, ``haze``: whether
+    there is a band behind it, ``solid``: the alpha from which its flat colour is written to the depth buffer, or ``NO_DEPTH``, ``deep``:
+    the same of the waves, ``lift``: how far each layer of waves lies over the one before, or None where that goes with the camera's
+    height, ``hides``: boxes as ``Seas``', ``lower``: [(box, level)]: where it stands while the camera is in the box, ``heights``:
+    (lowest, highest) of the part of the level it belongs to, then of the other parts: it shows while the camera is nearest to its own."""
+
+    fogged = False     # the game puts the fog away while it draws one
+
+    def stands(self, eye):
+        """Its middle height for a camera at ``eye``, or None where it is not drawn."""
+        s = self.s
+        inside = lambda box: np.abs(np.linalg.solve(np.transpose(box[:3]), np.subtract(eye, box[3]))).max() <= 1
+        away = [max(low - eye[2], eye[2] - high, 0.0) for low, high in s['heights']]
+        if eye[2] <= s['under'] or away and away[0] > min(away) or any(map(inside, s['hides'])):
+            return None
+        return next((level for box, level in s['lower'] if inside(box)), s['level'])
+
+    def frame(self, eye, forward):
+        s, eye = self.s, np.asarray(eye, np.float64)
+        level = self.stands(eye)
+        if level is None:
+            return surface(np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 4), np.uint8), [])
+        level += math.sin(self.time % 360 * 0.017444445 - 3.14) * s['bob']
+        ahead = np.array(forward[:2], np.float64)
+        ahead = ahead / np.linalg.norm(ahead) if np.linalg.norm(ahead) > 1e-6 else np.array([1.0, 0.0])
+        side = np.array([-ahead[1], ahead[0]])
+        near, far = (np.array([[*(eye[:2] + ahead * along + side * across * sign), level] for sign in (-1, 1)])
+                     for along, across in ((-75 * s['wide'], s['near_side']), (s['ahead'], 750 * s['wide'])))
+        share = np.repeat(np.arange(0, 12, 2) / 10, 2)
+        turn = np.arange(12) % 2
+        positions, colours, order = [near[turn] + (far - near)[turn] * share[:, None]], [tween(s['near'], s['middle'], share)], [strips([12])]
+        runs, count = [(s['flat'], 0x8044, (0, 0), s['solid'], 0, 30)], 30
+        if s['haze'] and eye[2] - s['rise'] > level:
+            above = far * (1, 1, 0) + (0, 0, eye[2] - s['rise'])
+            positions.append(np.array([far[0], above[0], far[1], above[1]]))
+            colours.append(np.array([s['middle'], s['sky']] * 2, np.uint8))
+            order.append(12 + strips([4]))
+            runs.append((s['flat'], 0x8044, (0, 0), NO_DEPTH, 30, 6))
+            count += 6
+        uvs, cell = [np.zeros((sum(map(len, positions)), 2))], s['cell']
+        y, x = (a.ravel() for a in np.meshgrid(np.arange(-2, 2), np.arange(-2, 2), indexing='ij'))
+        grid = np.stack([x[:, None] + (0, 0, 1, 1), y[:, None] + (0, 1, 0, 1)], -1).reshape(-1, 2) * cell
+        for k, ((texture, speed, _drift), move) in enumerate(zip(s['waves'], self.moves)):
+            lift = max(max(eye[2] - level, 10.0) * cell * 2e-5, 0.125) if s['lift'] is None else s['lift'] * (k + 1)
+            place = np.column_stack([grid + eye[:2] + 1.0, np.full(len(grid), level + lift)])
+            order.append(sum(map(len, positions)) + strips([4] * 16))
+            positions.append(place)
+            colours.append(tween(s['inner'], s['outer'], np.minimum(np.linalg.norm(place[:, :2] - eye[:2], axis=1) / (cell * 2), 1.0)))
+            uvs.append(grid / (cell * 2) * speed + move)
+            runs.append((texture, 0x8048, (0, 0), s['deep'], count, 96))
+            count += 96
+        order = np.concatenate(order)
+        return surface(np.concatenate(positions)[order], np.concatenate(uvs)[order], np.concatenate(colours)[order], runs)
+
+
 # -- the ground ------------------------------------------------------------------------------------------
 
 class Collision:

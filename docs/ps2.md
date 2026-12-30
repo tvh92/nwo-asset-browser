@@ -113,7 +113,7 @@ Not shown:
 
 - What level code changes on the objects a level places: colours, and any animation past the one they start in. Positions and visibility follow the code in Ratchet & Clank only ([below](#objects-that-move-by-themselves)). Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
-- Water, particles, point lights and created objects of Going Commando, Up Your Arsenal and Deadlocked.
+- Particles, point lights, created objects and most water of Going Commando, and all of these of Up Your Arsenal and Deadlocked. Going Commando's open seas are shown ([below](#going-commandos-open-seas)).
 - The star sprites of one Going Commando level (2) and of some Deadlocked levels.
 - The fades between two light sets that level code gives a moby. The placed record has room for one, but none of the four discs uses it, so the set a moby is placed with is the one it starts in.
 
@@ -345,6 +345,18 @@ How it differs from play:
 - Created objects are shown in the first frame of their first clip, with the light of the moment they appear, also those that turn; the lava's spray has that of its first pose. Only the butterflies and the lava's spray play theirs.
 - Point lights are added per vertex to terrain, and as one light an object to ties, shrubs and mobys, merged from those that reach the middle of its class's sphere, as the game does. The point lights stored in the level files are not drawn: the game only tints Ratchet with them.
 - Recorded steady surfaces run on over the loop's seam; particles and objects jump there.
+
+### Going Commando's open seas
+
+Nine levels (1, 6, 8, 9, 11, 13, 16, 18 and 20) have a sea, swamp or lava without an end: a flat sheet that reaches ahead of the camera and two layers of waves around it, drawn by an object of class 2366, 2583 or 4789. `liquids.open_seas` reads the object's settings from the gameplay file and `effects.OpenSea` draws it, without a running level, so it is there on any disc whose files are whole. The rules were read from the USA v2.00 programs. Class 2583 (Oozla) sets its colours in code, over those on the disc; the waves' speed and drift are constants of the code, the same in all nine programs.
+
+Level 11 has a second sea and level 8 its only one in a part of the level that the game loads later. The viewer shows all parts at once, so a sea shows while the camera's height is nearest to the terrain of its own part. That rule is this browser's.
+
+Eight levels were compared with the game's own drawing in the emulator, from two camera places each: vertices agree to 0.0001 unit, and texture places, colours, blending, pictures and the drift over time are equal. Level 8's sea and level 11's second one follow the same code and were not compared. Differences:
+
+- The camera stands for Ratchet in the boxes where the game leaves a sea out or lowers it, and for the height under which level 13 has none. Whether a sea shows there was not compared.
+- Level 16's sheet gets shorter in the game as the camera tilts; here it does not.
+- The game draws it with next to no fog, and here it has none.
 
 ## Limits
 

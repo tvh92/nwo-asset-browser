@@ -208,6 +208,7 @@ class _Loader:
         self.swaying = set()   # paths of the models the wind moves, shared with the viewer's world
         self.models, self.materials, self.cache, self.points = 0, set(), {}, []
         self.wraps = {}     # {material path: (S, T)}: what the first class with it says
+        self.seas = None    # what ``open_seas`` found
         self.liquid, self.rain = 0, False   # triangles of the computed liquids; whether it rains
         self.moved = None   # what ``movements`` found
         self.hidden = None  # and ``waiting``
@@ -375,7 +376,7 @@ class _Loader:
         except _ERRORS as error:
             self.out.put(('note', 'mobys', f'no class table, so every first sequence is assumed: {error}'))
         shown = np.array([self.wanted(name) for name in names], bool)
-        if self.effect_zones():     # ``spawned`` draws these where they fly
+        if live.supported(self.game) and self.effect_zones():     # ``spawned`` draws these where they fly
             shown &= ~np.isin(placed.numbers, list(spawned.replaced(self.source.level(self.number))))
         movements = self.ambient(placed, shown)
         for number, count in Counter(placed.numbers[shown].tolist()).most_common():
@@ -468,7 +469,27 @@ class _Loader:
     # -- what the level makes while it runs ------------------------------------------------------------------
 
     def effect_zones(self):
-        return [name for name in EFFECT_ZONES if self.wanted(name)] if live.supported(self.game) else []
+        """Of a game whose programs are not run: the zone of what is computed, where the level has any."""
+        if live.supported(self.game):
+            return [name for name in EFFECT_ZONES if self.wanted(name)]
+        return ['effects'] if self.open_seas()[0] and self.wanted('effects') else []
+
+    def open_seas(self):
+        if self.seas is None:
+            try:
+                self.seas = liquids.open_seas(self.world.level)
+            except _ERRORS as error:
+                self.seas = [], {}
+                self.error('effects', error)
+        return self.seas
+
+    def show_seas(self):
+        settings, pictures = self.open_seas()
+        made = [effects.OpenSea(own) for own in settings]
+        for sea in made:
+            sea.first = True      # the game draws it before its mobys, in one level before the shrubs too
+        self.out.put(('effects', ('made', made, pictures)))
+        self.out.put(('zone_text', self.zone('effects'), 'the sea'))
 
     def own_effects(self):
         """Post the effects that need no running level; True when their settings could be read from the disc."""
@@ -616,11 +637,13 @@ class _Loader:
 
     def run(self):
         zones = self.effect_zones()
-        recorder = live.Recorder(self.source, self.number) if zones else None
+        recorder = live.Recorder(self.source, self.number) if zones and live.supported(self.game) else None
         try:
             self.level(zones)
             if recorder is not None and not self.cancel.is_set():
                 self.effects(recorder, self.own_effects())
+            elif zones and not self.cancel.is_set():
+                self.show_seas()
         finally:
             if recorder is not None:
                 recorder.close()

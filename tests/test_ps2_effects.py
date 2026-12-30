@@ -1,6 +1,6 @@
 """The hand-written liquids and rain of Ratchet & Clank on built data, and what two levels of the real disc give them.
 
-The real-disc tests read RAC1_ISO and skip without it.
+The real-disc tests read RAC1_ISO, and RAC2_ISO for Going Commando's seas, and skip without them.
 """
 import math
 import os
@@ -15,7 +15,7 @@ import numpy as np
 from nwo.games.ps2 import effects, liquids
 from nwo.levels import live_effects
 
-ISO = os.environ.get('RAC1_ISO', '')
+ISO, ISO_2 = os.environ.get('RAC1_ISO', ''), os.environ.get('RAC2_ISO', '')
 NONE = [-1] * 8
 
 
@@ -182,6 +182,48 @@ class SurfaceTests(unittest.TestCase):
         self.assertEqual(len(sea.frame((1000.0, 0.0, 90.0), (0.0, 0.0, -1.0))['runs']), 1)   # looked at from high above
 
 
+class OpenSeaTests(unittest.TestCase):
+    BOX = np.array([[10.0, 0, 0], [0, 10, 0], [0, 0, 10], [100, 0, 20]])
+
+    def sea(self, **values):
+        return effects.OpenSea({**dict(level=10.0, under=5.0, near=(0,) * 4, middle=(9,) * 4, sky=(99,) * 4, inner=(100,) * 4, outer=(0,) * 4,
+                                       cell=50.0, rise=0.0, ahead=600.0, bob=0.1, wide=1, near_side=87.0, haze=False, solid=16,
+                                       deep=effects.NO_DEPTH, lift=0.05, hides=[], lower=[], heights=(), flat='f',
+                                       waves=[('a', 2.0, (0.04, 0.04)), ('b', 3.0, (0.0, -0.04))]), **values})
+
+    def test_it_lies_around_the_camera(self):
+        sea = self.sea()
+        sea.time = 180                                    # half way: at its middle height
+        frame = sea.frame((1000.0, 0.0, 20.0), (1.0, 0.0, 0.0))
+        self.assertEqual([(r[0], r[3], r[5]) for r in frame['runs']], [('f', 16, 30), ('a', effects.NO_DEPTH, 96), ('b', effects.NO_DEPTH, 96)])
+        self.assertAlmostEqual(frame['positions'][:30, 2].max(), 1600, places=2)   # 600 ahead
+        heights = [frame['positions'][a:b, 1].mean() for a, b in ((0, 30), (30, 126), (126, 222))]
+        self.assertTrue(np.allclose(np.diff(heights), 0.05, atol=1e-4))
+        self.assertAlmostEqual(heights[0], 10.0, places=2)
+
+    def test_its_waves_do_not_weaken_with_height(self):
+        low, high = (self.sea().frame((0.0, 0.0, z), (1.0, 0.0, 0.0))['colours'] for z in (20.0, 400.0))
+        self.assertTrue(np.array_equal(low, high))
+
+    def test_its_waves_rise_with_the_camera(self):
+        for height, lift in ((20.0, 0.125), (1010.0, 1.0)):
+            frame = self.sea(lift=None, bob=0.0).frame((0.0, 0.0, height), (1.0, 0.0, 0.0))
+            self.assertAlmostEqual(float(frame['positions'][30:, 1].max()), 10 + lift, places=3)
+
+    def test_a_band_stands_behind_it(self):
+        frame = self.sea(haze=True).frame((0.0, 0.0, 60.0), (1.0, 0.0, 0.0))
+        self.assertEqual([r[5] for r in frame['runs']], [30, 6, 96, 96])
+        self.assertAlmostEqual(float(frame['positions'][30:36, 1].max()), 60.0, places=3)
+
+    def test_where_it_shows(self):
+        self.assertIsNone(self.sea().stands((0.0, 0.0, 4.0)))
+        self.assertIsNone(self.sea(hides=[self.BOX]).stands((100.0, 0.0, 20.0)))
+        self.assertEqual(self.sea(lower=[(self.BOX, 3.0)]).stands((100.0, 0.0, 20.0)), 3.0)
+        parts = self.sea(heights=((0.0, 100.0), (300.0, 400.0)))
+        self.assertEqual(parts.stands((0.0, 0.0, 150.0)), 10.0)
+        self.assertIsNone(parts.stands((0.0, 0.0, 290.0)))
+
+
 class SettingsTests(unittest.TestCase):
     def test_neighbours(self):
         places = [(0.0, 0.0), (16.0, 0.0), (0.0, 16.0), (16.0, 16.0)]
@@ -298,6 +340,24 @@ class LavaTests(unittest.TestCase):
         made = liquids._continued(lava, np.array([[105.0, 0, 25], [120, 30, 25]]))
         np.testing.assert_allclose(made['uvs'], [[3, -3], [120 / 17.5 - 3, 30 / 17.5 - 3]])
         self.assertEqual(made['colours'].tolist(), [[118, 70, 68, 0]] * 2)
+
+
+@unittest.skipUnless(Path(ISO_2 or '\0').is_file(), 'RAC2_ISO is not set')
+class OpenSeaDiscTests(unittest.TestCase):
+    def test_the_seas_of_going_commando(self):
+        from nwo.games.ps2 import disc, level
+        opened = disc.Disc(ISO_2)
+        self.addCleanup(opened.close)
+        heights = {}
+        for entry in opened.levels:
+            found, pictures = liquids.open_seas(level.Level(opened, entry.number))
+            if found:
+                heights[entry.number] = [round(sea['level'], 1) for sea in found]
+            for sea in found:
+                self.assertTrue({sea['flat'], *(wave[0] for wave in sea['waves'])} <= set(pictures))
+                self.assertEqual(len(effects.OpenSea(sea).frame((0.0, 0.0, sea['level'] + 5), (1.0, 0.0, 0.0))['runs']) in (0, 3, 4), True)
+        self.assertEqual(heights, {1: [108.5], 6: [47.0], 8: [117.8], 9: [408.2], 11: [60.0, 538.0], 13: [89.0], 16: [68.6], 18: [90.0],
+                                   20: [74.5]})
 
 
 class DiscTests(unittest.TestCase):
