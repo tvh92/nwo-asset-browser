@@ -19,7 +19,7 @@ The features below are for R&C 2016, which is now in maintenance only; active de
 - **Tools of Destruction, Quest for Booty, A Crack in Time, All 4 One, Full Frontal Assault, Into the Nexus (PS3):** the game's title folder in an RPCS3 install (`dev_hdd0\game\NPUA80965`, `NPUA80145`, `NPUA80966`, `NPUA80695`, `NPUA80642` and `NPUA80908`, or your region's), or a disc copy's `PS3_GAME`. It is read in place, and nothing is written to it.
 - **Ratchet & Clank, Going Commando, Up Your Arsenal, Deadlocked (PS2):** a disc image (`.iso`). It is read in place, and nothing is written to it.
 - **Size Matters, Secret Agent Clank (PS2 or PSP):** a disc image, the same way.
-- **Jak and Daxter: The Precursor Legacy:** its data folder in an [OpenGOAL](https://opengoal.dev/) install (`active\jak1\data`). It is read in place, and nothing is written to it.
+- **Jak and Daxter: The Precursor Legacy:** its data folder in an [OpenGOAL](https://opengoal.dev/) install (`active\jak1\data`), and **Jak II** in the same way (`active\jak2\data`). It is read in place, and nothing is written to it.
 
 ## Rift Apart
 
@@ -39,7 +39,7 @@ Click **Disc image…** and pick the `.iso` of Size Matters or Secret Agent Clan
 
 ## Jak and Daxter
 
-Install the game in OpenGOAL, then pick `<install>\active\jak1\data` as **Source**. Supported so far: characters and objects at rest in the 3D view, the Textures tab, and the levels' terrain, scenery, foliage, sky, sea and pools in the level viewer, lit as at noon in the game. The shading is a labelled preview: the game's textures and vertex colours under the viewer's light. Animation, export, and the levels' other objects are not available yet. Details: [docs/jak.md](docs/jak.md).
+Install the game in OpenGOAL, then pick `<install>\active\jak1\data` as **Source**. Supported so far: characters and objects at rest in the 3D view, the Textures tab, and the levels' terrain, scenery, foliage, sky, sea and pools in the level viewer, lit as at noon in the game. The shading is a labelled preview: the game's textures and vertex colours under the viewer's light. Animation, export, and the levels' other objects are not available yet. Of Jak II (`<install>\active\jak2\data`) the models and textures are shown, not the levels. Details: [docs/jak.md](docs/jak.md).
 
 ## Requirements
 
@@ -131,7 +131,7 @@ Documentation:
 py -m unittest discover -s tests -t .
 ```
 
-Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` at the other PS3 games', or `RAC1_ISO` / `RAC2_ISO` / `RAC3_ISO` / `RAC4_ISO` at the PS2 disc images, or `RACSM_PS2_ISO` / `RACSM_PSP_ISO` / `SAC_PSP_ISO` / `SAC_PS2_ISO` at those of Size Matters and Secret Agent Clank, or `JAK1_OPENGOAL` at the data folder of Jak and Daxter in an OpenGOAL install.
+Tests that need game files skip unless `RC2016_RESEARCH` points at the R&C 2016 archive folder, `RCRA_GAME` at the Rift Apart install, `RCF_TOD_GAME` at the Tools of Destruction title folder, or `RCF_QFB_GAME` / `RCF_ACIT_GAME` / `RCF_A4O_GAME` / `RCF_ITN_GAME` at the other PS3 games', or `RAC1_ISO` / `RAC2_ISO` / `RAC3_ISO` / `RAC4_ISO` at the PS2 disc images, or `RACSM_PS2_ISO` / `RACSM_PSP_ISO` / `SAC_PSP_ISO` / `SAC_PS2_ISO` at those of Size Matters and Secret Agent Clank, or `JAK1_OPENGOAL` at the data folder of Jak and Daxter in an OpenGOAL install, or `JAK2_OPENGOAL` at that of Jak II.
 
 ## Packaging
 

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from nwo.games.jak.art import METRE
+from nwo.games.jak.art import METRE, Block, lzo
 
 MATRICES = 2                                    # the joints that hold a matrix: align and prejoint
 MOVES, TURNS, SCALES, WIDE = 1, 2, 4, 8         # of a joint: which parts are stored for every frame; a translation in floats
@@ -66,6 +66,19 @@ class _Streams:
         return np.concatenate([self.take(0, '<f4', 2), self.take(1, '<f4', 1)], axis=1)
 
 
+def _frames(o, clip):
+    """(what holds them, where the part stored once starts, where each frame starts) of a clip's data."""
+    frames, fixed_size, frame_size = o.value('H', clip.at), *o.values('2I', clip.at + 4)
+    fixed = o.pointer(clip.at + 12)
+    if fixed is not None and clip.packed:
+        words = Block(lzo(o.words, fixed, 16 * (fixed_size + frames * frame_size)))
+        return words, 0, [16 * (fixed_size + i * frame_size) for i in range(frames)]
+    places = [o.pointer(clip.at + 16 + 4 * i) for i in range(frames)]
+    if fixed is None or None in places or fixed % 4:
+        raise ValueError(f'{clip.name} has frames without data')
+    return o, fixed, places
+
+
 def _rows(o, places, size):
     if size < 0:
         raise ValueError('a clip has frames of negative size')
@@ -75,14 +88,11 @@ def _rows(o, places, size):
 def track(group, clip):
     """The ``Track`` of a clip in the art group whose file holds it."""
     o = group.object
-    frames, fixed_size, frame_size = o.values('3I', clip.at)
-    fixed = o.pointer(clip.at + 12)
-    places = [o.pointer(clip.at + 16 + 4 * i) for i in range(frames)]
-    if fixed is None or None in places or fixed % 4:
-        raise ValueError(f'{clip.name} has frames without data')
+    frames, (fixed_size, frame_size) = clip.frames, o.values('2I', clip.at + 4)
+    o, fixed, places = _frames(o, clip)
     controls, joints, bits = o.values('14I', fixed), o.value('I', fixed + 56), o.value('I', fixed + 60)
-    if joints != len(clip.joints) - MATRICES or joints > 8 * len(controls):
-        raise ValueError(f'{clip.name} has frames of {joints} joints and names {len(clip.joints)}')
+    if joints != clip.count - MATRICES or joints > 8 * len(controls):
+        raise ValueError(f'{clip.name} has frames of {joints} joints and is for {clip.count}')
     once = _Streams(_rows(o, [fixed + FIXED_HEADER], fixed_size * 16 - FIXED_HEADER), o.values('3I', fixed + 64))
     offsets = {o.values('3I', place) for place in places}
     if len(offsets) != 1:
@@ -144,6 +154,16 @@ def worlds(matrices, translations, rotations, scales, parents):
 def skins(skeleton, placed):
     """(..., joints, 4, 4): the matrices that carry a vertex at rest to the pose ``worlds`` returned."""
     return placed @ skeleton.inverse_binds
+
+
+def eyes(group, clip):
+    """(frames, 2, 6): the left and the right eye in every frame (``merc-eye-anim-block``, ``convert-eye-data``): how far the iris is
+    off the middle (x, y; 1 is the eye's width), the lid (1 is shut), and the sizes of iris, pupil and lid. None without a track."""
+    if clip.eyes_at is None:
+        return None
+    last = group.object.value('h', clip.eyes_at)
+    stored = np.frombuffer(group.object.block(clip.eyes_at + 8, 16 * (last + 1)), np.uint8).reshape(-1, 2, 8)
+    return np.concatenate([stored[..., :3].astype(np.int8) / 128, stored[..., 4:7] / 64], axis=2)
 
 
 def shapes(group, clip, count):

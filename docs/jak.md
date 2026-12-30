@@ -1,12 +1,12 @@
 # Jak and Daxter (OpenGOAL)
 
-The browser reads Jak and Daxter: The Precursor Legacy through a user's own [OpenGOAL](https://opengoal.dev/) install, in place: nothing is written to it. OpenGOAL extracts the game from the user's disc when it installs it, so the browser does not read the disc image. The later Jak games are recognised and refused with a message.
+The browser reads Jak and Daxter: The Precursor Legacy and the models and textures of Jak II through a user's own [OpenGOAL](https://opengoal.dev/) install, in place: nothing is written to it. OpenGOAL extracts the game from the user's disc when it installs it, so the browser does not read the disc image. Jak 3 and Jak X are recognised and refused with a message.
 
-The reader is `nwo/games/jak/`; `nwo/games/jak_game.py` registers the game as `jak1`. It follows OpenGOAL's source at v0.4.3 (ISC, notice in `nwo/games/jak/__init__.py`), and each module names the files it follows.
+The reader is `nwo/games/jak/`; `nwo/games/jak_game.py` registers the games as `jak1` and `jak2`. It follows OpenGOAL's source at v0.4.3 (ISC, notice in `nwo/games/jak/__init__.py`), and each module names the files it follows.
 
 ## Picking the game
 
-Install the game in OpenGOAL first, then pick `<install>/active/jak1/data` as **Source**; `<install>/active/jak1` and `<install>` work too. The game is recognised by `out/jak1/fr3/GAME.fr3`. The default output root is `Documents\NWO Asset Browser\Jak and Daxter Output`, and the index is kept under `.cache/`.
+Install the game in OpenGOAL first, then pick `<install>/active/jak1/data` as **Source**; `<install>/active/jak1` and `<install>` work too. For Jak II pick `<install>/active/jak2/data`. A game is recognised by `out/<game>/fr3/GAME.fr3`; an install folder with both opens Jak 1. The default output root is `Documents\NWO Asset Browser\Jak and Daxter Output` or `Jak II Output`, and the index is kept under `.cache/`.
 
 The level files (FR3) are compressed with zstd, which Python 3.14 has built in. Python 3.11 to 3.13 needs the package `backports.zstd`.
 
@@ -14,8 +14,9 @@ The level files (FR3) are compressed with zstd, which Python 3.14 has built in. 
 
 ## What is supported
 
-- **Shown:** characters and objects at rest in the 3D view with their levels of detail, and the Textures tab with export. The shading is a labelled preview: the texture times the vertex colour (`nwo/viewer/vertex_tint.py`; a decal is the texture alone), lit by the viewer, with the texels cut out that the draw mode discards.
+- **Shown:** characters and objects at rest in the 3D view with their levels of detail, and the Textures tab with export. The shading is a labelled preview: the texture times the vertex colour (`nwo/viewer/vertex_tint.py`; a decal is the texture alone), lit by the viewer, with the texels cut out that are nearly see-through ([alpha](#values-that-are-easy-to-get-wrong)).
 - **Levels:** terrain, scenery and foliage in the level viewer, with the light the game stores in them at noon, its fog, its sky, its sea and its pools of water, dark eco, lava and mud ([Levels](#levels)).
+- **Jak II:** the same for its characters, objects and textures, with the skull gems of the metal heads (`composed.py`), which stand still here. Its level files are read, but the level viewer does not open them yet: their light is in other tables.
 - **Read, not shown yet:** skeletons, animation clips, blend shapes and environment-map passes.
 - **Not read yet:** placed objects other than pools, cutscene clips, eye tracks, particles.
 - **Not available yet:** model export.
@@ -56,6 +57,8 @@ Without `goal_src` in the install a level opens with its first palette and no fo
 - The picture is texture x vertex colour x light x 2 (`merc2.vert`, `merc2.frag`).
 - A character vertex's matrix `n` is joint `n - 1`.
 - An environment-map mode leaves bits unset: its alpha-test field means nothing while the test is off.
+- The alpha test in a character's draw mode is not what cuts holes: it is on for the parts with a shine alone, and OpenGOAL's renderer does not read it. There the texture's alpha is the strength of the shine. In the other parts `merc2.frag` discards a pixel under 0.128, but in Jak II not where the part's `ignore-alpha` bit is set.
+- The effects of a `merc-ctrl` begin at byte 160 in Jak II and 112 in Jak 1. Their triangle counts agree with the FR3 file's, which proves the place.
 - A mood table's `env-color` is not what a shine gets: `time-of-day.gc` halves it, once, after the tables are read.
 - A light's stored alpha means nothing: the game sets it to 1 for the ambient light and 0 for the others, so how see-through a pool is comes from its own colour.
 - Vertices of draws in the wind are not placed; they need their instance's matrix.
@@ -65,6 +68,8 @@ Without `goal_src` in the install a level opens with its first palette and no fo
 
 `JakSource.rig(key)` gives a model's skeleton, its clips and its number of blend shapes; `Rig.track(index)` decodes a clip. A clip can be in another file than its skeleton, and is matched by its art group and joints.
 
+- A clip of Jak II gives the number of its joints without their names. Many have their frames packed with LZO, in one stream without the bytes that fill up the last block of 16 (`art.lzo`).
+- `anim.eyes` reads a clip's track for the eyes: where the iris is, how far the lid is shut, and the sizes.
 - The first two joints hold matrices. `align` is the clip's movement through the world; `prejoint` carries the character and often sizes it.
 - A joint does not take on its parent's scale, so place joints with `anim.worlds` and not with a plain parent chain.
 - Frames per second are the clip's `speed` x 60, and the game mixes neighbouring frames (`anim.sample`).
@@ -78,4 +83,4 @@ OpenGOAL's GLB export leaves out the first two joints' matrices and the scale ru
 python -m nwo.games.jak.inspect --game <data folder> --output-root <folder> --summary --verify
 ```
 
-`--verify` decodes every model, skeleton, clip, texture and level, loads every level scene, and lists each failure by cause. `tests/test_jak_*.py` run on built data; the parts that read an install need `JAK1_OPENGOAL`, the data folder of Jak 1 (`<install>/active/jak1/data`), and skip without it.
+`--verify` decodes every model, skeleton, clip, texture and level, loads every level scene, and lists each failure by cause; it leaves out the level scenes of Jak II, and names its model `squid-lights`, which has no triangles. `tests/test_jak_*.py` run on built data; the parts that read an install need `JAK1_OPENGOAL`, the data folder of Jak 1 (`<install>/active/jak1/data`), or `JAK2_OPENGOAL`, that of Jak II, and skip without them.

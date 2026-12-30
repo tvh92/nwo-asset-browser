@@ -1,4 +1,4 @@
-"""The ``Game`` hooks of Jak and Daxter: static model decode, textures, the labelled texture preview and the level list.
+"""The ``Game`` hooks of Jak and Daxter and Jak II: static model decode, textures, the labelled texture preview and the level list.
 
 Characters are read as OpenGOAL's decompiler/level_extractor/fr3_to_gltf.cpp reads them (ISC, Copyright (c) 2020-2026
 OpenGOAL Team).
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nwo.games.jak import draw_mode, fr3
+from nwo.games.jak import composed, draw_mode, fr3
 from nwo.games.ps2 import hooks as ps2
 from nwo.games.ps2 import mesh
 
@@ -15,8 +15,8 @@ CODEC = 'opengoal-fr3'
 RULE_KIND = 'jak preview'
 LIMITATION = ('Jak preview: the texture times each vertex\'s own colour, as in the game (a decal is the texture alone), lit by '
               'the viewer. The game\'s lights and environment maps are not drawn, blended surfaces are drawn solid, and the '
-              'alpha of the vertices is not used. Where the draw mode tests alpha, texels under its reference value are cut '
-              'out.')
+              'alpha of the vertices is not used. Texels that are nearly see-through are cut out, except on surfaces with a '
+              'shine, where the alpha is its strength.')
 
 # The archive surface is the one the PS2 games' texture code reads.
 load_texture, texture_header, texture_paths = ps2.load_texture, ps2.texture_header, ps2.texture_paths
@@ -24,10 +24,14 @@ export_textures = ps2.export_textures
 
 
 # -- materials -------------------------------------------------------------------------------------------
-# A material is a texture drawn in one mode: ``materials/<page>/<name>/<mode>``, the mode in hexadecimal.
+# A material is a texture drawn in one mode: ``materials/<page>/<name>/<mode>``, the mode in hexadecimal, with ``-cut`` behind it
+# where the alpha of the texture cuts holes.
+CUT = '-cut'
+CUT_BELOW = 0.128    # merc2.frag discards a pixel under this alpha, 1 a whole
 
-def material_path(texture, mode):
-    return f'materials/{texture.split("/", 1)[1] if texture else "untextured"}/{mode:08x}'
+
+def material_path(texture, mode, cut=False):
+    return f'materials/{texture.split("/", 1)[1] if texture else "untextured"}/{mode:08x}{CUT if cut else ""}'
 
 
 def _material(path):
@@ -35,15 +39,19 @@ def _material(path):
     if not path or not path.startswith('materials/'):
         raise KeyError(path)
     tail, mode = path[len('materials/'):].rsplit('/', 1)
-    return None if tail == 'untextured' else f'textures/{tail}', draw_mode.decode(int(mode, 16))
+    return None if tail == 'untextured' else f'textures/{tail}', draw_mode.decode(int(mode.removesuffix(CUT), 16))
 
 
-def alpha_cut(mode):
-    """The share of full alpha under which the draw mode discards a pixel, else 0. The exact state (blending, what a
-    failed test still writes) is not drawn here."""
-    if mode is None or not mode.alpha_test_enabled or mode.alpha_test != draw_mode.AlphaTest.GEQUAL or mode.blend_enabled:
-        return 0.0
-    return min(1.0, mode.alpha_ref / 128) if mode.alpha_fail == draw_mode.AlphaFail.KEEP else 0.0
+def cuts(source, name, number, effect):
+    """Whether the alpha of a character's effect cuts holes. Where it has a shine the alpha says how strong that is, and Jak 1 sets
+    ``ignore-alpha`` (goal_src/jak1/engine/gfx/foreground/bones.gc). Jak II has a bit for it in every other effect. The alpha test in
+    the draw mode is on for the effects with a shine alone, and OpenGOAL's merc renderer does not read it."""
+    if effect.envmap:
+        return False
+    if source.game == 'jak1':
+        return True
+    solid = source.art.solid.get(name, ())
+    return number < len(solid) and not solid[number]
 
 
 # -- models ----------------------------------------------------------------------------------------------
@@ -64,7 +72,9 @@ def _parts(source, level, model, lod, names):
             texture = None
             if 0 <= draw.texture < len(level.textures):
                 texture = names[draw.texture]
-            path = material_path(texture, draw.mode)
+            elif source.game == 'jak2' and draw.texture == -(composed.GEM_SLOT + 1):
+                texture = f'textures/programmer/{composed.GEM}'
+            path = material_path(texture, draw.mode, cuts(source, model.name, number, effect))
             faces.setdefault(path, []).append(tris)
         if not faces:
             continue
@@ -95,13 +105,14 @@ def _names(source, stem):
 def decode_model(source, model_id, source_path, as_arrays):
     """(decoded, data): the decoded-model dict of a character, at rest, and its vertex bytes."""
     row = source.model(model_id)
-    materials, meshes, lods, envmap, eyes, shapes = {}, [], [], False, False, False
+    materials, meshes, lods, envmap, eyes, shapes, gem = {}, [], [], False, False, False, False
     for lod, stem, number in row['lods']:
         level = source.level(stem)
         model, mine = level.merc.models[number], []
         envmap = envmap or any(e.envmap for e in model.effects)
         eyes = eyes or any(d.eye != fr3.NO_EYE for e in model.effects for d in e.draws)
         shapes = shapes or any(e.has_moving for e in model.effects)
+        gem = gem or source.game == 'jak2' and any(d.texture == -(composed.GEM_SLOT + 1) for e in model.effects for d in e.draws)
         for part in _parts(source, level, model, lod, _names(source, stem)):
             for path, tris in part['faces'].items():
                 texture, _mode = _material(path)
@@ -122,10 +133,12 @@ def decode_model(source, model_id, source_path, as_arrays):
         notes.append('Its environment map (the shine) is not drawn')
     if eyes:
         notes.append('The game composes the eyes while it runs; the stored eye texture is drawn')
+    if gem:
+        notes.append('Its skull gem is still: the game slides the layers of its picture over each other')
     if shapes:
         notes.append('Its blend shapes (facial and body shapes) are not applied')
     data, digest = source.bytes(model_id)
-    decoded = dict(schema=mesh.SCHEMA, game='jak1', kind='merc', source=source_path,
+    decoded = dict(schema=mesh.SCHEMA, game=source.game, kind='merc', source=source_path,
                    looks=[dict(index=0, name='body', source='levels of detail', lods=lods)],
                    source_units=dict(position='metres'), packed_normal='float32 vectors',
                    vertex_count=sum(m['vertex_count'] for m in meshes), index_count=sum(m['index_count'] for m in meshes),
@@ -169,8 +182,8 @@ def material_textures(source, materials, cache, translations=None, hd=False):
             texture, mode = None, None
         if texture:
             entry['_c'] = ps2._cached(source, cache, texture)
-            if alpha_cut(mode) and entry['_c'] is not None:
-                entry['alpha_cut'] = alpha_cut(mode)
+            if material['path'].endswith(CUT) and entry['_c'] is not None:
+                entry['alpha_cut'] = CUT_BELOW
             entry['vertex_tint'] = mode is None or not mode.decal
         if translations is not None and material.get('path'):
             translations[material['path']] = None

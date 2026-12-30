@@ -8,13 +8,15 @@ Paths: ``models/<name>``, ``textures/<page>/<name>``, ``levels/<FR3 file name>``
 shares and is not a level. The index is computed once per install and kept in the game's cache folder; it holds names,
 sizes and hashes, no game data.
 
-The skeletons and clips are in other files, the art groups of ``decompiler_out/jak1/raw_obj`` (``art.py``). They are listed
+Jak II draws the skull gems of its metal heads while it runs; the texture they stand in for is that picture here (``composed.py``).
+
+The skeletons and clips are in other files, the art groups of ``decompiler_out/<game>/raw_obj`` (``art.py``). They are listed
 when first asked for, which takes under a second, and an install without them still shows its models at rest.
 """
 from __future__ import annotations
 
 from collections import Counter, OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import hashlib
 import json
@@ -24,7 +26,7 @@ import threading
 import numpy as np
 
 from nwo.common import read, sha, write
-from nwo.games.jak import anim, art, fr3, goal
+from nwo.games.jak import anim, art, composed, fr3, goal
 
 INDEX_VERSION = 1
 LEVELS_KEPT = 2
@@ -133,12 +135,13 @@ def build_index(scans):
 
 
 class ArtLibrary:
-    """The art groups of a folder: which skeleton each model hangs on and which clips each skeleton plays."""
+    """The art groups of a folder: which skeleton each model hangs on, which clips each skeleton plays, and (``solid``) whether each
+    effect of a model says that its alpha hides nothing. ``game`` says how their models are laid out."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, game='jak1'):
         self.files = {path.name[:-len('-ag.go')]: path for path in sorted(Path(folder).glob('*-ag.go'))}
         self.errors, self._groups, self._lock = [], OrderedDict(), threading.RLock()
-        self.models, self.clips, groups, homeless = {}, {}, {}, []
+        self.models, self.clips, self.solid, groups, homeless = {}, {}, {}, {}, []
         for stem, path in self.files.items():
             try:
                 group = art.read(path.read_bytes())
@@ -148,6 +151,7 @@ class ArtLibrary:
             groups[stem] = group
             for model in group.of(art.Model):
                 self.models[model.name] = (art.carrier(group, model), model)
+                self.solid[model.name] = art.solid(group, model, game)
         for stem, group in groups.items():
             for clip in group.of(art.Clip):
                 skeletons = art.fitting(groups[clip.group], clip) if clip.group in groups else []
@@ -204,11 +208,12 @@ class JakSource:
     verify_repeats = False
     TEXTURE_SUFFIX = 'rgba'   # a texture's stored form: width x height x RGBA8, alpha 128 opaque
 
-    def __init__(self, data, output, log=None, cache_dir=None):
+    def __init__(self, data, output, log=None, cache_dir=None, game='jak1'):
+        self.game = game
         self.data_path, self.root, self.output = Path(data), Path(data), Path(output)
         self.log = log or (lambda *_a, **_k: None)
         self.cache_dir = Path(cache_dir) if cache_dir else Path(output)
-        folder = self.data_path / 'out/jak1/fr3'
+        folder = self.data_path / f'out/{game}/fr3'
         self.files = {path.stem: path for path in sorted(folder.glob('*.fr3')) if path.stem not in CUSTOM}
         if COMMON not in self.files:
             raise ValueError(f'{folder} has no {COMMON}.fr3. Install the game in OpenGOAL first.')
@@ -262,6 +267,8 @@ class JakSource:
         self.entries, self.by_path = {}, {}
         for kind, rows in (('model', index['models']), ('texture', index['textures'])):
             for row in rows:
+                if self.game == 'jak2' and kind == 'texture' and row['path'].split('/')[-1].split('@')[0] == composed.GEM:
+                    row = dict(row, width=composed.GEM_SIZE, height=composed.GEM_SIZE)
                 key = key_of(row['path'])
                 # 'ps2' is the name the texture code shared with the PS2 readers looks under.
                 self.entries[key] = {'path': row['path'], 'type': kind, 'jak' if kind == 'model' else 'ps2': row}
@@ -285,7 +292,12 @@ class JakSource:
         if not keys or self.entries[keys[0]]['type'] != 'texture':
             raise KeyError(path)
         stem, number = self.entries[keys[0]]['ps2']['locator']
-        return _Picture(self.level(stem).textures[number])
+        texture = self.level(stem).textures[number]
+        if self.game == 'jak2' and texture.name == composed.GEM:
+            held = {t.name: t.pixels for t in self.level(COMMON).textures if t.name in composed.GEM_LAYERS}
+            if len(held) == len(composed.GEM_LAYERS):
+                texture = replace(texture, pixels=composed.gem([held[name] for name in composed.GEM_LAYERS]))
+        return _Picture(texture)
 
     def model(self, key):
         entry = self.entries.get(key)
@@ -298,8 +310,8 @@ class JakSource:
         """The ``ArtLibrary`` of the install."""
         with self._lock:
             if self._art is None:
-                folder = self.data_path / 'decompiler_out/jak1/raw_obj'
-                self._art = ArtLibrary(folder)
+                folder = self.data_path / f'decompiler_out/{self.game}/raw_obj'
+                self._art = ArtLibrary(folder, self.game)
                 errors = self._art.errors if self._art.files else [f'{folder} has no art groups: no skeletons or animations']
                 self.warnings += errors
                 for message in errors:
@@ -311,7 +323,7 @@ class JakSource:
         """The ``goal.Moods`` of the install: the light of its levels by the time of day."""
         with self._lock:
             if self._moods is None:
-                self._moods = goal.Moods(self.data_path / 'goal_src/jak1')
+                self._moods = goal.Moods(self.data_path / f'goal_src/{self.game}')
             return self._moods
 
     def rig(self, key):

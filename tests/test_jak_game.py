@@ -1,30 +1,31 @@
 """Jak and Daxter's game record and source: detection, errors, stable names, static models and textures.
 
 Built level files stand in for an install. The real-file tests read JAK1_OPENGOAL, the data folder of Jak 1 in an OpenGOAL
-install (<install>/active/jak1/data), and skip without it.
+install (<install>/active/jak1/data), and JAK2_OPENGOAL, that of Jak II, and skip without them.
 """
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
 from nwo import games
-from nwo.games import JAK1
+from nwo.games import JAK1, JAK2
 from nwo.games import jak_game
-from nwo.games.jak import hooks, source as jak_source
+from nwo.games.jak import composed, hooks, source as jak_source
 from nwo.games.jak.inspect import main as inspect_main
 from tests.test_jak_fr3 import MODE, count, level, zstd
 
-DATA = os.environ.get('JAK1_OPENGOAL')
+DATA, DATA_2 = os.environ.get('JAK1_OPENGOAL'), os.environ.get('JAK2_OPENGOAL')
 
 
-def install(root, files=None):
-    """<root>/active/jak1/data with the level files {name: unpacked bytes}; the data folder."""
-    data = Path(root) / 'active' / 'jak1' / 'data'
-    folder = data / 'out' / 'jak1' / 'fr3'
+def install(root, files=None, game='jak1'):
+    """<root>/active/<game>/data with the level files {name: unpacked bytes}; the data folder."""
+    data = Path(root) / 'active' / game / 'data'
+    folder = data / 'out' / game / 'fr3'
     folder.mkdir(parents=True)
     for name, blob in (files or {'GAME': level(), 'VI1': level()}).items():
         (folder / f'{name}.fr3').write_bytes(count(len(blob)) + zstd.compress(blob) if zstd else b'')
@@ -52,11 +53,20 @@ class DetectionTests(Temporary):
                 games.detect(folder)
 
     def test_another_jak_game_is_named(self):
-        folder = self.root / 'out' / 'jak2' / 'fr3'
+        folder = self.root / 'out' / 'jak3' / 'fr3'
         folder.mkdir(parents=True)
         (folder / 'GAME.fr3').write_bytes(b'')
-        with self.assertRaisesRegex(ValueError, 'Jak II'):
+        with self.assertRaisesRegex(ValueError, 'Jak 3'):
             games.detect(self.root)
+
+    def test_jak_2_is_found_beside_jak_1(self):
+        data = install(self.root, game='jak2')
+        for folder in (data, data.parent, self.root):
+            self.assertIs(games.detect(folder), JAK2)
+        first = install(self.root)
+        self.assertIs(games.detect(self.root), JAK1)      # an install with both opens the first
+        self.assertIs(games.detect(first), JAK1)
+        self.assertIs(games.detect(data), JAK2)
 
     def test_other_folders_are_left_alone(self):
         self.assertIsNone(jak_game.data_folder(self.root))
@@ -70,6 +80,7 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(JAK1.capabilities, {'models', 'textures', 'levels'})
         self.assertFalse(JAK1.has_animation_library())
         self.assertTrue(JAK1.own_levels)
+        self.assertEqual(JAK2.capabilities, {'models', 'textures'})
 
     def test_output_never_goes_into_the_install(self):
         with patch('nwo.games.base.documents_folder', return_value=Path('/documents')):
@@ -123,14 +134,23 @@ class SourceTests(Temporary):
         material = decoded['materials'][0]
         self.assertEqual((material['name'], material['path']), ('grass', hooks.material_path('textures/vi1-pris/grass', MODE)))
 
-    def test_the_preview_cuts_what_the_draw_mode_tests(self):
+    def test_the_preview_cuts_holes_but_not_a_shine(self):
         source = self.open()
         decoded, _data = hooks.decode_model(source, source.resolve('models/crate')[0], 'models/crate', False)
         entry = hooks.material_textures(source, decoded['materials'], {})[0]
         self.assertEqual(entry['_c']['width'], 2)
-        self.assertEqual(entry['alpha_cut'], 0x26 / 128)
+        self.assertNotIn('alpha_cut', entry)      # the crate has a shine: its alpha is how strong that is
+        cut = dict(decoded['materials'][0], path=hooks.material_path('textures/vi1-pris/grass', MODE, cut=True))
+        self.assertEqual(hooks.material_textures(source, [cut], {})[0]['alpha_cut'], hooks.CUT_BELOW)
         self.assertEqual(hooks.model_texture_list(source, decoded['materials'])[0]['path'], 'textures/vi1-pris/grass')
         self.assertEqual(hooks.material_rules(source, decoded['materials'])[decoded['materials'][0]['path']]['rule_kind'], 'jak preview')
+
+    def test_which_effects_cut_holes(self):
+        shiny, plain = SimpleNamespace(envmap=True), SimpleNamespace(envmap=False)
+        first, second = SimpleNamespace(game='jak1'), SimpleNamespace(game='jak2', art=SimpleNamespace(solid={'foe': [True, False, False]}))
+        self.assertEqual([hooks.cuts(first, 'foe', 0, e) for e in (shiny, plain)], [False, True])
+        self.assertEqual([hooks.cuts(second, 'foe', n, e) for n, e in ((0, plain), (1, plain), (2, shiny))], [False, True, False])
+        self.assertFalse(hooks.cuts(second, 'unknown', 0, plain))     # without its art group
 
     def test_the_vertex_colours_reach_the_view_except_on_decals(self):
         from nwo.viewer.loader import mesh_payload
@@ -185,6 +205,38 @@ class SourceTests(Temporary):
         self.assertTrue((self.root / 'report' / 'summary_jak1.json').is_file())
         with self.assertRaisesRegex(SystemExit, 'outside the game data'):
             inspect_main(['--game', str(data), '--output-root', str(data / 'report')])
+
+
+class ComposedTests(unittest.TestCase):
+    def test_the_gem_is_the_sum_of_its_layers(self):
+        def flat(*colour, alpha=128):
+            return np.tile(np.array((*colour, alpha), np.uint8), (4, 4, 1))
+        picture = composed.gem([flat(10, 20, 0), flat(100, 100, 100), flat(200, 200, 250, alpha=64)], 0.3)
+        self.assertEqual(picture.shape, (composed.GEM_SIZE, composed.GEM_SIZE, 4))
+        self.assertEqual(np.unique(picture.reshape(-1, 4), axis=0).tolist(), [[130, 140, 135, 128]])
+
+    def test_the_gem_loops(self):
+        layers = [np.random.default_rng(i).integers(0, 128, (8, 8, 4), np.uint8) for i in range(3)]
+        self.assertTrue((composed.gem(layers, 0) == composed.gem(layers, composed.GEM_TICKS / composed.TICKS)).all())
+        self.assertFalse((composed.gem(layers, 0) == composed.gem(layers, 0.4)).all())
+
+
+@unittest.skipUnless(DATA_2 and zstd, 'JAK2_OPENGOAL is not set')
+class Jak2InstallTests(Temporary):
+    def test_the_metal_heads_have_their_gems_and_no_holes_in_their_shine(self):
+        source = jak_source.JakSource(DATA_2, self.root / 'out', cache_dir=self.root / 'cache', game='jak2')
+        self.addCleanup(source.close)
+        self.assertEqual((len(source.levels), source.warnings), (146, []))
+        for name in ('ashelin-highres', 'torn-highres', 'grunt', 'flitter'):
+            key = source.resolve(f'models/{name}')[0]
+            decoded, _data = hooks.decode_model(source, key, f'models/{name}', True)
+            textures = hooks.material_textures(source, decoded['materials'], {})
+            self.assertTrue(all(entry['_c'] for entry in textures.values()), name)
+            self.assertIs(any(composed.GEM in m['path'] for m in decoded['materials']), name in ('grunt', 'flitter'))
+            cut = {m['name'] for m in decoded['materials'] if m['path'].endswith(hooks.CUT)}
+            self.assertFalse(cut & {'torn-hair-01', 'torn-hair-02', 'ashelin-hair'}, name)
+            self.assertIs('grunt-teeth-01' in cut, name == 'grunt')
+            self.assertTrue(source.rig(key).clips, name)
 
 
 @unittest.skipUnless(DATA and zstd, 'JAK1_OPENGOAL is not set')

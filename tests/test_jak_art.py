@@ -167,7 +167,7 @@ class ArtTests(unittest.TestCase):
         self.assertEqual((self.model.name, self.model.joints, self.model.shapes), ('hero-lod0', 2, 2))
         clip = self.clip
         self.assertEqual((clip.name, clip.group, clip.slot, list(clip.joints), clip.frames), ('hero-wave', 'hero', 2, NAMES, 2))
-        self.assertEqual((clip.rate, clip.first, clip.step, clip.eyes), (30.0, 10.0, 2.0, False))
+        self.assertEqual((clip.rate, clip.first, clip.step, clip.eyes_at), (30.0, 10.0, 2.0, None))
         self.assertAlmostEqual(clip.seconds, 1 / 30)
 
     def test_the_frames(self):
@@ -178,6 +178,40 @@ class ArtTests(unittest.TestCase):
         self.assertEqual(found.scales[1].tolist(), [[2, 1, 1], [1, 1, 1]])
         np.testing.assert_allclose(found.rotations[:, 0], [[0, 0, 0, 1], [0, 0, 0, -1]], atol=1e-4)
         np.testing.assert_allclose(found.rotations[:, 1], [np.array(TURN) / 32768] * 2)
+
+    def test_a_packed_clip_that_does_not_name_its_joints(self):
+        # Jak II: one LZO stream for the part stored once and the frames behind it. This one holds literals alone.
+        n = len(JOINTS) - 2
+        fixed = streams(matrix() * 2 + struct.pack('<4h', 0, 0, 0, 32767) * n, struct.pack('<4h', 0, 0, 4096, 4096) * n,
+                        struct.pack('<2h', 0, 4096) * n, struct.pack('<16I', *[0] * 14, n, 0))
+        frame = streams()
+        plain = fixed + frame * 3
+        length = len(plain) - 18
+        packed = b'\0' + bytes(length // 255) + bytes([length % 255]) + plain + b'\x11\0\0'
+        b = Builder(2)
+        skeleton = b.skeleton('foe-lod0', JOINTS)
+        at = b.add(bytes(44), 'art-joint-anim')
+        struct.pack_into('<i4x3f', b.words, at + 12, len(JOINTS), 0.5, 0.0, 1.0)
+        b.point(at + 8, b.text('foe-idle'))
+        b.point(at + 32, b.text('foe'))
+        control = b.add(struct.pack('<2H2I', 3, art.PACKED, len(fixed) // 16, len(frame) // 16) + bytes(4))
+        b.point(at + 44, control, basic=False)
+        b.point(control + 12, b.add(packed), basic=False)
+        b.point(at + 4, b.add(struct.pack('<h6x', 0) + bytes((64, 192, 128, 0, 64, 32, 64, 0)) * 2), basic=False)
+        group = art.read(b.finish([skeleton, at]))
+        clip = group.of(art.Clip)[0]
+        self.assertEqual((clip.joints, clip.count, clip.frames, clip.packed), ((), 4, 3, True))
+        self.assertEqual([s.name for s in art.fitting(group, clip)], ['foe-lod0'])
+        found = anim.track(group, clip)
+        self.assertEqual((found.translations.shape, found.scales.min(), found.scales.max()), ((3, 2, 3), 1, 1))
+        self.assertEqual(anim.eyes(group, clip).tolist(), [[[0.5, -0.5, -1, 1, 0.5, 1]] * 2])
+
+    def test_unpacking(self):
+        packed = b'\x16abcde\xf0\0\x11\0\0'      # five literals, then eight bytes from five back
+        self.assertEqual(art.lzo(b'..' + packed, 2, 16), b'abcdeabcdeabc' + bytes(3))    # filled up to the block
+        for data, size, message in ((packed, 32, '13 bytes, not 32'), (packed, 8, 'damaged'), (packed[:7], 16, 'end early')):
+            with self.assertRaisesRegex(ValueError, message):
+                art.lzo(data, 0, size)
 
     def test_between_two_frames(self):
         found = anim.track(self.group, self.clip)

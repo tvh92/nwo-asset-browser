@@ -26,7 +26,7 @@ def summary(source):
                 models_per_level_copy=sum('@' in m['path'] for m in index['models']),
                 art_groups=len(source.art.files), skeletons=len({skeleton.name for skeleton, _model in source.art.models.values()}),
                 clips=len(clips), clips_with_blend_shapes=sum(c.shapes_at is not None for c in clips.values()),
-                clips_with_eyes=sum(c.eyes for c in clips.values()), textures_per_level_copy=sum('@' in t['path'] for t in index['textures']), warnings=source.warnings)
+                clips_with_eyes=sum(c.eyes_at is not None for c in clips.values()), textures_per_level_copy=sum('@' in t['path'] for t in index['textures']), warnings=source.warnings)
 
 
 def check_level(level):
@@ -116,34 +116,36 @@ def verify(source):
     for path in source.levels:
         stem = path.split('/', 1)[1]
         run('level', path, lambda: triangles.__setitem__(path, dict(check_level(fr3.load(source.files[stem])))))
-        run('scene', path, lambda: check_scene(source, path))
+        if source.game == 'jak1':     # the only one the level viewer opens
+            run('scene', path, lambda: check_scene(source, path))
     return dict(totals=dict(sorted(totals.items())), failures=dict(failures.most_common()), examples=examples,
                 level_triangles=triangles, seconds=round(time.perf_counter() - started, 1))
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='python -m nwo.games.jak.inspect', description=__doc__.splitlines()[0])
-    parser.add_argument('--game', required=True, type=Path, help='the game data folder of Jak 1, or the OpenGOAL folder')
+    parser.add_argument('--game', required=True, type=Path, help='the game data folder of Jak 1 or Jak II, or the OpenGOAL folder')
     parser.add_argument('--output-root', required=True, type=Path, help='where the JSON reports go')
     parser.add_argument('--summary', action='store_true')
     parser.add_argument('--verify', action='store_true')
     args = parser.parse_args(argv)
     from nwo.games.jak.source import JakSource
     from nwo.games.jak_game import data_folder, problem
-    data = data_folder(args.game)
+    game = next((name for name in ('jak1', 'jak2') if data_folder(args.game, name)), 'jak1')
+    data = data_folder(args.game, game)
     if data is None:
-        raise SystemExit(problem(args.game) or f'{args.game} holds no Jak and Daxter game data')
+        raise SystemExit(problem(args.game) or f'{args.game} holds no game data of Jak and Daxter or Jak II')
     if args.output_root.resolve().is_relative_to(data.resolve()):
         raise SystemExit('--output-root must be outside the game data, which is only read')
-    source = JakSource(data, args.output_root / 'source', cache_dir=args.output_root / 'index')
+    source = JakSource(data, args.output_root / 'source', cache_dir=args.output_root / 'index', game=game)
     try:
         if args.summary or not args.verify:
             report = summary(source)
-            write(args.output_root / 'summary_jak1.json', json.dumps(report, indent=2).encode())
+            write(args.output_root / f'summary_{game}.json', json.dumps(report, indent=2).encode())
             print(json.dumps(report, indent=2))
         if args.verify:
             report = verify(source)
-            write(args.output_root / 'verify_jak1.json', json.dumps(report, indent=2).encode())
+            write(args.output_root / f'verify_{game}.json', json.dumps(report, indent=2).encode())
             print(json.dumps(report, indent=2))
             return 1 if report['failures'] else 0
     finally:
