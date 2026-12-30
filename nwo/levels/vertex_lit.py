@@ -14,7 +14,7 @@ from which on it is whole; ``solid`` in place of ``SOLID``; and ``after``, for a
 
 A model's colours lie in one RGBA8 texture, row after row of instances: the instance's number rides in the unused fourth
 number of its first matrix row (nwo.games.ps2.scene) and the vertex's is gl_VertexID. The functions take the
-``LevelViewport``; the world is its loader's dict(fog, background, sky). A sky shell may name ``turn``, (the clock in seconds,
+``LevelViewport``; the world is its loader's dict(fog, background, sky), in Jak and Daxter with a ``sea`` (nwo.levels.jak_ocean). A sky shell may name ``turn``, (the clock in seconds,
 the direction the camera looks in, Y up) -> the (3, 3) turn of its row vectors, and a sky ``stars``, dict(before: the shell they
 are drawn before, at: the clock -> what ``star_quads`` takes). Only these and sliding textures keep a sky redrawing.
 
@@ -308,6 +308,8 @@ def draw_level(view):
     if view.world.get("effects") == "hig":   # materials with their own blend modes, sorted triangles and glow
         from nwo.viewer.hig_effects import draw_level as draw
         return draw(view)
+    if view.world.get("sea"):
+        return draw_with_sea(view)
     if view.effects and view.effects.split():   # the level's sea comes before its shrubs and objects
         scenery = {id(model) for path, model in view._models.items() if path.startswith(("terrain/", "ties/"))}
         draw_models(view, [row for row in view._draw_list if id(row[1]) in scenery], last=False)
@@ -319,6 +321,20 @@ def draw_level(view):
         draw_models(view, [row for row in view._draw_list if id(row[1]) not in scenery])
     else:
         draw_models(view, view._draw_list)
+
+
+def draw_with_sea(view):
+    """A level of Jak and Daxter: the flat sea, the level, and the waves near the camera (nwo.levels.jak_ocean)."""
+    from nwo.levels import jak_ocean
+    for part in (False, None, True):
+        if part is None:
+            draw_models(view, view._draw_list)
+            continue
+        try:
+            jak_ocean.draw(view, near=part)
+        except Exception as exc:   # as in the viewport: the level stays, its sea is dropped
+            print(f"level viewer: sea failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            view.world = dict(view.world, sea=None)
 
 
 def draw_models(view, drawn, last=True):
@@ -448,12 +464,17 @@ def sky_seconds(view, record):
 
 
 def star_quads(stars, textures, right, up):
-    """A shell of ``stars``, dict(positions (n, 3), half (n,) half diagonals, angles (n,), colours (n, 4), textures (n,) numbers in
-    the sky's ``textures``): squares facing the view, whose ``right`` and ``up`` are Y up like the positions."""
+    """A shell of ``stars``, dict(positions (n, 3), half (n,) half diagonals or sizes (n, 2) widths and heights, angles (n,), colours
+    (n, 4), textures (n,) numbers in the sky's ``textures``): squares or rectangles facing the view, whose ``right`` and ``up`` are Y up like the positions."""
     import numpy as np
     cos, sin = np.cos(stars["angles"])[:, None], np.sin(stars["angles"])[:, None]
-    half, right, down = stars["half"][:, None], np.asarray(right), -np.asarray(up)
-    a, b = half * (cos * right + sin * down), half * (cos * down - sin * right)
+    right, down = np.asarray(right), -np.asarray(up)
+    across, along = cos * right + sin * down, cos * down - sin * right
+    if "sizes" in stars:   # to the first two corners
+        width, height = stars["sizes"].T[..., None] / 2
+        a, b = -width * across - height * along, width * across - height * along
+    else:
+        a, b = stars["half"][:, None] * across, stars["half"][:, None] * along
     places = stars["positions"]
     corners = np.stack([places + a, places + b, places - b, places - a], 1).reshape(-1, 3)
     tris = np.arange(len(places))[:, None] * 4 + (0, 1, 2, 1, 2, 3)

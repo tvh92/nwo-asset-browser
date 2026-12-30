@@ -1,7 +1,8 @@
 """Tables in OpenGOAL's GOAL source (``goal_src/jak1``), read from the user's install when a level is opened: the time of day.
 
 Follows goal_src/jak1/engine/gfx/mood/mood-tables.gc (the tables), mood.gc (``update-mood-palette``, ``update-mood-fog``,
-``update-mood-quick`` and each level's function) and engine/level/level-info.gc (ISC, Copyright (c) 2020-2026 OpenGOAL Team). The
+``update-mood-sky-texture``, ``update-mood-quick`` and each level's function), engine/gfx/sky/sky.gc (the sun's place) and
+engine/level/level-info.gc (ISC, Copyright (c) 2020-2026 OpenGOAL Team). The
 tables are game data: nothing of them is kept here.
 
 A level has eight snapshots of its light. A table says for every hour which two are mixed, and how far at its start and end.
@@ -9,6 +10,7 @@ A level has eight snapshots of its light. A table says for every hour which two 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 import re
 
@@ -16,7 +18,7 @@ METRE = 4096.0
 SNAPSHOTS = 8
 NOON = 12.0
 _TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|;[^\n]*|#\|.*?\|#|[()\']|[^\s()\'";]+', re.S)
-# The levels whose function does not ask for the hour: (the snapshot of the palettes, that of the fog). The final boss's is the one
+# The levels whose function does not ask for the hour: (the snapshot of the palettes, that of the fog, the sky and the sun). The final boss's is the one
 # before its film; the lamps, lava and fades that a function adds while the level runs are not in it.
 FIXED = {'update-mood-finalboss': (5, 3), **{f'update-mood-{name}': (0, 0) for name in (
     'jungleb', 'maincave', 'darkcave', 'robocave', 'lavatube', 'citadel')}}
@@ -64,6 +66,13 @@ class Light:
     weights: tuple        # how much each of the eight palettes counts
     fog: dict | None      # the level viewer's fog (nwo.levels.vertex_lit)
     sky: bool             # the game draws a sky there
+    sky_weights: tuple = (1.0,) + (0.0,) * 7   # how much each of the eight sky textures counts
+    below: tuple = (0.0, 0.0, 0.0)             # the sky's colour under the horizon
+    ambient: tuple = (1.0, 1.0, 1.0)           # the light on characters and the sea ...
+    lights: tuple = ()                         # ... and its directions: ((x, y, z) towards it, (r, g, b))
+    shine: tuple = (0.0, 0.0, 0.0)             # the colour of environment maps, 1 a whole
+    sun: tuple | None = None                   # ((x, y, z) from the camera in metres, (r, g, b), alpha), None without one
+    ocean: str | None = None                   # the name of its sea's map (nwo.games.jak.ocean)
 
 
 def mix(hours, time):
@@ -84,21 +93,81 @@ def _fog(table, shares):
                 far_keep=dists[3] / 255)
 
 
+def _lerp(a, b, t):
+    return tuple(x + (y - x) * t for x, y in zip(a, b))
+
+
+def _blend(rows):
+    """The mix of [(vector, share)]."""
+    return tuple(sum(vector[i] * share for vector, share in rows) for i in range(3))
+
+
 class Moods:
     """The moods of the levels, from the ``goal_src/jak1`` folder of an install."""
 
     def __init__(self, folder):
         engine = Path(folder) / 'engine'
-        self.tables, self.moods, self.levels = {}, {}, {}
+        self.folder, self.tables, self.moods, self.levels, self.orbit, computed = Path(folder), {}, {}, {}, None, []
         for form in parse((engine / 'gfx/mood/mood-tables.gc').read_text(encoding='utf-8')):
             if form[0] == 'define' and form[2][:1] == ['new']:
                 self.tables[form[1]] = form[2]
             elif form[0] == 'set!' and form[1][0] == '->' and len(form[1]) == 3 and isinstance(form[2], str):
                 self.moods.setdefault(form[1][1], {})[form[1][2]] = form[2]
+            elif form[0] in ('update-mood-erase-color', 'update-mood-erase-color2', 'vector4-lerp!'):
+                computed.append(form)
         for form in parse((engine / 'level/level-info.gc').read_text(encoding='utf-8')):
             if form[0] == 'define' and isinstance(form[2], list) and 'level-load-info' in form[2]:
                 found = fields(form[2])
                 self.levels[found['name']] = found
+
+        self._below = {}   # {(fog table, snapshot): colour} of those that the source computes
+        try:
+            self._compute(computed)
+        except (KeyError, IndexError, ValueError, OSError):
+            pass           # black under the horizon, which the sea or the ground hides nearly everywhere
+        try:
+            for form in parse((engine / 'gfx/sky/sky.gc').read_text(encoding='utf-8')):
+                if form[:3] == ['sky-set-orbit', '*sky-parms*', '0']:
+                    self.orbit = tuple(float(value) for value in form[3:7])   # its noon, tilt and rise in degrees, distance
+        except (OSError, ValueError):
+            pass           # no sun
+
+    def _below_horizon(self, table, snapshot):
+        found = self._below.get((table, snapshot))
+        return found or _vector(_records(self.tables[table])[snapshot].get('erase-color'))[:3]
+
+    def _compute(self, forms):
+        """The colours under the horizon that mood-tables.gc computes: ``update-mood-erase-color`` and what follows it."""
+        if not forms:
+            return
+        far = next(_vector(fields(form[2])['far-color']) for form in parse((self.folder / 'engine/gfx/ocean/ocean-tables.gc').read_text(
+            encoding='utf-8')) if form[:2] == ['define', '*ocean-map-village2*'])[:3]
+
+        def lit(reference):
+            row = _records(self.tables[reference[1]])[int(reference[3])]
+            ambient, light, up = _vector(row.get('amb-color')), _vector(row.get('lgt-color')), _vector(row.get('direction'))[1]
+            return tuple(2 * far[i] * (ambient[i] + light[i] * up) for i in range(3))
+        for form in forms:
+            target = form[1][1], int(form[1][3])
+            if form[0] == 'vector4-lerp!':
+                a, b = (self._below_horizon(reference[1], int(reference[3])) for reference in form[2:4])
+                self._below[target] = _lerp(a, b, float(form[4]))
+                continue
+            colour = lit(form[2]) if len(form) == 3 else _lerp(lit(form[2]), lit(form[3]), 0.5)
+            fog = _records(self.tables[target[0]])[target[1]]
+            self._below[target] = _lerp(colour, _vector(fog.get('fog-color')), (255 - _vector(fog.get('fog-dists'))[3]) / 255)
+
+    def _sun(self, info, time, colour):
+        """The sun as ``sky-make-sun-data`` places it and time-of-day.gc shows it."""
+        fade = float(info.get('sun-fade', 0))
+        if not self.orbit or not fade or not 6.25 <= time < 18.75:
+            return None
+        noon, tilt, rise, far = self.orbit
+        angle, tilt, rise = math.radians((time - noon) * 15), math.radians(tilt), math.radians(rise)
+        side, up = math.sin(angle) * far, math.cos(angle) * far
+        lean = up * math.sin(tilt)
+        return ((-(lean * math.cos(rise) - side * math.sin(rise)), up * math.cos(tilt), -(side * math.cos(rise) + lean * math.sin(rise))),
+                tuple(value / 128 for value in colour), fade)
 
     def light(self, level, time=NOON):
         """The ``Light`` of a level by its name; KeyError when the source does not know it."""
@@ -107,7 +176,21 @@ class Moods:
         fixed = FIXED.get(info['mood-func'])
         if fixed:
             palettes, fogs = ({number: 1.0} for number in fixed)
+            skies = fogs
         else:
-            palettes, fogs = (mix(_records(self.tables[mood[name]]), time) for name in ('palette-interp', 'fog-interp'))
+            palettes, fogs, skies = (mix(_records(self.tables[mood[name]]), time) if name in mood else {0: 1.0}
+                                     for name in ('palette-interp', 'fog-interp', 'sky-texture-interp'))
+
+        def rows(name, field, shares):
+            table = _records(self.tables[mood[name]]) if name in mood else [{}] * SNAPSHOTS
+            return [(_vector(table[i].get(field)), share) for i, share in shares.items()]
+        lights = tuple((direction[:3], tuple(value * share for value in colour[:3])) for (direction, share), (colour, _share)
+                       in zip(rows('mood-lights-table', 'direction', palettes), rows('mood-lights-table', 'lgt-color', palettes)))
+        ocean = info.get('ocean')
         return Light(tuple(palettes.get(i, 0.0) for i in range(SNAPSHOTS)), _fog(_records(self.tables[mood['mood-fog-table']]), fogs),
-                     info.get('sky') == '#t')
+                     info.get('sky') == '#t', tuple(skies.get(i, 0.0) for i in range(SNAPSHOTS)),
+                     tuple(value / 255 for value in _blend([(self._below_horizon(mood['mood-fog-table'], i), share) for i, share in fogs.items()])),
+                     _blend(rows('mood-lights-table', 'amb-color', palettes)), lights,
+                     tuple(value / 255 for value in _blend(rows('mood-sun-table', 'env-color', skies))),
+                     self._sun(info, time, _blend(rows('mood-sun-table', 'sun-color', skies))),
+                     ocean if isinstance(ocean, str) and ocean.startswith('*') else None)

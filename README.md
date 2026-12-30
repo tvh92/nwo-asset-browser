@@ -39,7 +39,7 @@ Click **Disc image…** and pick the `.iso` of Size Matters or Secret Agent Clan
 
 ## Jak and Daxter
 
-Install the game in OpenGOAL, then pick `<install>\active\jak1\data` as **Source**. Supported so far: characters and objects at rest in the 3D view, the Textures tab, and the levels' terrain, scenery and foliage in the level viewer, lit as at noon in the game. The shading is a labelled preview: the game's textures and vertex colours under the viewer's light. Animation, export, and the levels' objects, sky and water are not available yet. Details: [docs/jak.md](docs/jak.md).
+Install the game in OpenGOAL, then pick `<install>\active\jak1\data` as **Source**. Supported so far: characters and objects at rest in the 3D view, the Textures tab, and the levels' terrain, scenery, foliage, sky and sea in the level viewer, lit as at noon in the game. The shading is a labelled preview: the game's textures and vertex colours under the viewer's light. Animation, export, and the levels' objects, pools and lava are not available yet. Details: [docs/jak.md](docs/jak.md).
 
 ## Requirements
 

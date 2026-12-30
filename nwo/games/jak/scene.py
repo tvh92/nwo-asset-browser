@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from nwo.games.jak import draw_mode, fr3, goal, hooks
+from nwo.games.jak import draw_mode, fr3, goal, hooks, ocean, sky
 from nwo.games.jak.draw_mode import AlphaFail, AlphaTest, Blend
 from nwo.games.jak.source import _Picture
 from nwo.games.ps2.scene import CLAMP, WRAP, geometry, groups
@@ -25,6 +25,7 @@ from nwo.viewer.vertex_tint import KEY as TINT
 
 ZONES = ('terrain', 'ties', 'shrubs', 'distant', 'collision')
 HIDDEN = ('distant', 'collision')
+SEA = 'sea'             # nwo.levels.jak_ocean.ZONE
 FAR_TERRAIN = ('lowres', 'lowres-trans')
 WHOLE = 128             # the light byte that leaves a texture as it is
 ALPHA_WHOLE = 127.0     # what the alpha test's reference counts in
@@ -121,6 +122,28 @@ class _Loader:
         except _ERRORS as error:
             self.error('time of day', f'not read from the install, so the first palette is shown without fog: {error}')
             return goal.Light((1.0,) + (0.0,) * 7, None, False)
+
+    def read_sky(self):
+        if self.light.sky:
+            try:
+                return sky.read_sky(self.level, self.light, lambda path: self.source.picture(path).rgba())
+            except _ERRORS as error:
+                self.error('sky', error)
+        return None
+
+    def read_sea(self):
+        if self.light.ocean and self.wanted(SEA):
+            try:
+                sea = ocean.Sea(self.source.moods.folder, self.light.ocean, self.light, [self.source.picture(path).stored for path in ocean.PICTURES])
+                corners = [tree.vertices().position[tree.triangles(draw)[0]] for tree in self.level.tfrag[0] if tree.kind not in FAR_TERRAIN
+                           for draw in tree.draws]
+                if corners:
+                    ocean.spread_colours(sea.maps[sea.name])
+                    sea.fill, sea.edge = ocean.uncovered(sea.maps[sea.name], np.concatenate(corners) / fr3.METRE)
+                return sea
+            except _ERRORS as error:
+                self.error(self.zone(SEA), error)
+        return None
 
     # -- pieces: (zone, model path, positions in metres, texture coordinates, colour bytes, normals or None, {material path: triangles})
 
@@ -234,12 +257,16 @@ class _Loader:
     def run(self):
         from nwo.levels.scene import core_bounds
         out, light = self.out, self.light
-        # Without the sky, which is not drawn yet, the fog's colour stands behind a level under the open sky.
-        out.put(('world', dict(background=light.fog['colour'] if light.sky and light.fog else (0.0, 0.0, 0.0), fog=light.fog, sky=None)))
+        shells, sea = self.read_sky(), self.read_sea()
+        # Without a sky that can be read, the fog's colour stands behind a level under the open sky.
+        out.put(('world', dict(background=light.fog['colour'] if light.sky and light.fog and not shells else (0.0, 0.0, 0.0), fog=light.fog,
+                               sky=shells, sea=sea)))
         makers = dict(terrain=lambda: self.terrain('terrain'), ties=self.ties, shrubs=self.shrubs,
                       distant=lambda: self.terrain('distant'), collision=self.collision)
         zones = [name for name in ZONES if self.wanted(name)]
-        out.put(('zones', [self.zone(name) for name in zones]))
+        out.put(('zones', [self.zone(name) for name in zones + [SEA] * bool(sea)]))
+        if sea:
+            out.put(('zone', dict(zone=self.zone(SEA), instances=1, models=0, actors=0)))
         for name in zones:
             count = 0
             try:

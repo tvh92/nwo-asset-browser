@@ -15,9 +15,9 @@ The level files (FR3) are compressed with zstd, which Python 3.14 has built in. 
 ## What is supported
 
 - **Shown:** characters and objects at rest in the 3D view with their levels of detail, and the Textures tab with export. The shading is a labelled preview: the texture times the vertex colour (`nwo/viewer/vertex_tint.py`; a decal is the texture alone), lit by the viewer, with the texels cut out that the draw mode discards.
-- **Levels:** terrain, scenery and foliage in the level viewer, with the light the game stores in them at noon and its fog ([Levels](#levels)).
+- **Levels:** terrain, scenery and foliage in the level viewer, with the light the game stores in them at noon, its fog, its sky and its sea ([Levels](#levels)).
 - **Read, not shown yet:** skeletons, animation clips, blend shapes and environment-map passes.
-- **Not read yet:** placed objects, cutscene clips, eye tracks, sun, sky, ocean, particles.
+- **Not read yet:** placed objects, cutscene clips, eye tracks, pools of water and lava, particles.
 - **Not available yet:** model export.
 
 The preview uses the viewer's light, not the game's, and leaves out the alpha of the vertices, which differs from a whole in about 2% of the draws. The game composes eyes while it runs, so many characters have blank ones.
@@ -28,7 +28,8 @@ The preview uses the viewer's light, not the game's, and leaves out the alpha of
 | --- | --- | --- |
 | `out/jak1/fr3/<level>.fr3` | A level's textures, terrain (tfrag), instanced pieces (tie), foliage (shrub), collision and characters (merc). `GAME.fr3` holds what all levels share | `fr3.py`, `draw_mode.py` |
 | `decompiler_out/jak1/raw_obj/*-ag.go` | Art groups: skeletons and clips | `art.py`, `anim.py` |
-| `goal_src/jak1/engine/gfx/mood/mood-tables.gc`, `goal_src/jak1/engine/level/level-info.gc` | The light and fog of each level by the hour | `goal.py` |
+| `goal_src/jak1/engine/gfx/mood/mood-tables.gc`, `goal_src/jak1/engine/level/level-info.gc`, `goal_src/jak1/engine/gfx/sky/sky.gc` | The light, fog, sky and sun of each level by the hour | `goal.py`, `sky.py` |
+| `goal_src/jak1/engine/gfx/ocean/ocean-tables.gc`, `ocean-frames.gc` | Where the sea lies, its colours and its waves | `ocean.py` |
 
 An install without the art groups still shows its models at rest.
 
@@ -41,9 +42,11 @@ An install without the art groups still shows its models at rest.
 - **Zones:** `terrain`, `ties` (scenery), `shrubs`, `distant` (the coarse terrain the game shows of a level from afar) and `collision`. The last two start hidden; "Collision/helpers" shows them. Collision is grey, lighter the more it faces up, which is the viewer's choice. Only the finest level of detail is loaded.
 - **Time of day:** always noon. A vertex names a colour that eight palettes hold, one for each snapshot of the day. `goal.py` reads the mood tables from the install's `goal_src/jak1` when a level is opened, and takes from them the palettes for the hour and the fog. Caves, the Lava Tube and the Citadel use the first palette at any hour, as their code does; the final boss's arena is lit as before its film. Lamps, lava, lightning and fades that the code adds to the palettes while the game runs are left out, so places lit by them are darker than in the game.
 - **Surfaces:** `surface` turns a draw mode into what the viewer does with its alpha: cut out below the reference, blended, or added. A test checks it for every mode the levels use.
-- **Not drawn:** the shine of environment maps, so metal and glass look flat; placed objects, sky, sun, ocean, lava, water and particles, so many levels have open floors. Behind a level under the open sky stands the colour of its fog. Scenery in the wind stands still.
+- **Sky:** `sky.py` builds what the game draws around the camera: the roof (the level's eight sky textures mixed for the hour), two sliding layers of clouds, the colour under the horizon and the sun's sprites. The stars, the green sun and the moon are left out, as it is always noon. A level whose sky cannot be read has the colour of its fog behind it, and says so.
+- **Sea:** `ocean.py` reads the level's map and computes the waves and the picture on the surface as the game's console programs do; `nwo/levels/jak_ocean.py` draws them. The flat sea comes before the level, the waves around the camera after it, half transparent close by. It is the zone `sea`. A map has no sea under the land of any level that shares it. The game shows that land from the neighbouring level, but the viewer loads one level, so it fills those holes with sea wherever the level itself has no ground under the surface. That filler is the viewer's choice, not game data.
+- **Not drawn:** the shine of environment maps, so metal and glass look flat; placed objects, pools of water, lava and particles, so some levels have open floors. Scenery in the wind stands still.
 
-Without `goal_src` in the install a level opens with its first palette and no fog, and says so.
+Without `goal_src` in the install a level opens with its first palette and no fog, sky or sea, and says so.
 
 ## Values that are easy to get wrong
 

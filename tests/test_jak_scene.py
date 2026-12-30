@@ -116,8 +116,11 @@ class SceneTests(unittest.TestCase):
         ground['position'] = (0, 0, 0), (0, 0, 4096), (4096, 0, 0)
         self.source.level('VI1').collision = ground
         events = load(self.source, 'levels/VI1')
-        self.assertEqual([e for e in events if e[0] in ('error', 'fatal')], [])
+        # The built level has no sky textures: it says so, and the fog's colour stands behind it.
+        self.assertEqual([e[1] for e in events if e[0] in ('error', 'fatal')], ['sky'])
+        events = [e for e in events if e[0] != 'error']
         self.assertEqual(events[0][0], 'world')
+        self.assertIsNone(events[0][1]['sky'])
         self.assertEqual(events[0][1]['background'], events[0][1]['fog']['colour'])
         self.assertEqual(events[-1][0], 'done')
         models = {e[1]: e for e in events if e[0] == 'model'}
