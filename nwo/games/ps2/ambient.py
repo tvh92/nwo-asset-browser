@@ -1467,12 +1467,75 @@ def supported(level):
     return level.game == 'rac1'
 
 
+# -- Going Commando: read as disassembly from the level programs of the USA disc (v2.00) --------------------------------------
+
+LAMP, BOLT, CRYSTAL = 3358, 1134, 4551
+LAMP_TURN = 0.0523599                                  # about Y, radians a tick: level 14, 0x407C00
+BOLT_TURNS, BOLT_BOB = (120.0, 40.0, 20.0), 90.0       # degrees a second about X, Y and Z, and of its going up and down: level 20, 0x3C0400
+BOLT_LIFT, BOLT_SWING, BOLT_SECONDS = 1.0, 0.3, 36.0   # after which all of them have come round
+SCALES = {4083: 0.75, 3343: 1.3}                       # what a class's code makes of its objects' scale: levels 3 and 9, as they run
+
+
+@dataclass
+class Tilted(Still):
+    """One that stands with its Z axis along ``up``, by the smallest turn from where the level places it."""
+    up: tuple = (0.0, 0.0, 1.0)
+
+    def columns(self):
+        found, (x, y, z) = super().columns(), self.up
+        cross = np.array([[0, 0, x], [0, 0, y], [-x, -y, 0]])
+        found[:3, :3] = found[:3, :3] @ (np.eye(3) + cross + cross @ cross / (1 + z)).T
+        return found
+
+
+def bolt(o):
+    """A Platinum Bolt, which turns about its three axes and bobs, from a random start."""
+    r = np.random.default_rng(o['index'])
+    turns, bob = r.uniform(-math.pi, math.pi, 3), r.uniform(-math.pi, math.pi)
+
+    def place(times):
+        position = np.repeat(np.array([o['position']], np.float64), len(times), 0)
+        position[:, 2] += BOLT_LIFT + BOLT_SWING * np.sin(bob + math.radians(BOLT_BOB) * times)
+        return position, turns + np.radians(BOLT_TURNS) * times[:, None], 1.0
+    return Moves(BOLT_SECONDS, place)
+
+
+def grounded(o, collision):
+    """A crystal, which stands on the ground below it and square to it (level 19, 0x421720)."""
+    start = np.array([o['position']]) + (0, 0, 0.5)
+    way = np.array([[0.0, 0.0, -10.5]])
+    faces = collision.around(np.minimum(start, start + way)[0], start[0])
+    shares, out = effects.faces(start, way, faces, np.zeros(len(faces), int))
+    if not out.any():
+        return Still(o['position'], o['rotation'], o['scale'])
+    return Tilted((*o['position'][:2], float(start[0, 2] + way[0, 2] * shares[0]) - 0.1), o['rotation'], o['scale'], up=tuple(out[0].tolist()))
+
+
+def later(level):
+    """``movements`` of a level of Going Commando: of the few classes that are read so far."""
+    found, collision = {}, None
+    for o in liquids.later_objects(level):
+        number = o['number']
+        if number == LAMP:
+            found[o['index']] = spins(o, LAMP_TURN * TICK, 1)
+        elif number == BOLT:
+            found[o['index']] = bolt(o)
+        elif number == CRYSTAL:
+            collision = collision or effects.Collision(level.block(struct.unpack_from('<i', level.index, 0x14)[0]))
+            found[o['index']] = grounded(o, collision)
+        elif number in SCALES:
+            found[o['index']] = Still(o['position'], o['rotation'], SCALES[number])
+    return found
+
+
 def movements(level):
     """({a placed object's row in the table: its ``Still`` or ``Moves``}, notes), worked out once."""
-    if not supported(level):
+    if not supported(level) and level.game != 'rac2':
         return {}, []
 
     def make():
+        if level.game == 'rac2':
+            return later(level), []
         room = Room(level)
         for o in room.objects:
             room.movement(o['index'])

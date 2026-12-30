@@ -372,7 +372,19 @@ All four were compared with the running game in the emulator, for the same camer
 
 ### Going Commando's lamps
 
-The game makes a lamp's halo as a particle that lasts one tick. `lamps.py` draws those of two classes the same way, without a running level; they are under `particles` too. Class 3325 (levels 4, 6, 7, 12 and 13) pulses between red and yellow and shows from the front only, brightest straight on. Class 4337 (level 16) has a large red halo. Their number, places, sizes and brightness equal those of the running game in the levels' starts. The other lamps, such as class 3358 of levels 0 and 14 whose model also turns, are not done.
+The game makes a lamp's halo as a particle that lasts one tick. `lamps.py` draws those of two classes the same way, without a running level; they are under `particles` too. Class 3325 (levels 4, 6, 7, 12 and 13) pulses between red and yellow and shows from the front only, brightest straight on. Class 4337 (level 16) has a large red halo. Their number, places, sizes and brightness equal those of the running game in the levels' starts. Class 3358 (levels 0 and 14) turns 3 degrees a tick. The game makes two halos for each, but takes their brightness from a direction it never sets, which comes out as nought in the running levels, so nothing is drawn. The Megacorp Sweeper Bot (class 4083, level 3) carries a light that pulses between two greens.
+
+### What Going Commando's objects give off
+
+`emitters.py` makes these particles with the engine of `particles.py`; they hide with the zones their objects are in. Counts, sizes, colours and places were compared with the running game for each class.
+
+- 4551 (level 19): four turning rays above each crystal and sparks. The crystals stand on the ground and square to it.
+- 1134, the Platinum Bolt (17 levels): rays and sparks; the bolt turns and bobs, from a random start.
+- 803, the Swingshot Node (10 levels): lights that go through it. The game turns the node to its camera; here it stays as placed. Nodes that wait for something give nothing.
+- 3260, the Megacorp Hover Tank (levels 9 and 20): five jets. The game thins them while the tank is out of view.
+- 4092 (level 3): smoke. 2198 (7 levels): bursts of sparks.
+
+Not done: the jets of the Megacorp Trooper (class 3343), which come from a torso that the level's code makes and that is not shown, and class 4959 (levels 14 and 19), a liquid surface with bubbles.
 
 ## Limits
 

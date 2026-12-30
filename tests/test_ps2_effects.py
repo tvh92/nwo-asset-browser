@@ -12,7 +12,7 @@ import unittest.mock
 
 import numpy as np
 
-from nwo.games.ps2 import effects, lamps, liquids, weather
+from nwo.games.ps2 import ambient, effects, emitters, lamps, liquids, weather
 from nwo.levels import live_effects
 
 ISO, ISO_2 = os.environ.get('RAC1_ISO', ''), os.environ.get('RAC2_ISO', '')
@@ -433,12 +433,18 @@ class OpenSeaDiscTests(unittest.TestCase):
         from nwo.games.ps2 import disc, level
         opened = disc.Disc(ISO_2)
         self.addCleanup(opened.close)
-        heights, falling, halos = {}, {}, {}
+        heights, falling, halos, given = {}, {}, {}, {}
         for entry in opened.levels:
             own = level.Level(opened, entry.number)
             found, pictures = liquids.open_seas(own)
             falling.update({entry.number: one for one in weather.made(own)})
-            halos.update({(entry.number, one.number): len(one.places) for one in lamps.made(own)})
+            halos.update({(entry.number, one.number): len(one.places) for one in lamps.made(own) if isinstance(one, lamps.Lamps)})
+            given.update({(entry.number, *emitter.number): len(emitter.places) for one in emitters.made(own) for emitter in one.emitters})
+            if entry.number == 3:
+                self.assertEqual([len(one.spots.matrices) for one in lamps.sweepers(own)], [87])
+            if entry.number == 14:
+                turning = [what for what in ambient.movements(own)[0].values() if isinstance(what, ambient.Moves) and what.seconds < 3]
+                self.assertEqual(len(turning), 39)                             # the lamps, two seconds a turn
             if found:
                 heights[entry.number] = [round(sea['level'], 1) for sea in found]
             for sea in found:
@@ -449,6 +455,9 @@ class OpenSeaDiscTests(unittest.TestCase):
         self.assertEqual({n: type(one).__name__ for n, one in falling.items()}, {1: 'Rain', 7: 'Flurry', 15: 'Rain', 19: 'Snow'})
         self.assertEqual(len(falling[7].s['boxes']), 4)
         self.assertEqual(halos, {(4, 3325): 4, (6, 3325): 32, (7, 3325): 28, (12, 3325): 7, (13, 3325): 29, (16, 4337): 64})
+        for key, count in {(3, 4092, 'characters_missions'): 5, (3, 2198, 'mobys'): 4, (9, 803, 'mobys'): 4, (9, 3260, 'characters_missions'): 3,
+                           (19, 4551, 'mobys_mission_12'): 68, (20, 1134, 'crates'): 2}.items():
+            self.assertEqual(given[key], count)
         rain, eye = falling[1], np.array([288.17, 402.72, 118.99])             # where the level starts
         rain.step(120, eye, np.array([0.54, 0.84, -0.07]))
         self.assertGreater(len(rain.rings['life']), 100)                       # its swamp

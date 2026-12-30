@@ -459,6 +459,24 @@ def placed(level):
             yield kind, gameplay[data + offset:data + offset + length]
 
 
+def later_objects(level):
+    """What ``objects`` gives, of a level of Going Commando: also each one's ``index`` in the table and its ``mission``, -1 for none."""
+    gameplay = level.gameplay()
+    word, size, number, place, *_rest = world._MOBYS['rac2']
+    table, data = struct.unpack_from('<2i', gameplay, PVARS_2)
+    found = []
+    for i, row in enumerate(world._table(gameplay, word, size)):
+        row, settings = row.tobytes(), b''
+        at = struct.unpack_from('<i', row, 0x68)[0]
+        if at >= 0:
+            offset, length = struct.unpack_from('<2i', gameplay, table + at * 8)
+            settings = gameplay[data + offset:data + offset + length]
+        numbers = struct.unpack_from('<6f', row, place)
+        found.append(dict(index=i, number=struct.unpack_from('<i', row, number)[0], mission=struct.unpack_from('<i', row, 4)[0], position=numbers[:3],
+                          rotation=numbers[3:], scale=struct.unpack_from('<f', row, number + 4)[0], settings=settings))
+    return found
+
+
 def open_seas(level):
     """([``effects.OpenSea``'s settings], {name: RGBA picture}) of a level of Going Commando."""
     if level.game != 'rac2':
