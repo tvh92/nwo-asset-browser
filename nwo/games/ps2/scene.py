@@ -20,7 +20,7 @@ import time
 import numpy as np
 
 from nwo.games.ps2 import (ambient, effects, fog_zones, glows, hidden, hooks, kinds, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
-                           scenery, spawned, static, world, walkers)
+                           scenery, spawned, static, world, walkers, weather)
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
 
@@ -209,6 +209,7 @@ class _Loader:
         self.models, self.materials, self.cache, self.points = 0, set(), {}, []
         self.wraps = {}     # {material path: (S, T)}: what the first class with it says
         self.seas = None    # what ``open_seas`` found
+        self.weathers = None    # and ``weather``
         self.liquid, self.rain = 0, False   # triangles of the computed liquids; whether it rains
         self.moved = None   # what ``movements`` found
         self.hidden = None  # and ``waiting``
@@ -472,7 +473,8 @@ class _Loader:
         """Of a game whose programs are not run: the zone of what is computed, where the level has any."""
         if live.supported(self.game):
             return [name for name in EFFECT_ZONES if self.wanted(name)]
-        return ['effects'] if self.open_seas()[0] and self.wanted('effects') else []
+        there = dict(effects=self.open_seas()[0], particles=self.falling())
+        return [name for name, found in there.items() if found and self.wanted(name)]
 
     def open_seas(self):
         if self.seas is None:
@@ -483,13 +485,29 @@ class _Loader:
                 self.error('effects', error)
         return self.seas
 
-    def show_seas(self):
+    def falling(self):
+        """The rain or snow of a level whose program is not run."""
+        if self.weathers is None:
+            try:
+                self.weathers = weather.made(self.world.level)
+            except _ERRORS as error:
+                self.weathers = []
+                self.error('effects', error)
+        return self.weathers
+
+    def show_seas(self, zones):
+        """Post the sea and the weather of a level whose program is not run."""
         settings, pictures = self.open_seas()
-        made = [effects.OpenSea(own) for own in settings]
+        made = [effects.OpenSea(own) for own in settings if 'effects' in zones]
         for sea in made:
             sea.first = True      # the game draws it before its mobys, in one level before the shrubs too
-        self.out.put(('effects', ('made', made, pictures)))
-        self.out.put(('zone_text', self.zone('effects'), 'the sea'))
+        if made:
+            self.out.put(('zone_text', self.zone('effects'), 'the sea'))
+        falling = self.falling() if 'particles' in zones else []
+        for one in falling:
+            one.sea = next((sea for sea in made if sea.s['haze']), None)      # the swamp, on which drops make rings
+            self.out.put(('zone_text', self.zone('particles'), 'rain' if type(one) is weather.Rain else 'snow'))
+        self.show_made(made + falling, pictures)
 
     def own_effects(self):
         """Post the effects that need no running level; True when their settings could be read from the disc."""
@@ -643,7 +661,7 @@ class _Loader:
             if recorder is not None and not self.cancel.is_set():
                 self.effects(recorder, self.own_effects())
             elif zones and not self.cancel.is_set():
-                self.show_seas()
+                self.show_seas(zones)
         finally:
             if recorder is not None:
                 recorder.close()

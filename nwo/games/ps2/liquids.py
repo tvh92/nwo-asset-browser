@@ -432,7 +432,7 @@ LOW = {13: 88.0}                                          # its class leaves it 
 PVARS_2, BOXES_2 = 0x5C, 0x68                             # the gameplay file's settings (their table, then their bytes) and its boxes
 
 
-def _heights(level, part):
+def part_heights(level, part):
     """(lowest, highest) of the terrain of ``part`` of a level that is loaded in parts, then of the others; () for one in a piece."""
     if len(level.entry.chunks) < 2:
         return ()
@@ -446,22 +446,29 @@ def _heights(level, part):
     return (mine, *ranges.values()) if mine else ()
 
 
+def placed(level):
+    """(class, its settings) of the mobys of a level of Going Commando that have settings."""
+    gameplay = level.gameplay()
+    word, size, number, *_rest = world._MOBYS['rac2']
+    table, data = struct.unpack_from('<2i', gameplay, PVARS_2)
+    for row in world._table(gameplay, word, size):
+        row = row.tobytes()
+        kind, index = struct.unpack_from('<i', row, number)[0], struct.unpack_from('<i', row, 0x68)[0]
+        if index >= 0:
+            offset, length = struct.unpack_from('<2i', gameplay, table + index * 8)
+            yield kind, gameplay[data + offset:data + offset + length]
+
+
 def open_seas(level):
     """([``effects.OpenSea``'s settings], {name: RGBA picture}) of a level of Going Commando."""
     if level.game != 'rac2':
         return [], {}
     gameplay, pictures, found = level.gameplay(), Pictures(level), []
-    word, size, number, *_rest = world._MOBYS['rac2']
-    table, data = struct.unpack_from('<2i', gameplay, PVARS_2)
     boxes = world._table(gameplay, BOXES_2, 0x80)
     box = lambda i: np.frombuffer(boxes[i].tobytes(), '<f4', 16).reshape(4, 4)[:, :3].astype(float)
-    for row in world._table(gameplay, word, size):
-        row = row.tobytes()
-        kind, index = struct.unpack_from('<i', row, number)[0], struct.unpack_from('<i', row, 0x68)[0]
-        if kind not in OPEN_SEAS or index < 0:
+    for kind, own in placed(level):
+        if kind not in OPEN_SEAS:
             continue
-        offset, length = struct.unpack_from('<2i', gameplay, table + index * 8)
-        own = gameplay[data + offset:data + offset + length]
         near, middle, sky, inner, outer, height, cell, texture, under, rise, ahead = struct.unpack_from('<4s4s4s4s4s2fi3f', own)
         sea = dict(near=tuple(near), middle=tuple(middle), sky=tuple(sky), inner=tuple(inner), outer=tuple(outer), level=height, cell=cell,
                    under=max(under, LOW.get(level.number, under)), rise=rise, ahead=ahead, haze=False, wide=1, near_side=87.0, solid=NO_DEPTH, deep=NO_DEPTH, lift=None,
@@ -474,12 +481,12 @@ def open_seas(level):
             hides, lower = words(0x30, 2), words(0x40, 8)
         elif kind == 2366:
             sea.update(bob=struct.unpack_from('<f', own, 0x3C)[0], solid=0x10 if near[3] & 0x80 else NO_DEPTH,
-                       heights=_heights(level, struct.unpack_from('<i', own, 0x38)[0]))
+                       heights=part_heights(level, struct.unpack_from('<i', own, 0x38)[0]))
             sea.update(WIDE.get(level.number, {}))
             hides = words(0x30, 2)
         else:
             sea.update(bob=struct.unpack_from('<f', own, 0x34)[0], solid=0x10 if struct.unpack_from('<i', own, 0x38)[0] else NO_DEPTH, lift=0.05,
-                       heights=_heights(level, struct.unpack_from('<i', own, 0x30)[0]))
+                       heights=part_heights(level, struct.unpack_from('<i', own, 0x30)[0]))
             hides, lower = words(0x40, 4), words(0x50, 4)
         found.append(dict(sea, hides=[box(i) for i in hides], lower=[(box(i), float(box(i)[3][2]) + 0.15) for i in lower]))
     return found, pictures.named

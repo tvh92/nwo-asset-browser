@@ -113,7 +113,7 @@ Not shown:
 
 - What level code changes on the objects a level places: colours, and any animation past the one they start in. Positions and visibility follow the code in Ratchet & Clank only ([below](#objects-that-move-by-themselves)). Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
-- Particles, point lights, created objects and most water of Going Commando, and all of these of Up Your Arsenal and Deadlocked. Going Commando's open seas are shown ([below](#going-commandos-open-seas)).
+- Particles, point lights, created objects and most water of Going Commando, and all of these of Up Your Arsenal and Deadlocked. Going Commando's open seas ([below](#going-commandos-open-seas)) and weather ([below](#going-commandos-weather)) are shown.
 - The star sprites of one Going Commando level (2) and of some Deadlocked levels.
 - The fades between two light sets that level code gives a moby. The placed record has room for one, but none of the four discs uses it, so the set a moby is placed with is the one it starts in.
 
@@ -357,6 +357,18 @@ Eight levels were compared with the game's own drawing in the emulator, from two
 - The camera stands for Ratchet in the boxes where the game leaves a sea out or lowers it, and for the height under which level 13 has none. Whether a sea shows there was not compared.
 - Level 16's sheet gets shorter in the game as the camera tilts; here it does not.
 - The game draws it with next to no fog, and here it has none.
+
+### Going Commando's weather
+
+`weather.py` computes the rain of levels 1 (Oozla) and 15 and the snow of levels 7 and 19 around the viewer's camera, without a running level. The rules were read from the USA v2.00 programs; the height map, collision, boxes and pictures come from the disc. It is in the zone list under `particles`.
+
+- **Rain** (class 1400) follows the rules of Ratchet & Clank's (`effects.Rain`). New are the height map's layout, larger splashes, and the rings a drop makes where the collision says water. On Oozla the rings lie on the swamp as it rises and sinks. Drops go through objects.
+- **Level 19's snow** is the same class with slower flakes, which melt where they land.
+- **Level 7's snow** (class 4844) starts in a disc over the camera, sways across the picture and goes along with a camera that moves. None starts inside the four boxes of an area of the gameplay file.
+
+The height map belongs to the first part of a level that is loaded in parts, so class 1400 stops while the camera's height is nearest to the terrain of another part. That rule is this browser's, as for the seas.
+
+All four were compared with the running game in the emulator, for the same camera: pictures, sizes, colours, blending and the space they fill are the same, and the numbers of drops, splashes, rings and flakes agree but for what is random. Level 19 ran for 68 ticks only, level 7's flakes were compared once as many fall as will, and a moving camera was not compared. The game makes fewer drops while its frames take long, which is left out.
 
 ## Limits
 

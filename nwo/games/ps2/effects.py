@@ -482,6 +482,12 @@ class Ocean:
         return surface(np.concatenate(positions)[order], np.concatenate(uvs)[order], np.concatenate(colours)[order], runs)
 
 
+def elsewhere(heights, height):
+    """Whether a camera at ``height`` is nearer to another part of a level than to the first: ``heights``: the (lowest, highest) of each."""
+    away = [max(low - height, height - high, 0.0) for low, high in heights]
+    return bool(away) and away[0] > min(away)
+
+
 class OpenSea(Ocean):
     """Going Commando's sea, swamp or lava without an end, after the draw and update functions of its three classes in the level
     programs (USA v2.00, read as disassembly): ``Ocean`` with waves that do not weaken with height. ``settings``: as there without
@@ -497,17 +503,20 @@ class OpenSea(Ocean):
         """Its middle height for a camera at ``eye``, or None where it is not drawn."""
         s = self.s
         inside = lambda box: np.abs(np.linalg.solve(np.transpose(box[:3]), np.subtract(eye, box[3]))).max() <= 1
-        away = [max(low - eye[2], eye[2] - high, 0.0) for low, high in s['heights']]
-        if eye[2] <= s['under'] or away and away[0] > min(away) or any(map(inside, s['hides'])):
+        if eye[2] <= s['under'] or elsewhere(s['heights'], eye[2]) or any(map(inside, s['hides'])):
             return None
         return next((level for box, level in s['lower'] if inside(box)), s['level'])
 
+    def height(self, eye):
+        """How high it is now for a camera at ``eye``, or None."""
+        level = self.stands(eye)
+        return None if level is None else level + math.sin(self.time % 360 * 0.017444445 - 3.14) * self.s['bob']
+
     def frame(self, eye, forward):
         s, eye = self.s, np.asarray(eye, np.float64)
-        level = self.stands(eye)
+        level = self.height(eye)
         if level is None:
             return surface(np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 4), np.uint8), [])
-        level += math.sin(self.time % 360 * 0.017444445 - 3.14) * s['bob']
         ahead = np.array(forward[:2], np.float64)
         ahead = ahead / np.linalg.norm(ahead) if np.linalg.norm(ahead) > 1e-6 else np.array([1.0, 0.0])
         side = np.array([-ahead[1], ahead[0]])
@@ -546,7 +555,7 @@ class Collision:
     """A level's collision grid: cells of 4 units, found by z, then y, then x."""
 
     def __init__(self, data):
-        self.data, self.cells = data, {}
+        self.data, self.cells, self.kinds = data, {}, {}
         self.base = struct.unpack_from('<i', data)[0]
 
     def _node(self, at, index, item):
@@ -570,15 +579,23 @@ class Collision:
         faces, vertices, quads = struct.unpack_from('<HBB', self.data, at)
         words = np.frombuffer(self.data, '<i4', vertices, at + 4)
         points = np.stack([words << 22 >> 22, words << 12 >> 22, words >> 20], -1) / (16, 16, 64) + np.array(key) * 4 + 2
-        rows = np.frombuffer(self.data, np.uint8, faces * 4, at + 4 + vertices * 4).reshape(-1, 4)[:, :3]
+        rows = np.frombuffer(self.data, np.uint8, faces * 4, at + 4 + vertices * 4).reshape(-1, 4)
+        rows, kinds = rows[:, :3], rows[:, 3]
+        self.kinds[key] = np.concatenate([kinds, kinds[:quads]])
         last = np.frombuffer(self.data, np.uint8, quads, at + 4 + vertices * 4 + faces * 4)
         tris = np.concatenate([rows, np.stack([rows[:quads, 0], rows[:quads, 2], last], -1)])
         return points[tris] if len(tris) else None
 
     def highest(self, x, y, top, bottom):
         """The height of the first face a line down from ``top`` to ``bottom`` meets, or None."""
+        found = self.first(x, y, top, bottom)
+        return found and found[0]
+
+    def first(self, x, y, top, bottom):
+        """(the height, the byte that says what it is made of) of that face, or None."""
         for z in range(int(top // 4), int(bottom // 4) - 1, -1):
-            tris = self.cell(int(x // 4), int(y // 4), z)
+            key = int(x // 4), int(y // 4), z
+            tris = self.cell(*key)
             if tris is None:
                 continue
             a, u, v = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
@@ -589,7 +606,8 @@ class Collision:
                 height = a[:, 2] + s * u[:, 2] + t * v[:, 2]
                 hit = (area < 0) & (s >= 0) & (t >= 0) & (s + t <= 1) & (height <= top) & (height >= bottom)
             if hit.any():
-                return float(height[hit].max())
+                best = np.flatnonzero(hit)[height[hit].argmax()]
+                return float(height[best]), int(self.kinds[key][best])
         return None
 
     def around(self, low, high):
@@ -652,20 +670,27 @@ class Rain:
     of shared/rendering/effects/radial_particle_emitter.c."""
 
     weather = True   # drawn with the particles
+    WIND, SPREAD, CALM, COUNT = WIND, SPREAD, (2, 10), (4, 4)   # the wind's strength, a drop's own, seconds between winds, drops a tick
+    FALL, SLOW, GRAVITY = FALL, 0.15, GRAVITY
+    EDGE, SPLASH_SIZE, RAISED = 512, SPLASH_SIZE, 0.1           # where the level ends; how far a splash lies above the ground
+    SPLASH_BLEND = 0x48
 
     def __init__(self, settings, collision=None, seed=1):
         self.random, self.collision = np.random.default_rng(seed), collision
-        self.ground = Ground(*(settings[k] for k in ('stride', 'low', 'high', 'rows')))
+        self.ground = self._ground(settings)
         self.streaks, self.pictures = (np.array(settings[k], np.uint8) for k in ('streaks', 'splashes'))
         self.eye, self.wait, self.curtains = None, 0.0, settings.get('curtains', ())
         self.drops = dict(position=np.zeros((0, 3)), end=np.zeros((0, 3)), speed=np.zeros((0, 3)), ground=np.zeros(0),
                           far=np.zeros(0, np.int64))        # ``far``: 0 a short drop, 1 a wide one, 2 a curtain's
         self.splashes = dict(position=np.zeros((0, 3)), life=np.zeros(0, np.int64), alpha=np.zeros(0, np.int64))
 
+    def _ground(self, settings):
+        return Ground(*(settings[k] for k in ('stride', 'low', 'high', 'rows')))
+
     def _weather(self):
         """Another wind, and an amount that goes with it."""
-        self.wind, self.wait = self.random.uniform(-WIND, WIND, 2), self.random.uniform(2, 10)
-        self.count = int(math.hypot(*self.wind) / math.hypot(WIND, WIND) * 4 + 4)
+        self.wind, self.wait = self.random.uniform(-self.WIND, self.WIND, 2), self.random.uniform(*self.CALM)
+        self.count = int(math.hypot(*self.wind) / math.hypot(self.WIND, self.WIND) * self.COUNT[1] + self.COUNT[0])
 
     def _around(self, eye, forward, ahead, radius, count):
         """Places above the camera; both coordinates are drawn on their own, as the game does."""
@@ -681,7 +706,7 @@ class Rain:
         good = ground < eye[2] + ABOVE
         places, ground, fall, far = places[good], ground[good], fall[good], far[good]
         speed = np.empty_like(places)
-        speed[:, :2] = self.wind + self.random.uniform(-SPREAD, SPREAD, (len(places), 2))
+        speed[:, :2] = self.wind + self.random.uniform(-self.SPREAD, self.SPREAD, (len(places), 2))
         speed[:, 2] = -fall * TICK
         size = np.where(far, self.random.uniform(1.0, 5.0, len(far)), self.random.uniform(0.01, 1.0, len(far)))
         end = places + speed * (size / np.linalg.norm(speed, axis=1))[:, None]
@@ -701,31 +726,35 @@ class Rain:
         new = dict(position=places, end=end, speed=speed, ground=np.full(count, z - depth), far=np.full(count, 2))
         self.drops = {k: np.concatenate([v, new[k]]) for k, v in self.drops.items()}
 
+    def _met(self, x, y, start):
+        """The height a drop splashes at, or None."""
+        return self.collision.highest(x, y, start, start - 2 * self.ground.step)
+
     def _splashes(self, eye, places):
         top = self.ground(places) + self.ground.step
         hits = []
         for (x, y, _z), start in zip(places, top):
             if start < eye[2] + BELOW and self.collision is not None:
-                height = self.collision.highest(x, y, start, start - 2 * self.ground.step)
+                height = self._met(x, y, start)
                 if height is not None:
                     hits.append((x, y, height))
         if hits:
             hits = np.array(hits)
             alpha = (np.hypot(hits[:, 0] - eye[0], hits[:, 1] - eye[1]) / 60 * 191 + 64).astype(np.int64) & 255
-            new = dict(position=hits + (0, 0, 0.1), life=np.full(len(hits), LIFE), alpha=alpha)
+            new = dict(position=hits + (0, 0, self.RAISED), life=np.full(len(hits), LIFE), alpha=alpha)
             self.splashes = {k: np.concatenate([v, new[k]]) for k, v in self.splashes.items()}
 
     def _fall(self, eye, drift):
         d = self.drops
         x, y, z = d['position'].T
-        alive = (z >= d['ground']) & (np.minimum(x, y) >= 0) & (np.maximum(x, y) <= 512)
+        alive = (z >= d['ground']) & (np.minimum(x, y) >= 0) & (np.maximum(x, y) <= self.EDGE)
         d = {k: v[alive] for k, v in d.items()}
         cell = d['end'][:, :2].astype(np.int64)
         step = d['speed'] + drift
         d['end'], d['position'] = d['end'] + step, d['position'] + step
         moved = (cell != d['end'][:, :2].astype(np.int64)).any(axis=1) & (d['far'] < 2)         # a curtain's fall as far as they do
         d['ground'][moved] = np.maximum(self.ground(d['end'][moved]), eye[2] - BELOW)
-        d['speed'][:, 2] -= GRAVITY
+        d['speed'][:, 2] -= self.GRAVITY
         alive = ~moved | (d['end'][:, 2] >= d['ground'])
         self.drops = {k: v[alive] for k, v in d.items()}
         self.splashes['life'] = self.splashes['life'] - 1
@@ -744,8 +773,8 @@ class Rain:
         more = int(self.count * 1.4)
         places = self._around(eye, forward, 16, 18, self.count)
         away = np.hypot(places[:, 0] - eye[0], places[:, 1] - eye[1])
-        self._drops(eye, places, np.maximum(0.5, FALL - np.maximum(away - 8, 0) * 0.15), away > 8)
-        self._drops(eye, self._around(eye, forward, 0, 8, more), np.full(more, FALL), np.zeros(more, bool))
+        self._drops(eye, places, np.maximum(0.5, self.FALL - np.maximum(away - 8, 0) * self.SLOW), away > 8)
+        self._drops(eye, self._around(eye, forward, 0, 8, more), np.full(more, self.FALL), np.zeros(more, bool))
         self._splashes(eye, self._around(eye, forward, 30, 30, more))
         self._splashes(eye, self._around(eye, forward, 4, 8, more // 2))
         for curtain in self.curtains:
@@ -774,8 +803,8 @@ class Rain:
         colour[drops:, :3], colour[drops:, 3] = (0x70, 0x70, 0x90), s['life'] * s['alpha'] // LIFE
         picture = np.minimum((LIFE - s['life']) * 9 // LIFE, len(self.pictures) - 1)
         particles = dict(kind=each(3, 0, np.uint8), texture=each(self.streaks[np.minimum(d['far'], 1)], self.pictures[picture], np.uint8),
-                         blend=each(0x44, 0x48, np.uint8), colour=colour, turn=each(0, 0xA0 / 256), near=each(1.0, 0.5),
-                         far=each(192.0, 128.0), size=each(0, SPLASH_SIZE), colour_end=colour_end,
+                         blend=each(0x44, self.SPLASH_BLEND, np.uint8), colour=colour, turn=each(0, 0xA0 / 256), near=each(1.0, 0.5),
+                         far=each(192.0, 128.0), size=each(0, self.SPLASH_SIZE), colour_end=colour_end,
                          position=both(d['position'], s['position'], np.float32)[:, _ORDER], width=each(np.array([0.015, 0.5, 1.0])[d['far']], 0),
                          end=both(d['end'], s['position'], np.float32)[:, _ORDER], width_end=each(1.0, 0))
         return dict(positions=np.zeros((0, 3), np.float32), uvs=np.zeros((0, 2), np.float32), colours=np.zeros((0, 4), np.uint8),

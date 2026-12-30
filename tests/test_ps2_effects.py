@@ -1,6 +1,6 @@
 """The hand-written liquids and rain of Ratchet & Clank on built data, and what two levels of the real disc give them.
 
-The real-disc tests read RAC1_ISO, and RAC2_ISO for Going Commando's seas, and skip without them.
+The real-disc tests read RAC1_ISO, and RAC2_ISO for Going Commando's seas and weather, and skip without them.
 """
 import math
 import os
@@ -12,7 +12,7 @@ import unittest.mock
 
 import numpy as np
 
-from nwo.games.ps2 import effects, liquids
+from nwo.games.ps2 import effects, liquids, weather
 from nwo.levels import live_effects
 
 ISO, ISO_2 = os.environ.get('RAC1_ISO', ''), os.environ.get('RAC2_ISO', '')
@@ -294,6 +294,72 @@ class RainTests(unittest.TestCase):
         self.assertEqual((particles['texture'].tolist(), particles['blend'].tolist()), ([2], [0x48]))
 
 
+class LaterWeatherTests(unittest.TestCase):
+    """Going Commando's."""
+    UP, AHEAD = np.array([100.0, 100.0, 12.0]), np.array([1.0, 0.0, 0.0])
+
+    def ground(self, cell=40):
+        head = struct.pack('<4f4i4f4f', 50.0, 40.0, 2.0, 1e4, *[0] * 4, *[0.0] * 4, 0.5, 0.25, 0.125, 0.0)
+        return weather.Heights(head + bytes([cell]) * 256 ** 2)
+
+    def settings(self, **values):
+        return {**dict(ground=self.ground(), streaks=[1, 2], splashes=list(range(3, 12)), ring=50, parts=(), open=False), **values}
+
+    def test_the_height_map(self):
+        ground = self.ground()
+        cells = np.full((256, 256), 255, np.uint8)
+        cells[8, 4] = 16
+        ground.map = cells
+        points = np.array([[52.1, 42.1, 0], [51.9, 42.1, 0], [49.0, 42.1, 0], [178.1, 42.1, 0]])
+        self.assertEqual(ground(points).tolist(), [4.0, weather.NOWHERE, weather.NOWHERE, weather.NOWHERE])
+        ground.off = True
+        self.assertEqual(ground(points[:1]).tolist(), [weather.NOWHERE])
+
+    def test_drops_make_rings_on_water_and_splashes_elsewhere(self):
+        for kind, water in ((3, True), (0x21, False), (0x83, False)):
+            rain = weather.Rain(self.settings(), types.SimpleNamespace(first=lambda *_a, kind=kind: (7.0, kind)))
+            rain.step(60, self.UP, self.AHEAD)
+            self.assertEqual((len(rain.rings['life']) > 50, len(rain.splashes['life']) > 50), (water, not water))
+            rain.sea = types.SimpleNamespace(height=lambda _eye: 9.0)
+            drawn = rain.frame(self.UP, self.AHEAD)['particles']
+            self.assertEqual(len({len(value) for value in drawn.values()}), 1)
+            rings = drawn['kind'] == 1
+            self.assertEqual(rings.sum(), len(rain.rings['life']))
+            if water:
+                np.testing.assert_allclose(drawn['position'][rings, 1], 9.02, rtol=1e-6)
+                self.assertLessEqual(drawn['colour'][rings, 3].max(), 0x19)
+
+    def test_it_rains_in_the_part_of_the_level_the_map_is_of(self):
+        rain = weather.Rain(self.settings(parts=((0.0, 20.0), (100.0, 200.0))))
+        rain.step(90, self.UP + (0, 0, 120), self.AHEAD)
+        self.assertEqual(len(rain.drops['far']), 0)
+        rain.step(90, self.UP, self.AHEAD)
+        self.assertGreater(len(rain.drops['far']), 100)
+
+    def test_snow_falls_slowly_and_makes_no_splash(self):
+        snow = weather.Snow(self.settings(), types.SimpleNamespace(first=lambda *_a: (7.0, 1)))
+        snow.step(200, self.UP, self.AHEAD)
+        drawn = snow.frame(self.UP, self.AHEAD)['particles']
+        self.assertGreater(len(drawn['kind']), 50)
+        self.assertEqual({int(v) for v in drawn['texture']}, {1, 2})
+        self.assertGreater(snow.drops['speed'][:, 2].min(), -0.12)
+        self.assertEqual({len(value) for value in snow.drops.values()}, {len(drawn['kind'])})
+        self.assertEqual((len(snow.splashes['life']), len(snow.rings['life'])), (0, 0))
+
+    def test_flakes_go_along_with_the_camera_and_keep_out_of_boxes(self):
+        settings = dict(textures=[4, 5], speeds=(1.5, 2.5), boxes=[])
+        flurry = weather.Flurry(settings)
+        flurry.step(1, self.UP, self.AHEAD)
+        self.assertTrue(100 < len(flurry.flakes['alpha']) < 300)
+        before = flurry.flakes['position'].mean(axis=0)
+        flurry.step(10, self.UP + (8, 0, 0), self.AHEAD)
+        self.assertGreater(flurry.flakes['position'].mean(axis=0)[0] - before[0], 6)
+        everywhere = np.array([[99.0, 0, 0], [0, 99, 0], [0, 0, 99], self.UP])
+        flurry = weather.Flurry(dict(settings, boxes=[everywhere]))
+        flurry.step(1, self.UP, self.AHEAD)
+        self.assertEqual(len(flurry.frame(self.UP, self.AHEAD)['particles']['kind']), 0)
+
+
 class PuffTests(unittest.TestCase):
     def test_puffs_rise_and_go(self):
         smoke = effects.Puffs(dict(texture=34, speed=6.0, places=[(10.0, 20.0, 5.0, 8.0), (50.0, 20.0, 5.0, -1.0)]))
@@ -344,13 +410,15 @@ class LavaTests(unittest.TestCase):
 
 @unittest.skipUnless(Path(ISO_2 or '\0').is_file(), 'RAC2_ISO is not set')
 class OpenSeaDiscTests(unittest.TestCase):
-    def test_the_seas_of_going_commando(self):
+    def test_the_seas_and_the_weather_of_going_commando(self):
         from nwo.games.ps2 import disc, level
         opened = disc.Disc(ISO_2)
         self.addCleanup(opened.close)
-        heights = {}
+        heights, falling = {}, {}
         for entry in opened.levels:
-            found, pictures = liquids.open_seas(level.Level(opened, entry.number))
+            own = level.Level(opened, entry.number)
+            found, pictures = liquids.open_seas(own)
+            falling.update({entry.number: one for one in weather.made(own)})
             if found:
                 heights[entry.number] = [round(sea['level'], 1) for sea in found]
             for sea in found:
@@ -358,6 +426,12 @@ class OpenSeaDiscTests(unittest.TestCase):
                 self.assertEqual(len(effects.OpenSea(sea).frame((0.0, 0.0, sea['level'] + 5), (1.0, 0.0, 0.0))['runs']) in (0, 3, 4), True)
         self.assertEqual(heights, {1: [108.5], 6: [47.0], 8: [117.8], 9: [408.2], 11: [60.0, 538.0], 13: [89.0], 16: [68.6], 18: [90.0],
                                    20: [74.5]})
+        self.assertEqual({n: type(one).__name__ for n, one in falling.items()}, {1: 'Rain', 7: 'Flurry', 15: 'Rain', 19: 'Snow'})
+        self.assertEqual(len(falling[7].s['boxes']), 4)
+        rain, eye = falling[1], np.array([288.17, 402.72, 118.99])             # where the level starts
+        rain.step(120, eye, np.array([0.54, 0.84, -0.07]))
+        self.assertGreater(len(rain.rings['life']), 100)                       # its swamp
+        self.assertAlmostEqual(float(np.median(rain.splashes['position'][:, 2])), 115.2, places=1)
 
 
 class DiscTests(unittest.TestCase):
