@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import (ambient, effects, fog_zones, glows, hidden, hooks, kinds, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
+from nwo.games.ps2 import (ambient, effects, fog_zones, glows, hidden, hooks, kinds, lamps, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
                            scenery, spawned, static, world, walkers, weather)
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
@@ -486,10 +486,10 @@ class _Loader:
         return self.seas
 
     def falling(self):
-        """The rain or snow of a level whose program is not run."""
+        """The rain or snow of a level whose program is not run, and the halos of its lamps."""
         if self.weathers is None:
             try:
-                self.weathers = weather.made(self.world.level)
+                self.weathers = weather.made(self.world.level) + lamps.made(self.world.level)
             except _ERRORS as error:
                 self.weathers = []
                 self.error('effects', error)
@@ -506,7 +506,9 @@ class _Loader:
         falling = self.falling() if 'particles' in zones else []
         for one in falling:
             one.sea = next((sea for sea in made if sea.s['haze']), None)      # the swamp, on which drops make rings
-            self.out.put(('zone_text', self.zone('particles'), 'rain' if type(one) is weather.Rain else 'snow'))
+        if falling:
+            names = ['lamps' if isinstance(one, lamps.Lamps) else 'rain' if type(one) is weather.Rain else 'snow' for one in falling]
+            self.out.put(('zone_text', self.zone('particles'), ', '.join(dict.fromkeys(names))))
         self.show_made(made + falling, pictures)
 
     def own_effects(self):

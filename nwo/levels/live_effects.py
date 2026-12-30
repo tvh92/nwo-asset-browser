@@ -79,14 +79,18 @@ def blend(register):
 # -- particles -------------------------------------------------------------------------------------------
 
 def atlas(pictures):
-    """(pixels (H, W, 4), {particle texture index: (u, v) of its cell}) of the CELL-sized particle textures."""
+    """(pixels (H, W, 4), {particle texture index: (u, v, side) of its place}) of the particle textures of one cell or 2 x 2 cells."""
     side = CELL * ATLAS
-    out, places = np.zeros((side, side, 4), np.uint8), {}
-    for index, picture in sorted(pictures.items()):
-        if picture.shape[:2] == (CELL, CELL) and len(places) < ATLAS * ATLAS:
-            row, column = divmod(len(places), ATLAS)
-            out[row * CELL:(row + 1) * CELL, column * CELL:(column + 1) * CELL] = picture
-            places[index] = column / ATLAS, row / ATLAS
+    out, places, free = np.zeros((side, side, 4), np.uint8), {}, np.ones((ATLAS, ATLAS), bool)
+    for cells in (2, 1):                                  # the large ones first, so that they find room
+        spots = ((row, column) for row in range(0, ATLAS, cells) for column in range(0, ATLAS, cells) if free[row, column])
+        for index, picture in sorted(pictures.items()):
+            if picture.shape[:2] != (CELL * cells, CELL * cells) or (spot := next(spots, None)) is None:
+                continue
+            row, column = spot
+            free[row:row + cells, column:column + cells] = False
+            out[row * CELL:(row + cells) * CELL, column * CELL:(column + cells) * CELL] = picture
+            places[index] = column / ATLAS, row / ATLAS, cells / ATLAS
     return out, places
 
 
@@ -142,9 +146,8 @@ def particle_quads(particles, places, eye, forward, right, up, pixel):
     colours[line, 2:, 3] = colours[line, :1, 3]   # a line's second colour has no alpha of its own
     colours[..., 3] *= fade[rows][:, None]
     inset = 0.5 / (CELL * ATLAS)
-    step = 1.0 / ATLAS - 2 * inset
-    cells = np.array([places.get(t, (0.0, 0.0)) for t in particles["texture"][rows].tolist()])
-    uvs = cells[:, None] + inset + np.array([[0, 0], [1, 0], [0, 1], [1, 1]]) * step
+    cells = np.array([places.get(t, (0.0, 0.0, 1.0 / ATLAS)) for t in particles["texture"][rows].tolist()])
+    uvs = cells[:, None, :2] + inset + np.array([[0, 0], [1, 0], [0, 1], [1, 1]]) * (cells[:, None, 2:] - 2 * inset)
     uvs[..., 0] += np.where(particles["blend"][rows] == 0x48, 2.0, 0.0)[:, None]
     uvs[line, :, 0] = -1.0
     return corners.astype(np.float32), uvs.astype(np.float32), np.rint(colours).astype(np.uint8)

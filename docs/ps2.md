@@ -113,7 +113,7 @@ Not shown:
 
 - What level code changes on the objects a level places: colours, and any animation past the one they start in. Positions and visibility follow the code in Ratchet & Clank only ([below](#objects-that-move-by-themselves)). Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
-- Particles, point lights, created objects and most water of Going Commando, and all of these of Up Your Arsenal and Deadlocked. Going Commando's open seas ([below](#going-commandos-open-seas)) and weather ([below](#going-commandos-weather)) are shown.
+- Particles, point lights, created objects and most water of Going Commando, and all of these of Up Your Arsenal and Deadlocked. Going Commando's open seas ([below](#going-commandos-open-seas)), weather ([below](#going-commandos-weather)) and some lamps ([below](#going-commandos-lamps)) are shown.
 - The star sprites of one Going Commando level (2) and of some Deadlocked levels.
 - The fades between two light sets that level code gives a moby. The placed record has room for one, but none of the four discs uses it, so the set a moby is placed with is the one it starts in.
 
@@ -369,6 +369,10 @@ Eight levels were compared with the game's own drawing in the emulator, from two
 The height map belongs to the first part of a level that is loaded in parts, so class 1400 stops while the camera's height is nearest to the terrain of another part. That rule is this browser's, as for the seas.
 
 All four were compared with the running game in the emulator, for the same camera: pictures, sizes, colours, blending and the space they fill are the same, and the numbers of drops, splashes, rings and flakes agree but for what is random. Level 19 ran for 68 ticks only, level 7's flakes were compared once as many fall as will, and a moving camera was not compared. The game makes fewer drops while its frames take long, which is left out.
+
+### Going Commando's lamps
+
+The game makes a lamp's halo as a particle that lasts one tick. `lamps.py` draws those of two classes the same way, without a running level; they are under `particles` too. Class 3325 (levels 4, 6, 7, 12 and 13) pulses between red and yellow and shows from the front only, brightest straight on. Class 4337 (level 16) has a large red halo. Their number, places, sizes and brightness equal those of the running game in the levels' starts. The other lamps, such as class 3358 of levels 0 and 14 whose model also turns, are not done.
 
 ## Limits
 

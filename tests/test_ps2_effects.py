@@ -12,7 +12,7 @@ import unittest.mock
 
 import numpy as np
 
-from nwo.games.ps2 import effects, liquids, weather
+from nwo.games.ps2 import effects, lamps, liquids, weather
 from nwo.levels import live_effects
 
 ISO, ISO_2 = os.environ.get('RAC1_ISO', ''), os.environ.get('RAC2_ISO', '')
@@ -360,6 +360,25 @@ class LaterWeatherTests(unittest.TestCase):
         self.assertEqual(len(flurry.frame(self.UP, self.AHEAD)['particles']['kind']), 0)
 
 
+class LampTests(unittest.TestCase):
+    def test_a_halo_shows_from_the_front_and_pulses(self):
+        turned = np.array([np.eye(3), np.diag([-1.0, -1, 1])])
+        made = lamps.Lamps(3325, np.array([[10.0, 0, 0], [10, 0, 0]]), turned, np.array([0.5, 0.5]), 7)
+        eye = np.array([20.0, 0, 0])
+        made.step(45, eye, None)
+        drawn = made.frame(eye, None)['particles']
+        self.assertEqual((len(drawn['kind']), drawn['texture'][0], drawn['size'][0]), (1, 7, 0.5))
+        np.testing.assert_allclose(drawn['position'][0], [0, 0, 11], atol=1e-6)      # a unit towards the camera, in the viewer's axes
+        self.assertEqual(drawn['colour'][0].tolist(), [255, 254, 0, 127])
+        self.assertEqual(len(made.frame(eye + (300, 0, 0), None)['particles']['kind']), 0)
+
+    def test_the_other_grows_with_its_object(self):
+        made = lamps.Lamps(4337, np.zeros((1, 3)), np.eye(3)[None], np.array([0.1]), 7)
+        drawn = made.frame(np.array([1.3, 0, 11.5]), None)['particles']
+        self.assertAlmostEqual(float(drawn['size'][0]), 1.8, places=5)
+        np.testing.assert_allclose(drawn['position'][0], [0, 2.25, 1.3], atol=1e-6)
+
+
 class PuffTests(unittest.TestCase):
     def test_puffs_rise_and_go(self):
         smoke = effects.Puffs(dict(texture=34, speed=6.0, places=[(10.0, 20.0, 5.0, 8.0), (50.0, 20.0, 5.0, -1.0)]))
@@ -414,11 +433,12 @@ class OpenSeaDiscTests(unittest.TestCase):
         from nwo.games.ps2 import disc, level
         opened = disc.Disc(ISO_2)
         self.addCleanup(opened.close)
-        heights, falling = {}, {}
+        heights, falling, halos = {}, {}, {}
         for entry in opened.levels:
             own = level.Level(opened, entry.number)
             found, pictures = liquids.open_seas(own)
             falling.update({entry.number: one for one in weather.made(own)})
+            halos.update({(entry.number, one.number): len(one.places) for one in lamps.made(own)})
             if found:
                 heights[entry.number] = [round(sea['level'], 1) for sea in found]
             for sea in found:
@@ -428,6 +448,7 @@ class OpenSeaDiscTests(unittest.TestCase):
                                    20: [74.5]})
         self.assertEqual({n: type(one).__name__ for n, one in falling.items()}, {1: 'Rain', 7: 'Flurry', 15: 'Rain', 19: 'Snow'})
         self.assertEqual(len(falling[7].s['boxes']), 4)
+        self.assertEqual(halos, {(4, 3325): 4, (6, 3325): 32, (7, 3325): 28, (12, 3325): 7, (13, 3325): 29, (16, 4337): 64})
         rain, eye = falling[1], np.array([288.17, 402.72, 118.99])             # where the level starts
         rain.step(120, eye, np.array([0.54, 0.84, -0.07]))
         self.assertGreater(len(rain.rings['life']), 100)                       # its swamp

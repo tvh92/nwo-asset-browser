@@ -109,7 +109,17 @@ class DrawingTests(unittest.TestCase):
         return dict(rows, colour=rows['colour'].astype(np.uint8), colour_end=rows['colour_end'].astype(np.uint8))
 
     def quads(self, **values):
-        return live_effects.particle_quads(self.particles(**values), {5: (0.0, 0.0)}, (0, 0, 0), (0, 0, 1), (1, 0, 0), (0, 1, 0), 0.001)
+        return live_effects.particle_quads(self.particles(**values), {5: (0.0, 0.0, 1 / 16)}, (0, 0, 0), (0, 0, 1), (1, 0, 0), (0, 1, 0), 0.001)
+
+    def test_large_and_small_pictures_share_a_sheet(self):
+        pictures = {i: np.full((64 if i % 5 == 0 else 32,) * 2 + (4,), i, np.uint8) for i in range(85)}
+        sheet, places = live_effects.atlas(pictures)
+        self.assertEqual(set(places), set(pictures))
+        for i, (u, v, side) in places.items():
+            row, column, size = (int(x * len(sheet)) for x in (v, u, side))
+            np.testing.assert_array_equal(sheet[row:row + size, column:column + size], pictures[i])
+        wide = live_effects.particle_quads(self.particles(), {5: places[5]}, (0, 0, 0), (0, 0, 1), (1, 0, 0), (0, 1, 0), 0.001)[1]
+        self.assertAlmostEqual(float(np.ptp(wide[0, :, 0])), 1 / 8, places=2)
 
     def test_a_sprite_faces_the_camera_around_its_place(self):
         corners, _uvs, colours = self.quads()
