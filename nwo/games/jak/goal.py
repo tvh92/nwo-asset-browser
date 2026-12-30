@@ -70,6 +70,8 @@ class Light:
     below: tuple = (0.0, 0.0, 0.0)             # the sky's colour under the horizon
     ambient: tuple = (1.0, 1.0, 1.0)           # the light on characters and the sea ...
     lights: tuple = ()                         # ... and its directions: ((x, y, z) towards it, (r, g, b))
+    ambient_alpha: float = 1.0                 # the fourth numbers of both, which count for the alpha of what is lit
+    light_alphas: tuple = ()
     shine: tuple = (0.0, 0.0, 0.0)             # the colour of environment maps, 1 a whole
     sun: tuple | None = None                   # ((x, y, z) from the camera in metres, (r, g, b), alpha), None without one
     ocean: str | None = None                   # the name of its sea's map (nwo.games.jak.ocean)
@@ -186,11 +188,13 @@ class Moods:
             return [(_vector(table[i].get(field)), share) for i, share in shares.items()]
         lights = tuple((direction[:3], tuple(value * share for value in colour[:3])) for (direction, share), (colour, _share)
                        in zip(rows('mood-lights-table', 'direction', palettes), rows('mood-lights-table', 'lgt-color', palettes)))
+        ambient_alpha = sum(vector[3] * share for vector, share in rows('mood-lights-table', 'amb-color', palettes))
+        light_alphas = tuple(vector[3] * share for vector, share in rows('mood-lights-table', 'lgt-color', palettes))
         ocean = info.get('ocean')
         return Light(tuple(palettes.get(i, 0.0) for i in range(SNAPSHOTS)), _fog(_records(self.tables[mood['mood-fog-table']]), fogs),
                      info.get('sky') == '#t', tuple(skies.get(i, 0.0) for i in range(SNAPSHOTS)),
                      tuple(value / 255 for value in _blend([(self._below_horizon(mood['mood-fog-table'], i), share) for i, share in fogs.items()])),
-                     _blend(rows('mood-lights-table', 'amb-color', palettes)), lights,
+                     _blend(rows('mood-lights-table', 'amb-color', palettes)), lights, ambient_alpha, light_alphas,
                      tuple(value / 255 for value in _blend(rows('mood-sun-table', 'env-color', skies))),
                      self._sun(info, time, _blend(rows('mood-sun-table', 'sun-color', skies))),
                      ocean if isinstance(ocean, str) and ocean.startswith('*') else None)

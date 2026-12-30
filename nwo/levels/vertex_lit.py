@@ -14,7 +14,8 @@ from which on it is whole; ``solid`` in place of ``SOLID``; and ``after``, for a
 
 A model's colours lie in one RGBA8 texture, row after row of instances: the instance's number rides in the unused fourth
 number of its first matrix row (nwo.games.ps2.scene) and the vertex's is gl_VertexID. The functions take the
-``LevelViewport``; the world is its loader's dict(fog, background, sky), in Jak and Daxter with a ``sea`` (nwo.levels.jak_ocean). A sky shell may name ``turn``, (the clock in seconds,
+``LevelViewport``; the world is its loader's dict(fog, background, sky), in Jak and Daxter with a ``sea`` (nwo.levels.jak_ocean)
+and ``pools`` (nwo.levels.jak_pools). A sky shell may name ``turn``, (the clock in seconds,
 the direction the camera looks in, Y up) -> the (3, 3) turn of its row vectors, and a sky ``stars``, dict(before: the shell they
 are drawn before, at: the clock -> what ``star_quads`` takes). Only these and sliding textures keep a sky redrawing.
 
@@ -308,8 +309,8 @@ def draw_level(view):
     if view.world.get("effects") == "hig":   # materials with their own blend modes, sorted triangles and glow
         from nwo.viewer.hig_effects import draw_level as draw
         return draw(view)
-    if view.world.get("sea"):
-        return draw_with_sea(view)
+    if view.world.get("sea") or view.world.get("pools"):
+        return draw_with_water(view)
     if view.effects and view.effects.split():   # the level's sea comes before its shrubs and objects
         scenery = {id(model) for path, model in view._models.items() if path.startswith(("terrain/", "ties/"))}
         draw_models(view, [row for row in view._draw_list if id(row[1]) in scenery], last=False)
@@ -323,18 +324,18 @@ def draw_level(view):
         draw_models(view, view._draw_list)
 
 
-def draw_with_sea(view):
-    """A level of Jak and Daxter: the flat sea, the level, and the waves near the camera (nwo.levels.jak_ocean)."""
-    from nwo.levels import jak_ocean
-    for part in (False, None, True):
-        if part is None:
-            draw_models(view, view._draw_list)
-            continue
+def draw_with_water(view):
+    """A level of Jak and Daxter: the flat sea, the level, its pools, and the sea's waves near the camera (nwo.levels.jak_ocean, jak_pools)."""
+    from nwo.levels import jak_ocean, jak_pools
+    for part, paint in (("sea", jak_ocean.draw), (None, lambda view: draw_models(view, view._draw_list)), ("pools", jak_pools.draw),
+                        ("sea", lambda view: jak_ocean.draw(view, near=True))):
         try:
-            jak_ocean.draw(view, near=part)
-        except Exception as exc:   # as in the viewport: the level stays, its sea is dropped
-            print(f"level viewer: sea failed: {type(exc).__name__}: {exc}", file=sys.stderr)
-            view.world = dict(view.world, sea=None)
+            paint(view)
+        except Exception as exc:   # as in the viewport: the level stays, its water is dropped
+            if part is None:
+                raise
+            print(f"level viewer: {part} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            view.world[part] = None
 
 
 def draw_models(view, drawn, last=True):

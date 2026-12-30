@@ -15,9 +15,9 @@ The level files (FR3) are compressed with zstd, which Python 3.14 has built in. 
 ## What is supported
 
 - **Shown:** characters and objects at rest in the 3D view with their levels of detail, and the Textures tab with export. The shading is a labelled preview: the texture times the vertex colour (`nwo/viewer/vertex_tint.py`; a decal is the texture alone), lit by the viewer, with the texels cut out that the draw mode discards.
-- **Levels:** terrain, scenery and foliage in the level viewer, with the light the game stores in them at noon, its fog, its sky and its sea ([Levels](#levels)).
+- **Levels:** terrain, scenery and foliage in the level viewer, with the light the game stores in them at noon, its fog, its sky, its sea and its pools of water, dark eco, lava and mud ([Levels](#levels)).
 - **Read, not shown yet:** skeletons, animation clips, blend shapes and environment-map passes.
-- **Not read yet:** placed objects, cutscene clips, eye tracks, pools of water and lava, particles.
+- **Not read yet:** placed objects other than pools, cutscene clips, eye tracks, particles.
 - **Not available yet:** model export.
 
 The preview uses the viewer's light, not the game's, and leaves out the alpha of the vertices, which differs from a whole in about 2% of the draws. The game composes eyes while it runs, so many characters have blank ones.
@@ -30,6 +30,7 @@ The preview uses the viewer's light, not the game's, and leaves out the alpha of
 | `decompiler_out/jak1/raw_obj/*-ag.go` | Art groups: skeletons and clips | `art.py`, `anim.py` |
 | `goal_src/jak1/engine/gfx/mood/mood-tables.gc`, `goal_src/jak1/engine/level/level-info.gc`, `goal_src/jak1/engine/gfx/sky/sky.gc` | The light, fog, sky and sun of each level by the hour | `goal.py`, `sky.py` |
 | `goal_src/jak1/engine/gfx/ocean/ocean-tables.gc`, `ocean-frames.gc` | Where the sea lies, its colours and its waves | `ocean.py` |
+| `decompiler_out/jak1/entities/<level>-actors.json`, `goal_src/jak1/engine/common-obs/water-anim.gc`, `dark-eco-pool.gc` and the levels' own files | Where the pools stand, their models, waves and colours | `pools.py` |
 
 An install without the art groups still shows its models at rest.
 
@@ -44,7 +45,8 @@ An install without the art groups still shows its models at rest.
 - **Surfaces:** `surface` turns a draw mode into what the viewer does with its alpha: cut out below the reference, blended, or added. A test checks it for every mode the levels use.
 - **Sky:** `sky.py` builds what the game draws around the camera: the roof (the level's eight sky textures mixed for the hour), two sliding layers of clouds, the colour under the horizon and the sun's sprites. The stars, the green sun and the moon are left out, as it is always noon. A level whose sky cannot be read has the colour of its fog behind it, and says so.
 - **Sea:** `ocean.py` reads the level's map and computes the waves and the picture on the surface as the game's console programs do; `nwo/levels/jak_ocean.py` draws them. The flat sea comes before the level, the waves around the camera after it, half transparent close by. It is the zone `sea`. A map has no sea under the land of any level that shares it. The game shows that land from the neighbouring level, but the viewer loads one level, so it fills those holes with sea wherever the level itself has no ground under the surface. That filler is the viewer's choice, not game data.
-- **Not drawn:** the shine of environment maps, so metal and glass look flat; placed objects, pools of water, lava and particles, so some levels have open floors. Scenery in the wind stands still.
+- **Pools:** `pools.py` reads the `water-anim` actors: water, dark eco, lava and mud. `nwo/levels/jak_pools.py` draws them after the level, in the zone `pools`. A pool's vertices lie on a grid, over which a table of 16 x 16 heights repeats; it is a sum of up to three sine waves. The heights replace the stored ones, and waves flatten between two distances from the camera that each pool sets. Pools are lit like characters, by the mood times the pool's own colour, with their shine. The electrified water of the Lost Precursor City switches on and off as in the game. The helix pool stands at the bottom, where it waits. Sparks are left out, and the bucket in Rock Village has its level's light instead of its own.
+- **Not drawn:** the shine of environment maps on anything but sea and pools, so metal and glass look flat; other placed objects and particles. Scenery in the wind stands still.
 
 Without `goal_src` in the install a level opens with its first palette and no fog, sky or sea, and says so.
 
@@ -54,6 +56,8 @@ Without `goal_src` in the install a level opens with its first palette and no fo
 - The picture is texture x vertex colour x light x 2 (`merc2.vert`, `merc2.frag`).
 - A character vertex's matrix `n` is joint `n - 1`.
 - An environment-map mode leaves bits unset: its alpha-test field means nothing while the test is off.
+- The game stores the colour of a shine in bytes without a limit, so a part over 255 starts over from 0. At noon that takes the blue out of the shine on the water of Precursor Basin, which turns green.
+- The alpha of a mood's light counts for pools. Sandover's noon light has 128 where others have 1, so water is opaque under it.
 - Vertices of draws in the wind are not placed; they need their instance's matrix.
 - Background strips do not all face the same way. OpenGOAL draws both sides.
 

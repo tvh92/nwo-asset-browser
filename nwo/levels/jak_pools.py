@@ -1,0 +1,110 @@
+"""Drawing of the pools of a Jak and Daxter level (``nwo.games.jak.pools``) with the "Game vertex light".
+
+The world's ``pools`` are ``nwo.games.jak.pools.Pool``. Like the game's characters they come after the level: first the opaque ones (mud, lava,
+dark eco), then the water, the farthest first. Each is the game's two passes in one draw: the picture in the light and the fog, then the shine
+added by the alpha the first left in the frame (merc2 and emerc in OpenGOAL's game/graphics/opengl_renderer/shaders). The place in the shine's
+picture is the look from the camera, seen from where the surface's normal is straight ahead, and is computed at the vertices as there.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from nwo.levels.jak_ocean import client_arrays, native_eye, replace_pixels, zone_shown
+from nwo.levels.vertex_lit import FOG, FOG_UNIFORMS, GL_CLAMP_TO_EDGE, GL_REPEAT, _pixels, _program, delete_textures, set_fog
+
+ZONE = "pools"
+BLANK = np.zeros((1, 1, 4), np.uint8)
+GL_LINEAR_MIPMAP_LINEAR, GL_GENERATE_MIPMAP = 0x2703, 0x8191
+VERTEX = """
+#version 120
+varying vec2 vUV; varying vec4 vColour; varying float vDistance; varying vec2 vShine;
+void main() {
+    vec4 place = gl_ModelViewMatrix * gl_Vertex;
+    vUV = gl_MultiTexCoord0.xy; vColour = gl_Color; vDistance = -place.z;
+    // In the game's camera x is to the left and z ahead.
+    vec3 back = normalize(place.xyz) * vec3(1.0, -1.0, 1.0);
+    vec3 turn = normalize(mat3(gl_ModelViewMatrix) * gl_Normal) * vec3(-1.0, 1.0, -1.0) - vec3(0.0, 0.0, 1.0);
+    vec3 seen = back + turn * dot(back, turn) / min(turn.z, -1e-6);
+    vShine = 0.5 - 0.5 * seen.xy;
+    gl_Position = gl_ProjectionMatrix * place;
+}
+"""
+FRAGMENT = """
+#version 120
+varying vec2 vUV; varying vec4 vColour; varying float vDistance; varying vec2 vShine;
+uniform sampler2D uTex; uniform sampler2D uShineTex;
+uniform vec3 uShine;         // its colour, 1 a whole
+uniform float uBlended;
+""" + FOG + """
+void main() {
+    vec4 colour = min(texture2D(uTex, vUV) * vColour, vec4(1.0));
+    vec3 shine = min(texture2D(uShineTex, vShine).rgb * uShine, vec3(1.0)) * colour.a;
+    float cover = mix(1.0, colour.a, uBlended);
+    gl_FragColor = vec4(fogged(colour.rgb, vDistance, false) * cover + shine, cover);
+}
+"""
+UNIFORMS = ("uTex", "uShineTex", "uShine", "uBlended", *FOG_UNIFORMS)
+
+
+def _texture(view, pixels, edge):
+    height, width = pixels.shape[:2]
+    name, gl = _pixels(view, width, height, None), view._gl
+    gl.glBindTexture(view.GL_TEXTURE_2D, name)
+    for parameter, value in ((view.GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR), (view.GL_TEXTURE_MAG_FILTER, view.GL_LINEAR),
+                             (view.GL_TEXTURE_WRAP_S, edge), (view.GL_TEXTURE_WRAP_T, edge), (GL_GENERATE_MIPMAP, 1)):
+        gl.glTexParameteri(view.GL_TEXTURE_2D, parameter, value)
+    replace_pixels(view, pixels)
+    gl.glBindTexture(view.GL_TEXTURE_2D, 0)
+    return name
+
+
+def _textures(view, pool):
+    """(picture, shine) of a pool"""
+    held = view.world.setdefault("pools_drawn", {})
+    out = []
+    for pixels, edge in ((pool.picture, GL_REPEAT), (BLANK if pool.shine_picture is None else pool.shine_picture, GL_CLAMP_TO_EDGE)):
+        key = id(pixels), edge
+        if key not in held:
+            held[key] = _texture(view, pixels, edge)
+        out.append(held[key])
+    return out
+
+
+def draw(view):
+    """All pools that are shown; the level has been drawn."""
+    pools = (view.world or {}).get("pools")
+    if not pools or not zone_shown(view, ZONE):
+        return
+    eye, seconds = native_eye(view), view.game_time()
+    shown = sorted((pool for pool in pools if not pool.hidden(eye)), key=lambda pool: (pool.blended, -pool.distance(eye)))
+    gl, sh = view._gl, view._shading
+    program, u = _program(view, "jak_pools", VERTEX, FRAGMENT, {}, UNIFORMS)
+    textures = [_textures(view, pool) for pool in shown]
+    with client_arrays(view, normals=True) as (pointer, uint):
+        sh.glUseProgram(program)
+        sh.glUniform1i(u["uTex"], 0)
+        sh.glUniform1i(u["uShineTex"], 1)
+        set_fog(view, u)
+        for pool, names in zip(shown, textures):
+            positions, normals, colours = (np.ascontiguousarray(a, np.float32) for a in pool.surface(eye, seconds))
+            uvs, tris = np.ascontiguousarray(pool.uvs, np.float32), np.ascontiguousarray(pool.tris, np.uint32)
+            for unit, name in ((1, names[1]), (0, names[0])):
+                sh.glActiveTexture(view.GL_TEXTURE0 + unit)
+                gl.glBindTexture(view.GL_TEXTURE_2D, name)
+            if pool.blended:
+                gl.glEnable(view.GL_BLEND)
+                gl.glBlendFunc(view.GL_ONE, view.GL_ONE_MINUS_SRC_ALPHA)
+            sh.glUniform3f(u["uShine"], *pool.shine_colour(eye))
+            sh.glUniform1f(u["uBlended"], float(pool.blended))
+            gl.glVertexPointer(3, view.GL_FLOAT, 0, pointer(positions))
+            gl.glNormalPointer(view.GL_FLOAT, 0, pointer(normals))
+            gl.glTexCoordPointer(2, view.GL_FLOAT, 0, pointer(uvs))
+            gl.glColorPointer(4, view.GL_FLOAT, 0, pointer(colours))
+            gl.glDrawElements(view.GL_TRIANGLES, tris.size, uint, pointer(tris))
+
+
+def release(view, world):
+    """Free the textures of a world's pools; the context is current."""
+    held = (world or {}).pop("pools_drawn", None)
+    if held:
+        delete_textures(view, list(held.values()))

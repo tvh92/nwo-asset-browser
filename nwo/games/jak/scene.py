@@ -9,7 +9,7 @@ game/graphics/opengl_renderer/background/background_common.cpp, the place of sce
 the mix of the palettes ``interp_time_of_day_slow`` (ISC, Copyright (c) 2020-2026 OpenGOAL Team).
 
 Only the finest level of detail is posted. Collision and the coarse terrain the game shows of a level from afar start hidden
-(the viewer's "Collision/helpers"). Not drawn: the second pass with the shine (environment maps), placed objects, sky, ocean and particles.
+(the viewer's "Collision/helpers"). Not drawn: the second pass with the shine (environment maps), other placed objects and particles.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from nwo.games.jak import draw_mode, fr3, goal, hooks, ocean, sky
+from nwo.games.jak import draw_mode, fr3, goal, hooks, ocean, pools, sky
 from nwo.games.jak.draw_mode import AlphaFail, AlphaTest, Blend
 from nwo.games.jak.source import _Picture
 from nwo.games.ps2.scene import CLAMP, WRAP, geometry, groups
@@ -25,7 +25,7 @@ from nwo.viewer.vertex_tint import KEY as TINT
 
 ZONES = ('terrain', 'ties', 'shrubs', 'distant', 'collision')
 HIDDEN = ('distant', 'collision')
-SEA = 'sea'             # nwo.levels.jak_ocean.ZONE
+SEA, POOLS = 'sea', 'pools'   # nwo.levels.jak_ocean.ZONE and jak_pools.ZONE
 FAR_TERRAIN = ('lowres', 'lowres-trans')
 WHOLE = 128             # the light byte that leaves a texture as it is
 ALPHA_WHOLE = 127.0     # what the alpha test's reference counts in
@@ -145,6 +145,16 @@ class _Loader:
                 self.error(self.zone(SEA), error)
         return None
 
+    def read_pools(self):
+        if not self.wanted(POOLS):
+            return []
+        try:
+            return pools.read_pools(self.source, self.path.split('/', 1)[1], self.light,
+                                    lambda name, error: self.error(f'{self.zone(POOLS)}/{name}', error))
+        except _ERRORS as error:
+            self.error(self.zone(POOLS), error)
+        return []
+
     # -- pieces: (zone, model path, positions in metres, texture coordinates, colour bytes, normals or None, {material path: triangles})
 
     def piece(self, zone, name, vertices, colours, draws):
@@ -257,16 +267,17 @@ class _Loader:
     def run(self):
         from nwo.levels.scene import core_bounds
         out, light = self.out, self.light
-        shells, sea = self.read_sky(), self.read_sea()
+        shells, sea, water = self.read_sky(), self.read_sea(), self.read_pools()
         # Without a sky that can be read, the fog's colour stands behind a level under the open sky.
         out.put(('world', dict(background=light.fog['colour'] if light.sky and light.fog and not shells else (0.0, 0.0, 0.0), fog=light.fog,
-                               sky=shells, sea=sea)))
+                               sky=shells, sea=sea, pools=water)))
         makers = dict(terrain=lambda: self.terrain('terrain'), ties=self.ties, shrubs=self.shrubs,
                       distant=lambda: self.terrain('distant'), collision=self.collision)
         zones = [name for name in ZONES if self.wanted(name)]
-        out.put(('zones', [self.zone(name) for name in zones + [SEA] * bool(sea)]))
-        if sea:
-            out.put(('zone', dict(zone=self.zone(SEA), instances=1, models=0, actors=0)))
+        out.put(('zones', [self.zone(name) for name in zones + [SEA] * bool(sea) + [POOLS] * bool(water)]))
+        for name, count in ((SEA, bool(sea)), (POOLS, len(water))):
+            if count:
+                out.put(('zone', dict(zone=self.zone(name), instances=int(count), models=0, actors=0)))
         for name in zones:
             count = 0
             try:

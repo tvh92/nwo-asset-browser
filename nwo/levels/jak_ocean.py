@@ -10,6 +10,7 @@ which is this viewer's choice. The environment picture of the shine is looked up
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import ctypes
 
 import numpy as np
@@ -48,6 +49,55 @@ void main() {
 UNIFORMS = ("uTex", "uShineTex", "uShine", *FOG_UNIFORMS)
 
 
+def native_eye(view):
+    """The camera's place in the game's axes, metres."""
+    x, y, z = view._eye
+    return np.array((x, z, -y), np.float64)
+
+
+def zone_shown(view, zone):
+    return not any(name.rsplit("/", 1)[-1] == zone for name in view._hidden_zones)
+
+
+def replace_pixels(view, data):
+    """Fill the bound texture, whose size it has, with RGBA8 ``data``."""
+    gl, data = view._gl, np.ascontiguousarray(data)
+    gl.glPixelStorei(view.GL_UNPACK_ALIGNMENT, 1)
+    gl.glTexSubImage2D.argtypes = [ctypes.c_uint] + [ctypes.c_int] * 5 + [ctypes.c_uint] * 2 + [ctypes.c_void_p]
+    gl.glTexSubImage2D(view.GL_TEXTURE_2D, 0, 0, 0, data.shape[1], data.shape[0], 0x1908, view.GL_UNSIGNED_BYTE, data.ctypes.data)
+
+
+@contextmanager
+def client_arrays(view, normals=False):
+    """The state for drawing both sides of shapes in this program's memory: (array -> pointer, the type of their triangles)."""
+    gl, sh, pointer = view._gl, view._shading, lambda a: a.ctypes.data_as(ctypes.c_void_p)
+    view._ext["glBindVertexArray"](0)
+    for target in (view.GL_ARRAY_BUFFER, view.GL_ELEMENT_ARRAY_BUFFER):
+        view._ext["glBindBuffer"](target, 0)
+    gl.glIsEnabled.restype, gl.glIsEnabled.argtypes = ctypes.c_ubyte, [ctypes.c_uint]
+    gl.glColorPointer.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.c_int, ctypes.c_void_p]
+    gl.glBlendFunc.argtypes, gl.glDepthMask.argtypes = [ctypes.c_uint, ctypes.c_uint], [ctypes.c_ubyte]
+    culled = bool(gl.glIsEnabled(view.GL_CULL_FACE))
+    gl.glPolygonMode(view.GL_FRONT_AND_BACK, view.GL_FILL)
+    gl.glDisable(view.GL_CULL_FACE)
+    states = (view.GL_VERTEX_ARRAY, view.GL_TEXTURE_COORD_ARRAY, GL_COLOR_ARRAY) + (view.GL_NORMAL_ARRAY,) * normals
+    for state in states:
+        gl.glEnableClientState(state)
+    try:
+        yield pointer, view.GL_UNSIGNED_INT
+    finally:
+        for state in states:
+            gl.glDisableClientState(state)
+        for unit in (1, 0):
+            sh.glActiveTexture(view.GL_TEXTURE0 + unit)
+            gl.glBindTexture(view.GL_TEXTURE_2D, 0)
+        gl.glDepthMask(1)
+        gl.glDisable(view.GL_BLEND)
+        if culled:
+            gl.glEnable(view.GL_CULL_FACE)
+        sh.glUseProgram(0)
+
+
 class Drawn:
     """What of a sea is in the graphics memory, and this frame's shapes."""
 
@@ -84,15 +134,13 @@ class Drawn:
     def update(self, view):
         """This frame's picture and shapes."""
         from nwo.levels.viewport import look_vectors
-        native = lambda v: (v[0], v[2], -v[1])   # the presentation basis undone
-        eye, forward = np.array(native(view._eye), np.float64), native(look_vectors(view._yaw, view._pitch)[0])
+        eye, (x, y, z) = native_eye(view), look_vectors(view._yaw, view._pitch)[0]
+        forward = x, z, -y
         found, level, flat, near, edge = self.sea.shown(eye)
         heights = self.sea.heights(view.game_time())
-        gl, data = view._gl, np.ascontiguousarray(self.sea.picture(heights, forward))
+        gl = view._gl
         gl.glBindTexture(view.GL_TEXTURE_2D, self.picture)
-        gl.glPixelStorei(view.GL_UNPACK_ALIGNMENT, 1)
-        gl.glTexSubImage2D.argtypes = [ctypes.c_uint] + [ctypes.c_int] * 5 + [ctypes.c_uint] * 2 + [ctypes.c_void_p]
-        gl.glTexSubImage2D(view.GL_TEXTURE_2D, 0, 0, 0, ocean.PICTURE, ocean.PICTURE, 0x1908, view.GL_UNSIGNED_BYTE, data.ctypes.data)
+        replace_pixels(view, self.sea.picture(heights, forward))
         shining = np.repeat(np.repeat(ocean.block_distances(found, eye) < SHINE_REACH, ocean.CELLS // 6 * ocean.FINE, 0),
                             ocean.CELLS // 6 * ocean.FINE, 1)
         close = np.repeat(np.repeat(ocean.close_cells(found, eye, level), ocean.FINE, 0), ocean.FINE, 1)
@@ -111,7 +159,7 @@ class Drawn:
 def sea_of(view):
     """The world's sea when it is shown."""
     sea = (view.world or {}).get("sea")
-    return None if sea is None or any(name.rsplit("/", 1)[-1] == ZONE for name in view._hidden_zones) else sea
+    return None if sea is None or not zone_shown(view, ZONE) else sea
 
 
 def draw(view, near=False):
@@ -127,50 +175,27 @@ def draw(view, near=False):
     arrays, runs = (record.near or (None, ())) if near else record.shown[1:]
     if not runs:
         return
-    gl, sh, pointer = view._gl, view._shading, lambda a: a.ctypes.data_as(ctypes.c_void_p)
+    gl, sh = view._gl, view._shading
     program, u = _program(view, "jak_ocean", VERTEX, FRAGMENT, {}, UNIFORMS)
-    view._ext["glBindVertexArray"](0)
-    for target in (view.GL_ARRAY_BUFFER, view.GL_ELEMENT_ARRAY_BUFFER):
-        view._ext["glBindBuffer"](target, 0)
-    gl.glIsEnabled.restype, gl.glIsEnabled.argtypes = ctypes.c_ubyte, [ctypes.c_uint]
-    gl.glColorPointer.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.c_int, ctypes.c_void_p]
-    gl.glBlendFunc.argtypes, gl.glDepthMask.argtypes = [ctypes.c_uint, ctypes.c_uint], [ctypes.c_ubyte]
-    culled = bool(gl.glIsEnabled(view.GL_CULL_FACE))
-    gl.glPolygonMode(view.GL_FRONT_AND_BACK, view.GL_FILL)
-    gl.glDisable(view.GL_CULL_FACE)
-    sh.glUseProgram(program)
-    sh.glUniform1i(u["uTex"], 0)
-    sh.glUniform1i(u["uShineTex"], 1)
-    set_fog(view, u)
-    for unit, name in ((1, record.shine), (0, record.picture)):
-        sh.glActiveTexture(view.GL_TEXTURE0 + unit)
-        gl.glBindTexture(view.GL_TEXTURE_2D, name)
-    if near:
-        gl.glEnable(view.GL_BLEND)
-        gl.glBlendFunc(view.GL_ONE, view.GL_ONE_MINUS_SRC_ALPHA)
-        gl.glDepthMask(0)
-    states = view.GL_VERTEX_ARRAY, view.GL_TEXTURE_COORD_ARRAY, GL_COLOR_ARRAY
-    for state in states:
-        gl.glEnableClientState(state)
-    try:
+    with client_arrays(view) as (pointer, uint):
+        sh.glUseProgram(program)
+        sh.glUniform1i(u["uTex"], 0)
+        sh.glUniform1i(u["uShineTex"], 1)
+        set_fog(view, u)
+        for unit, name in ((1, record.shine), (0, record.picture)):
+            sh.glActiveTexture(view.GL_TEXTURE0 + unit)
+            gl.glBindTexture(view.GL_TEXTURE_2D, name)
+        if near:
+            gl.glEnable(view.GL_BLEND)
+            gl.glBlendFunc(view.GL_ONE, view.GL_ONE_MINUS_SRC_ALPHA)
+            gl.glDepthMask(0)
         gl.glVertexPointer(4, view.GL_FLOAT, 0, pointer(arrays[0]))
         gl.glTexCoordPointer(2, view.GL_FLOAT, 0, pointer(arrays[1]))
         gl.glColorPointer(4, view.GL_FLOAT, 0, pointer(arrays[2]))
         for tris, shine in runs:
             if len(tris):
                 sh.glUniform4f(u["uShine"], *sea.shine, 1.0 if shine else 0.0)
-                gl.glDrawElements(view.GL_TRIANGLES, tris.size, view.GL_UNSIGNED_INT, pointer(tris))
-    finally:
-        for state in states:
-            gl.glDisableClientState(state)
-        for unit in (1, 0):
-            sh.glActiveTexture(view.GL_TEXTURE0 + unit)
-            gl.glBindTexture(view.GL_TEXTURE_2D, 0)
-        gl.glDepthMask(1)
-        gl.glDisable(view.GL_BLEND)
-        if culled:
-            gl.glEnable(view.GL_CULL_FACE)
-        sh.glUseProgram(0)
+                gl.glDrawElements(view.GL_TRIANGLES, tris.size, uint, pointer(tris))
 
 
 def release(view, world):

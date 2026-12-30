@@ -698,9 +698,10 @@ class LevelViewport(ModelViewport):
         record, self._world_sky = self.__dict__.get("_world_sky"), None
         effects, self.effects = self.__dict__.get("effects"), None
         world, self.world = self.__dict__.get("world"), None
-        if (world or {}).get("sea_drawn") and self._make_current():
-            from nwo.levels.jak_ocean import release
-            release(self, world)
+        if ((world or {}).get("sea_drawn") or (world or {}).get("pools_drawn")) and self._make_current():
+            from nwo.levels import jak_ocean, jak_pools
+            jak_ocean.release(self, world)
+            jak_pools.release(self, world)
         if effects and self._make_current():
             effects.release(self)
         if record and self._make_current():
