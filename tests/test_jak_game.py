@@ -269,6 +269,20 @@ class ComposedTests(unittest.TestCase):
 
 @unittest.skipUnless(DATA_2 and zstd, 'JAK2_OPENGOAL is not set')
 class Jak2InstallTests(Temporary):
+    def test_jak_has_his_skin_and_hair(self):
+        source = jak_source.JakSource(DATA_2, self.root / 'out', cache_dir=self.root / 'cache', game='jak2')
+        self.addCleanup(source.close)
+        for name, wanted in (('jakb', {'jakbsmall-eyebrow', 'jakbsmall-face', 'jakbsmall-finger', 'jakbsmall-hair'}),
+                             ('jak-highres', {'jakb-eyebrow', 'jakb-facelft', 'jakb-facert', 'jakb-hairtrans'}),
+                             ('jak-highres-prison', {'jak-orig-arm-formorph', 'jak-orig-eyebrow-formorph', 'jak-orig-finger-formorph',
+                                                     'jakb-facelft', 'jakb-facert', 'jakb-hairtrans'}),
+                             ('darkjak-highres', {f'jakb-{part}-dark' for part in ('eyebrow', 'facelft', 'facert', 'hairtrans')})):
+            decoded, _data = hooks.decode_model(source, source.resolve(f'models/{name}')[0], f'models/{name}', True)
+            held = {m['path'].split('/')[2].split('@')[0] for m in decoded['materials'] if not m['path'].startswith('materials/untextured')}
+            self.assertFalse(wanted - held, name)
+            self.assertFalse([m for m in decoded['materials'] if m['path'].startswith('materials/untextured')], name)
+            self.assertTrue(all(entry['_c'] for entry in hooks.material_textures(source, decoded['materials'], {}).values()), name)
+
     def test_the_metal_heads_have_their_gems_and_no_holes_in_their_shine(self):
         source = jak_source.JakSource(DATA_2, self.root / 'out', cache_dir=self.root / 'cache', game='jak2')
         self.addCleanup(source.close)

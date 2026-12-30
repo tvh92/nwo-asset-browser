@@ -26,6 +26,8 @@ The preview uses the viewer's light, not the game's, and leaves out the alpha of
 - **Shine:** `merc-effect` names a picture of the surroundings for metal, glass and hair. It is looked up by the way the surface mirrors the view and added after the light, times the texture's alpha. The model's strength and colour are the game's; the colour of the sky it is multiplied by is a neutral grey here (`hooks.SKY`), as a model has no level or time of day. The strength is the one close by.
 - **Eyes:** `composed.eye` draws iris, pupil and lid as `render-eyes` does, at 128 pixels instead of 32 or 64. A model at rest plays no clip, so where they look is the viewer's choice: ahead, with open lids, with the sizes and the squint of the character's first clip that moves its eyes (`composed.ahead`). A character whose eye pictures its level does not hold keeps the stored grey ones, and the model's notes say so.
 
+- **Jak in Jak II:** the game mixes his skin and hair from a normal and a dark picture as he turns into Dark Jak, and the FR3 file names such a picture by a number below zero (`composed.SKIN`). His models have the normal one here, and `darkjak-highres` the dark one. Four other pictures of that kind are not shown, so their parts are white: the blasts of bombs, the security walls and the tracks of the fortress tank.
+
 ## Files
 
 | Path under the data folder | Contents | Module |

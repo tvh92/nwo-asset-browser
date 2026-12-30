@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 
 from nwo.games.jak import composed, draw_mode, fr3
-from nwo.games.jak.source import EYES
+from nwo.games.jak.source import COMMON, EYES
 from nwo.games.ps2 import hooks as ps2
 from nwo.games.ps2 import mesh
 
@@ -89,6 +89,23 @@ def shine_colour(source, name, number):
 
 # -- models ----------------------------------------------------------------------------------------------
 
+def _drawn(source, stem, model, slot):
+    """The texture path of a picture Jak II draws while it runs, by OpenGOAL's number of it, or None: the skull gem, or Jak's skin
+    and hair, dark on the model that is Dark Jak. They are in the model's level file or in the common one."""
+    if slot == composed.GEM_SLOT:
+        return f'textures/programmer/{composed.GEM}'
+    name = composed.SKIN.get(slot)
+    if name is None:
+        return None
+    if model.startswith(composed.DARK_MODEL):
+        name += composed.DARK
+    for file in dict.fromkeys((stem, COMMON)):
+        number = next((i for i, texture in enumerate(source.level(file).textures) if texture.name == name), None)
+        if number is not None:
+            return _names(source, file)[number]
+    return None
+
+
 def _parts(source, stem, level, model, lod, names):
     """One part for each effect of a character: its triangles by material."""
     merc = level.merc
@@ -110,8 +127,8 @@ def _parts(source, stem, level, model, lod, names):
                 pass
             elif 0 <= draw.texture < len(level.textures):
                 texture = names[draw.texture]
-            elif source.game == 'jak2' and draw.texture == -(composed.GEM_SLOT + 1):
-                texture = f'textures/programmer/{composed.GEM}'
+            elif source.game == 'jak2' and draw.texture < 0:
+                texture = _drawn(source, stem, model.name, -draw.texture - 1)
             path = material_path(texture, draw.mode, cuts(source, model.name, number, effect), shine)
             faces.setdefault(path, []).append(tris)
         if not faces:
@@ -143,7 +160,7 @@ def _names(source, stem):
 def decode_model(source, model_id, source_path, as_arrays):
     """(decoded, data): the decoded-model dict of a character, at rest, and its vertex bytes."""
     row = source.model(model_id)
-    materials, meshes, lods, envmap, eyes, missing, shapes, gem = {}, [], [], False, False, False, False, False
+    materials, meshes, lods, envmap, eyes, missing, shapes, gem, skin = {}, [], [], False, False, False, False, False, False
     for lod, stem, number in row['lods']:
         level = source.level(stem)
         model, mine = level.merc.models[number], []
@@ -151,7 +168,9 @@ def decode_model(source, model_id, source_path, as_arrays):
         for eye in {d.eye for e in model.effects for d in e.draws if d.eye != fr3.NO_EYE}:
             eyes, missing = True, missing or source.eye_path(stem, model.name, bool(eye & 1)) is None
         shapes = shapes or any(e.has_moving for e in model.effects)
-        gem = gem or source.game == 'jak2' and any(d.texture == -(composed.GEM_SLOT + 1) for e in model.effects for d in e.draws)
+        slots = {-d.texture - 1 for e in model.effects for d in e.draws if source.game == 'jak2' and d.texture < 0}
+        gem = gem or composed.GEM_SLOT in slots
+        skin = skin or model.name.startswith(('jak', 'darkjak')) and not slots.isdisjoint(composed.SKIN)
         for part in _parts(source, stem, level, model, lod, _names(source, stem)):
             for path, tris in part['faces'].items():
                 texture, _mode = _material(path)
@@ -175,6 +194,10 @@ def decode_model(source, model_id, source_path, as_arrays):
                      'The eyes are composed as in the game and look ahead; there its animations move them')
     if gem:
         notes.append('Its skull gem is still: the game slides the layers of its picture over each other')
+    if skin:
+        notes.append('Shown as Dark Jak: the game mixes his skin and hair from a normal and a dark picture'
+                     if model.name.startswith(composed.DARK_MODEL) else
+                     'Shown with his normal skin and hair: the game mixes in dark pictures when he turns into Dark Jak')
     if shapes:
         notes.append('Its blend shapes (facial and body shapes) are not applied')
     data, digest = source.bytes(model_id)

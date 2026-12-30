@@ -13,6 +13,13 @@ OPEN = (0.0, 0.0, 0.0, 1.0, 1.0, 1.0)   # an eye without a clip that moves it, a
 GEM = 'skull-gem-dest'                  # the stand-in the game draws the gem's picture over
 GEM_LAYERS = ('skull-gem-alpha-00', 'skull-gem-alpha-01', 'skull-gem-alpha-02')
 GEM_SLOT = 14                           # of OpenGOAL's animated textures: the FR3 draws name it -(14 + 1)
+# Jak's skin and hair by those numbers: pictures the game mixes from a normal and a dark one (``*darkjak-texture-anim-array*``, and
+# oracle-texture.gc and intro-texture.gc in goal_src/jak2/levels). The stored picture of the name is the normal one.
+SKIN = {0: 'jakbsmall-eyebrow', 1: 'jakbsmall-face', 2: 'jakbsmall-finger', 3: 'jakbsmall-hair',
+        4: 'jak-orig-arm-formorph', 5: 'jak-orig-eyebrow-formorph', 7: 'jak-orig-finger-formorph',
+        8: 'jakb-facelft', 9: 'jakb-facert', 10: 'jakb-hairtrans',
+        13: 'jakb-eyebrow'}             # told by its triangles, which are those of number 5 on the same head
+DARK, DARK_MODEL = '-dark', 'darkjak-highres'   # the ending of the dark pictures, and the model that turns dark in its films
 GEM_SIZE = 32
 GEM_TICKS, TICKS = 300.0, 300.0         # the length of its loop, and what the game counts in a second
 # Of each layer: its colour, and the middle of the part of its picture that shows, at the start and at the end of the loop.

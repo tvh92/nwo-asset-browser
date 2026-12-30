@@ -29,7 +29,7 @@ import numpy as np
 from nwo.common import read, sha, write
 from nwo.games.jak import anim, art, composed, fr3, goal
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 LEVELS_KEPT = 2
 GROUPS_KEPT = 4
 COMMON = 'GAME'
