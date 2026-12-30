@@ -45,7 +45,7 @@ def pool(**changes):
     """Two vertices, a metre apart, of a pool ten metres up."""
     matrix = np.eye(4)[:3]
     matrix[1, 3] = 10
-    light = goal.Light((1.0,), None, False, ambient=(0.5, 0.5, 0.5), lights=(((0.0, 1.0, 0.0), (0.5, 0.25, 0.0)),), light_alphas=(1.0,), shine=(1.0, 0.5, 194 / 255))
+    light = goal.Light((1.0,), None, False, ambient=(0.5, 0.5, 0.5), lights=(((0.0, 1.0, 0.0), (0.5, 0.25, 0.0)),), shine=(1.0, 0.5, 194 / 255))
     values = dict(name='p', style=pools.Style(pools.Waves(1.0, ((64.0, 1, 0, 1.0),)), 2.0, 10.0, 20.0), dark_eco=0.0, matrices=np.stack([matrix] * 2),
                   flat=np.array([(0.0, 0.0), (1.0, 0.0)]), offset=0.0, grid=np.array([(0, 0), (20, 0)]), up=1.0, uvs=np.zeros((2, 2)),
                   colours=np.ones((2, 4)), tris=np.zeros((0, 3), int), picture=None, decal=False, blended=True, shine=(-1 / 4096, 2.0, (128, 128, 192)),
@@ -127,7 +127,7 @@ class PoolTests(unittest.TestCase):
     def test_light_and_colour(self):
         style = pools.Style(pools.Waves(1.0, ()), 1.0, colour=(1.0, 0.5, 1.0, 0.75))
         up = np.array([(0.0, 1.0, 0.0)])
-        np.testing.assert_allclose(pool(style=style, colours=np.ones((1, 4))).lit(up, 0), [(1.0, 0.375, 0.5, 1.5)])
+        np.testing.assert_allclose(pool(style=style, colours=np.ones((1, 4))).lit(up, 0), [(1.0, 0.375, 0.5, 0.75)])
         np.testing.assert_allclose(pool(style=style, colours=np.full((1, 4), 9.0)).lit(up, 0)[0, 0], 255 / 128)
         self.assertEqual(pool(decal=True).lit(up, 0).tolist(), [[1, 1, 1, 1]])
 
@@ -143,6 +143,8 @@ class PoolTests(unittest.TestCase):
         style = pools.Style(pools.Waves(1.0, ()), 1.0, deadly_colour=(0.0, 0.0, 0.0, 0.5), deadly_light=(0.3, 0.6, 0.0, 1.0))
         times, more = pool(style=style, deadly=True).tint(0)
         self.assertEqual((times.tolist(), more.tolist()), ([0, 0, 0, 0.5], [0.3, 0.6, 0, 1]))
+        style.glow = (0.0, 0.0, 0.0, 1.0)      # adds to the alpha while it is safe, too
+        self.assertEqual(pool(style=style).tint(0)[1].tolist(), [0, 0, 0, 1])
 
     def test_a_pool_that_cannot_be_read_is_named(self):
         with tempfile.TemporaryDirectory() as folder:

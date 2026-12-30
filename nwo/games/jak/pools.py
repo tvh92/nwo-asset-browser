@@ -71,7 +71,8 @@ class Style:
     near: float = 1e6            # metres: waves grow smaller from here on ...
     far: float = 2e6             # ... and are gone here
     colour: tuple = (1.0, 1.0, 1.0, 1.0)     # what its light is multiplied with
-    deadly_colour: tuple | None = None       # the same while it is deadly, and what is added to the light then
+    glow: tuple = (0.0,) * 4                 # what is added to its light
+    deadly_colour: tuple | None = None       # both while it is deadly
     deadly_light: tuple | None = None
 
 
@@ -143,6 +144,7 @@ class Tables:
         if 'close-fade-dist' in found:
             style.near, style.far = float(found['close-fade-dist']) / METRE, float(found['far-fade-dist']) / METRE
         style.colour = found.get('safe-color-mult') or found.get('color-mult') or style.colour
+        style.glow = found.get('safe-color-emissive') or style.glow
         style.deadly_colour, style.deadly_light = found.get('deadly-color-mult'), found.get('deadly-color-emissive')
         return style
 
@@ -260,9 +262,9 @@ class Pool:
         """((r, g, b, a) its light is multiplied with, (r, g, b, a) added to it)."""
         share = self.danger(seconds) if self.style.deadly_colour else 0.0
         if not share:
-            return np.array(self.style.colour), np.zeros(4)
+            return np.array(self.style.colour), np.array(self.style.glow)
         return (np.array(self.style.colour) * (1 - share) + np.array(self.style.deadly_colour) * share,
-                np.array((0.0, 0.0, 0.0, 1.0)) * (1 - share) + np.array(self.style.deadly_light) * share)
+                np.array(self.style.glow) * (1 - share) + np.array(self.style.deadly_light) * share)
 
     def surface(self, eye, seconds):
         """(positions, normals (n, 3), colours (n, 4)) for a camera at ``eye``; the colours 1 a whole, the picture is multiplied with them."""
@@ -282,9 +284,10 @@ class Pool:
         if self.decal:
             return np.ones((len(normals), 4))
         times, more = self.tint(seconds)
-        light = np.array((*self.light.ambient, self.light.ambient_alpha)) * times + more
-        light = light + sum((np.maximum(normals @ np.array(way), 0)[:, None] * (np.array((*colour, alpha)) * times)
-                             for (way, colour), alpha in zip(self.light.lights, self.light.light_alphas)), np.zeros((len(normals), 4)))
+        # The alpha comes from the pool alone: ``vu-lights<-light-group!`` makes it 1 for the light from all sides and 0 for the others.
+        light = np.tile(np.array((*self.light.ambient, 1.0)) * times + more, (len(normals), 1))
+        for way, colour in self.light.lights:
+            light += np.maximum(normals @ np.array(way), 0)[:, None] * (np.array((*colour, 0.0)) * times)
         return np.minimum(self.colours * light, BRIGHTEST)
 
     def shine_colour(self, eye):

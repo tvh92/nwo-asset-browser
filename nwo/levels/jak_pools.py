@@ -25,7 +25,8 @@ void main() {
     vec3 back = normalize(place.xyz) * vec3(1.0, -1.0, 1.0);
     vec3 turn = normalize(mat3(gl_ModelViewMatrix) * gl_Normal) * vec3(-1.0, 1.0, -1.0) - vec3(0.0, 0.0, 1.0);
     vec3 seen = back + turn * dot(back, turn) / min(turn.z, -1e-6);
-    vShine = 0.5 - 0.5 * seen.xy;
+    // Up in the picture is up here. The sign is matched with pictures of the game: OpenGOAL's emerc.vert has the picture half a turn round.
+    vShine = 0.5 + 0.5 * seen.xy;
     gl_Position = gl_ProjectionMatrix * place;
 }
 """
