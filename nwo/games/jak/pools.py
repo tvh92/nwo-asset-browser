@@ -291,12 +291,12 @@ class Pool:
         return np.minimum(self.colours * light, BRIGHTEST)
 
     def shine_colour(self, eye):
-        """(r, g, b), 1 a whole. The game stores each in a byte, so one that is too bright starts over from black."""
+        """(r, g, b), 1 a whole. The game halves the mood's colour first (time-of-day.gc) and stores each part in a byte."""
         if self.shine is None:
             return 0.0, 0.0, 0.0
         change, start, tint = self.shine
         share = min(max(change * self.distance(eye) * METRE + start, 0.0), 1.0)
-        return tuple((int(share / WHOLE * value * 255 * part) & 255) / WHOLE for value, part in zip(self.light.shine, tint))
+        return tuple((int(share * value * part) & 255) / WHOLE for value, part in zip(self.light.shine, tint))
 
 
 def _pool(source, stem, tables, light, actor):
@@ -333,8 +333,10 @@ def _pool(source, stem, tables, light, actor):
 
 
 def _picture(texture):
-    from nwo.games.jak.source import _Picture
-    return _Picture(texture).rgba()
+    """RGBA8 with alpha 255 a whole."""
+    out = texture.pixels.copy()
+    out[..., 3] = np.minimum((out[..., 3].astype(np.int64) * 255 + 64) // 128, 255)
+    return out
 
 
 def read_pools(source, stem, light, error):

@@ -56,8 +56,7 @@ Without `goal_src` in the install a level opens with its first palette and no fo
 - The picture is texture x vertex colour x light x 2 (`merc2.vert`, `merc2.frag`).
 - A character vertex's matrix `n` is joint `n - 1`.
 - An environment-map mode leaves bits unset: its alpha-test field means nothing while the test is off.
-- The game stores the colour of a shine in bytes without a limit, so a part over 255 starts over from 0. At noon that takes the blue out of the shine on the water of Precursor Basin.
-- The picture of a pool's shine has up at its top. That is matched with pictures of the game, where rivers stay calm at a low angle; OpenGOAL's `emerc.vert` turns it half round, which makes them white.
+- A mood table's `env-color` is not what a shine gets: `time-of-day.gc` halves it, once, after the tables are read.
 - A light's stored alpha means nothing: the game sets it to 1 for the ambient light and 0 for the others, so how see-through a pool is comes from its own colour.
 - Vertices of draws in the wind are not placed; they need their instance's matrix.
 - Background strips do not all face the same way. OpenGOAL draws both sides.

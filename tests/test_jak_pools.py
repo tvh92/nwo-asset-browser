@@ -131,10 +131,10 @@ class PoolTests(unittest.TestCase):
         np.testing.assert_allclose(pool(style=style, colours=np.full((1, 4), 9.0)).lit(up, 0)[0, 0], 255 / 128)
         self.assertEqual(pool(decal=True).lit(up, 0).tolist(), [[1, 1, 1, 1]])
 
-    def test_a_shine_that_is_too_bright_starts_over(self):
+    def test_a_shine_has_half_of_the_moods_colour(self):
         near, far = np.array((0.0, 12.0, 0.0)), np.array((0.0, 16.5, 0.0))
-        np.testing.assert_allclose(pool().shine_colour(near), (255 / 128, 127 / 128, 35 / 128))   # 194 x 192 / 128 is 291
-        np.testing.assert_allclose(pool().shine_colour(far), (127 / 128, 63 / 128, 145 / 128))    # half as strong, 1.5 metres off
+        np.testing.assert_allclose(pool().shine_colour(near), (1.0, 0.5, 146 / 128))     # the last: 194 / 255 x 192, cut to a whole byte
+        np.testing.assert_allclose(pool().shine_colour(far), (0.5, 0.25, 73 / 128))      # half as strong, 1.5 metres off
         self.assertEqual(pool(shine=None).shine_colour(near), (0, 0, 0))
 
     def test_deadly_water_goes_on_and_off(self):
