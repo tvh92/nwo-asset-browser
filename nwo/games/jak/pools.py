@@ -239,6 +239,7 @@ class Pool:
     deadly: bool = False
     period: tuple | None = None  # (seconds, where in it 0 is, the share of it that it is deadly)
     light: object = field(default=None, repr=False)      # goal.Light
+    place: np.ndarray | None = None      # metres
     sparks: object = field(default=None, repr=False)     # nwo.games.jak.sparks.PoolSparks
 
     def uvs(self, _seconds):
@@ -346,7 +347,7 @@ def _pool(source, stem, tables, light, actor):
                 blended=mode.blend_enabled, shine=shine if effect.envmap else None,
                 shine_picture=picture(level.textures[effect.envmap_texture]) if effect.envmap and shine else None,
                 centre=world[:3, 3] + centre, radius=radius, level=float(world[1, 3]),
-                deadly=bool(int(lump.get('water-height', (0,) * 4)[3]) & DEADLY), period=period, light=light)
+                deadly=bool(int(lump.get('water-height', (0,) * 4)[3]) & DEADLY), period=period, light=light, place=world[:3, 3])
 
 
 def picture(texture):

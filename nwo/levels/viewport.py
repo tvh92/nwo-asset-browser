@@ -895,7 +895,7 @@ class LevelViewport(ModelViewport):
                       sphere=model_sphere(geometry))
         if geometry.get("instance_colours") is not None:
             from nwo.levels.vertex_lit import rows_texture
-            record["rows"] = rows_texture(self, geometry["instance_colours"])
+            record["rows"] = rows_texture(self, geometry["instance_colours"], geometry.get("colour_mix"))
             record["metal_sphere"], record["light_centre"] = geometry.get("metal_sphere"), geometry.get("light_centre")
         if geometry.get("keep_shape"):   # see-through triangles are sorted by the view (nwo.viewer.hig_effects)
             from nwo.viewer.hig_effects import level_shape

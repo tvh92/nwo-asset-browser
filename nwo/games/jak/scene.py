@@ -2,14 +2,14 @@
 
 ``load_level`` posts the events the PS2 loader (``nwo.games.ps2.scene``) posts. A level is drawn as "Game vertex light": texture x stored
 colour x 2 with the game's fog, which is what OpenGOAL's shaders tfrag3, etie_base, tie_wind and shrub do. The stored colour is the mix of the
-eight palettes at noon (``goal.py``).
+eight palettes at noon (``goal.py``), in the Lost Precursor City with those that change while it is shown (``live_light.py``).
 
 What a draw mode asks of OpenGL follows ``setup_opengl_from_draw_mode`` in OpenGOAL's
 game/graphics/opengl_renderer/background/background_common.cpp, the place of scenery in the wind ``render_tree_wind`` in Tie3.cpp, and
 the mix of the palettes ``interp_time_of_day_slow`` (ISC, Copyright (c) 2020-2026 OpenGOAL Team).
 
 Only the finest level of detail is posted. Collision and the coarse terrain the game shows of a level from afar start hidden
-(the viewer's "Collision/helpers"). Not drawn: the second pass with the shine (environment maps), other placed objects and particles.
+(the viewer's "Collision/helpers"). Not drawn: the second pass with the shine (environment maps) and other placed objects.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from nwo.games.jak import draw_mode, falls, fr3, goal, hooks, ocean, pools, sky
+from nwo.games.jak import draw_mode, falls, fr3, goal, hooks, live_light, ocean, parts, pools, sky
 from nwo.games.jak.draw_mode import AlphaFail, AlphaTest, Blend
 from nwo.games.jak.source import _Picture
 from nwo.games.ps2.scene import CLAMP, WRAP, geometry, groups
@@ -25,7 +25,7 @@ from nwo.viewer.vertex_tint import KEY as TINT
 
 ZONES = ('terrain', 'ties', 'shrubs', 'distant', 'collision')
 HIDDEN = ('distant', 'collision')
-SEA, POOLS = 'sea', 'pools'   # nwo.levels.jak_ocean.ZONE and jak_pools.ZONE
+SEA, POOLS, PARTS = 'sea', 'pools', 'particles'   # nwo.levels.jak_ocean.ZONE, jak_pools.ZONE and jak_sparks.ZONE
 FAR_TERRAIN = ('lowres', 'lowres-trans')
 WHOLE = 128             # the light byte that leaves a texture as it is
 ALPHA_WHOLE = 127.0     # what the alpha test's reference counts in
@@ -41,6 +41,22 @@ def palette(colours, weights):
     shares = (np.asarray(weights) * 64).astype(np.int64)
     mixed = np.tensordot(shares, colours.astype(np.int64), 1) >> 6
     return np.minimum(mixed, (255, 255, 255, WHOLE)).astype(np.uint8)
+
+
+def tinted(colours, tints):
+    """Colour bytes times a shrub's own, as shrub.vert multiplies them."""
+    out = colours.astype(np.int64)
+    out[:, :3] = np.minimum(out[:, :3] * tints * 4 * WHOLE // 255 ** 2, 255)
+    return out.astype(np.uint8)
+
+
+def mixed(palettes, weights, tints, whole):
+    """The colours of a ``live_light.Mix``."""
+    out = palette(palettes, weights)
+    some = tints.any(axis=1)
+    out[some] = tinted(out[some], tints[some])
+    out[whole, :3] = WHOLE
+    return out
 
 
 def surface(mode):
@@ -104,7 +120,7 @@ class _Loader:
         self.started, stem = time.perf_counter(), path.split('/', 1)[1]
         self.level = source.level(stem)
         self.pictures = _Pictures(source, stem, self.level)
-        self.light = self.read_light()
+        self.light, self.live = self.read_light(), None      # goal.Light, live_light.LiveLight
         self.materials, self.cache, self.models, self.points = set(), {}, 0, []
 
     def zone(self, name):
@@ -158,10 +174,44 @@ class _Loader:
             self.error(self.zone(POOLS), error)
         return []
 
-    # -- pieces: (zone, model path, positions in metres, texture coordinates, colour bytes, normals or None, {material path: triangles})
+    def read_parts(self):
+        """(the level's particles or None, its number of actors that launch some)"""
+        if not self.wanted(PARTS) or self.light.mood is None:      # without the game's source
+            return None, 0
+        try:
+            stem = self.path.split('/', 1)[1]
+            found, why, count = parts.read_parts(self.source, stem, self.light, pools.entities(self.source, self.level.name))
+            for reason, number in why.most_common():
+                self.source.log('info', message=f'{self.zone(PARTS)}: {number} of {count} actors lack something: {reason}')
+            return found, len(found.drawn) if found else 0
+        except _ERRORS as error:
+            self.error(self.zone(PARTS), error)
+        return None, 0
+
+    def read_live(self, water):
+        if self.light.mood is None:
+            return
+        try:
+            self.live = live_light.read_live(self.source.moods.folder, self.light, water)
+        except (*_ERRORS, StopIteration) as error:
+            self.error('light', f'what changes in it is not read from the install, so it stands still: {error}')
+
+    def stored(self, tree, colour, tints=None):
+        """What ``piece`` takes for the colours of vertices: bytes, or for light that changes (the tree's palettes, ``live_light.Mix`` keys)."""
+        if self.live is None:
+            out = palette(tree.colours, self.light.weights)[colour]
+            return out if tints is None else tinted(out, tints)
+        keys = np.zeros((len(colour), 5), np.int64)
+        keys[:, 0] = colour
+        if tints is not None:
+            keys[:, 1:4] = np.maximum(tints, 1)      # 0 is none
+        return tree.colours, keys
+
+    # -- pieces: (zone, model path, positions in metres, texture coordinates, colour bytes or a Mix, normals or None, {material path: triangles})
 
     def piece(self, zone, name, vertices, colours, draws):
         """``draws``: [(mode, texture number, triangles)]. The vertices of a decal are repeated with a whole colour."""
+        palettes, colours = colours if isinstance(colours, tuple) else (None, colours)
         faces, extra = {}, []
         for mode, texture, tris in draws:
             if not len(tris):
@@ -177,22 +227,24 @@ class _Loader:
         if extra:
             used = np.concatenate(extra)
             whole = colours[used].copy()
-            whole[:, :3] = WHOLE
+            whole[:, slice(3) if palettes is None else 4] = WHOLE
             columns = [None if c is None else np.concatenate([c, whole if c is colours else c[used]]) for c in columns]
+        if palettes is not None:
+            columns[2] = live_light.Mix(palettes, columns[2], mixed)
         return (zone, f'{zone}/{self.level.name}/{name}', *columns, {path: np.concatenate(rows).astype(np.int64) for path, rows in faces.items()})
 
     def terrain(self, zone):
         for number, tree in enumerate(self.level.tfrag[0]):
             if (tree.kind in FAR_TERRAIN) == (zone == 'distant'):
                 vertices = tree.vertices()
-                yield self.piece(zone, f'{tree.kind}{number}', vertices, palette(tree.colours, self.light.weights)[vertices.colour],
+                yield self.piece(zone, f'{tree.kind}{number}', vertices, self.stored(tree, vertices.colour),
                                  [(draw.mode, draw.texture, tree.triangles(draw)[0]) for draw in tree.draws])
 
     def ties(self):
         shine = fr3.TIE_CATEGORIES.index('normal-envmap-second')   # from here on: the second draws of the first ones
         for number, tree in enumerate(self.level.tie[0]):
             vertices = tree.vertices()
-            colours = palette(tree.colours, self.light.weights)[vertices.colour]
+            colours = self.stored(tree, vertices.colour)
             yield self.piece('ties', str(number), vertices, colours,
                              [(draw.mode, draw.texture, tree.triangles(draw)[0]) for draw in tree.draws[:tree.categories[shine]]])
             if tree.wind_draws:
@@ -210,15 +262,14 @@ class _Loader:
             total += len(keys)
         keys = np.concatenate(used)
         which, vertex = keys >> 32, keys & 0xFFFFFFFF
+        colours = (colours[0], colours[1][vertex]) if isinstance(colours, tuple) else colours[vertex]
         return fr3.Vertices(fr3._place(vertices.position[vertex], tree.wind_instances['matrix'], which), vertices.uv[vertex],
-                            vertices.colour[vertex]), colours[vertex], draws
+                            vertices.colour[vertex]), colours, draws
 
     def shrubs(self):
         for number, tree in enumerate(self.level.shrub):
             vertices = tree.vertices()
-            colours = palette(tree.colours, self.light.weights)[vertices.colour].astype(np.int64)
-            colours[:, :3] = np.minimum(colours[:, :3] * vertices.rgba * 4 * WHOLE // 255 ** 2, 255)
-            yield self.piece('shrubs', str(number), vertices, colours.astype(np.uint8),
+            yield self.piece('shrubs', str(number), vertices, self.stored(tree, vertices.colour, vertices.rgba),
                              [(draw.mode, draw.texture, tree.triangles(draw)) for draw in tree.draws])
 
     def collision(self):
@@ -244,6 +295,8 @@ class _Loader:
         def name(slot):
             return dict(path=slot, name=slot.split('/')[-2] if slot != COLLISION else 'collision')
         shape = geometry([dict(positions=positions, normals=normals, uvs=uvs, faces=faces)], name)
+        if isinstance(colours, live_light.Mix):
+            shape['colour_mix'], colours = colours, colours.colours(self.light.weights)[colours.index]
         shape['instance_colours'] = colours[None]
         _rows, _flips, placed = groups([np.eye(4)])
         self.out.put(('model', path, shape, zone in HIDDEN, [(self.zone(zone), placed)]))
@@ -270,15 +323,16 @@ class _Loader:
     def run(self):
         from nwo.levels.scene import core_bounds
         out, light = self.out, self.light
-        shells, sea, water = self.read_sky(), self.read_sea(), self.read_pools()
+        shells, sea, water, (motes, launchers) = self.read_sky(), self.read_sea(), self.read_pools(), self.read_parts()
+        self.read_live(water)
         # Without a sky that can be read, the fog's colour stands behind a level under the open sky.
         out.put(('world', dict(background=light.fog['colour'] if light.sky and light.fog and not shells else (0.0, 0.0, 0.0), fog=light.fog,
-                               sky=shells, sea=sea, pools=water)))
+                               sky=shells, sea=sea, pools=water, parts=motes, live_light=self.live)))
         makers = dict(terrain=lambda: self.terrain('terrain'), ties=self.ties, shrubs=self.shrubs,
                       distant=lambda: self.terrain('distant'), collision=self.collision)
         zones = [name for name in ZONES if self.wanted(name)]
-        out.put(('zones', [self.zone(name) for name in zones + [SEA] * bool(sea) + [POOLS] * bool(water)]))
-        for name, count in ((SEA, bool(sea)), (POOLS, len(water))):
+        out.put(('zones', [self.zone(name) for name in zones + [SEA] * bool(sea) + [POOLS] * bool(water) + [PARTS] * bool(launchers)]))
+        for name, count in ((SEA, bool(sea)), (POOLS, len(water)), (PARTS, launchers)):
             if count:
                 out.put(('zone', dict(zone=self.zone(name), instances=int(count), models=0, actors=0)))
         for name in zones:

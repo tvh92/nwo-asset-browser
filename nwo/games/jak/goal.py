@@ -73,6 +73,8 @@ class Light:
     shine: tuple = (0.0, 0.0, 0.0)             # the colour of environment maps, 1 a whole
     sun: tuple | None = None                   # ((x, y, z) from the camera in metres, (r, g, b), alpha), None without one
     ocean: str | None = None                   # the name of its sea's map (nwo.games.jak.ocean)
+    motes: tuple = (1.0, 1.0, 1.0)             # what the particles that take the mood's colour are multiplied with (prt-color)
+    mood: str | None = None                    # the function that sets it (nwo.games.jak.live_light)
 
 
 def _settings(form, names, found):
@@ -237,11 +239,15 @@ class Moods:
             return [(_vector(table[i].get(field)), share) for i, share in shares.items()]
         lights = tuple((direction[:3], tuple(value * share for value in colour[:3])) for (direction, share), (colour, _share)
                        in zip(rows('mood-lights-table', 'direction', palettes), rows('mood-lights-table', 'lgt-color', palettes)))
+        ambient = _blend(rows('mood-lights-table', 'amb-color', palettes))
+        motes = _blend(rows('mood-lights-table', 'prt-color', palettes))
+        if not any(motes):      # ``update-mood-prt-color``
+            motes = tuple(0.75 * value + 0.25 * more for value, more in zip(ambient, _blend(rows('mood-lights-table', 'lgt-color', palettes))))
         ocean = info.get('ocean')
         return Light(tuple(palettes.get(i, 0.0) for i in range(SNAPSHOTS)), _fog(_records(self.tables[mood['mood-fog-table']]), fogs),
                      info.get('sky') == '#t', tuple(skies.get(i, 0.0) for i in range(SNAPSHOTS)),
                      tuple(value / 255 for value in _blend([(self._below_horizon(mood['mood-fog-table'], i), share) for i, share in fogs.items()])),
-                     _blend(rows('mood-lights-table', 'amb-color', palettes)), lights,
+                     ambient, lights,
                      tuple(value / 255 for value in _blend(rows('mood-sun-table', 'env-color', skies))),
                      self._sun(info, time, _blend(rows('mood-sun-table', 'sun-color', skies))),
-                     ocean if isinstance(ocean, str) and ocean.startswith('*') else None)
+                     ocean if isinstance(ocean, str) and ocean.startswith('*') else None, motes, info['mood-func'])

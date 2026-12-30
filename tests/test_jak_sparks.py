@@ -5,7 +5,8 @@ import unittest
 
 import numpy as np
 
-from nwo.games.jak import falls, goal, pools, source, sparks
+from nwo.games.jak import falls, goal, live_light, parts, pools, source, sparks
+from nwo.levels import jak_light, jak_sparks
 
 PARTS = """
 (defpartgroup group-test :id 1 :duration (seconds 2) :flags (use-local-clock) :bounds (static-bspherem 0 0 0 8)
@@ -17,6 +18,17 @@ PARTS = """
 (defpart 3 :init-specs ((:r 200.0)))
 (defpart 4 :init-specs ((:num 1.0 6.0) (:rotvel-z (degrees -0.3) 1 (degrees 0.6)) (:timer (seconds 0.2) (seconds 0.5))))
 (defpart 5 :init-specs ((:sound (new 'static 'sound-spec))))
+(defpart 6 :init-specs ((:texture (dot effects)) (:num 1.0) (:r 128.0) (:a 128.0) (:timer (seconds 0.1)) (:flags (bit12))))
+(defpart 7 :init-specs ((:num 1.0) (:timer (seconds 1)) (:flags (aux-list))))
+(defpartgroup group-periodic :id 2 :bounds (static-bspherem 0 0 0 1)
+  :parts ((sp-item 6 :fade-after (meters 10) :period 50 :length 10) (sp-item 6 :hour-mask #b1000000000000) (sp-item 7)))
+(defpartgroup group-solid :id 3 :bounds (static-bspherem 0 0 0 0) :parts ((sp-item 2 :flags (is-3d))))
+"""
+MOOD_LIVE = """
+(defun update-mood-sunken ((arg0 mood-context) (arg1 float) (arg2 int))
+  (update-mood-palette arg0 arg1 arg2)
+  (update-mood-light arg0 2 0 0 0.875 0.25 arg1 32)
+  (update-mood-caustics arg0 4))
 """
 MOOD_TABLES = """
 (defun make-x-light-kit ((arg0 mood-context)) (let ((v1-0 (-> arg0 light-group 1)))
@@ -27,6 +39,7 @@ MOOD_TABLES = """
 (make-x-light-kit *x-mood*)
 """
 INSTALL = os.environ.get('JAK1_OPENGOAL')
+DOT = 'textures/effects/dot', 1, False, False
 
 
 class SparkTests(unittest.TestCase):
@@ -38,42 +51,121 @@ class SparkTests(unittest.TestCase):
         self.tables = sparks.Tables(self.folder, ('parts.gc',))
 
     def test_fields_are_drawn_by_lot(self):
-        drawn = self.tables.launcher(4).draw(lambda: 0.5)
-        self.assertEqual((drawn['num'], drawn['timer']), (4.0, 135))      # 60 + half of 150 ticks
-        self.assertAlmostEqual(drawn['rotvel-z'], 0.3 * 65536 / 360)      # one of two steps
-        drawn = self.tables.launcher(1).draw(lambda: 0.25)
-        self.assertEqual(drawn['scale-x'], 2 * 4096)
-        self.assertEqual(drawn['scale-y'], drawn['scale-x'])
+        particles = sparks.Particles(self.tables)
+
+        def drawn(number, lot):
+            particles.lots = type('Lots', (), {'random': staticmethod(lambda shape: np.full(shape, lot))})
+            return particles._draw(np.array([self.tables.index(number)]))
+        rows = drawn(4, 0.5)[0][0]
+        self.assertEqual((rows[sparks.DRAWN['num']], rows[sparks.AT['timer']]), (4.0, 135))      # 60 + half of 150 ticks
+        self.assertAlmostEqual(rows[sparks.AT['rotvel-z']], 0.3 * 65536 / 360)                   # one of two steps
+        rows, _has, copied = drawn(1, 0.25)
+        self.assertEqual(rows[0, sparks.AT['scale-x']], 2 * 4096)
+        self.assertEqual(copied[0, sparks.AT['scale-y']], sparks.AT['scale-x'])
         with self.assertRaises(ValueError):
-            self.tables.launcher(5)
+            self.tables.look(self.tables.index(5), False)          # a sound has no picture
 
     def test_a_particle_moves_turns_into_the_next_and_dies(self):
         particles = sparks.Particles(self.tables)
-        particles.launch(1, np.zeros(3))
+        particles.launch(1, np.zeros((1, 3)))
         self.assertEqual(particles.sprites(), {})                         # it shows from its first step on
-        particles.step()
-        row = particles.sprites()['textures/effects/dot'][0]
+        particles.step(0)
+        row = particles.sprites()[DOT][0]
         self.assertAlmostEqual(row[1], 0.25)                              # half of 0.1 metres, five times
         self.assertAlmostEqual(row[9], 112 / 128)
         self.assertAlmostEqual(row[6], 10 / 128)
-        for _step in range(3):
-            particles.step()
-        self.assertAlmostEqual(particles.sprites()['textures/effects/dot'][0][6], 200 / 128)
-        for _step in range(3):
-            particles.step()
+        for step in range(1, 4):
+            particles.step(5 * step)
+        self.assertAlmostEqual(particles.sprites()[DOT][0][6], 200 / 128)
+        for step in range(4, 7):
+            particles.step(5 * step)
         self.assertFalse(particles.live.any())
 
     def test_a_particle_launches_others_while_it_lives(self):
-        particles, burst = sparks.Particles(self.tables), sparks.Burst(*self.tables.group('group-test'), (0, 0, 0))
+        particles = sparks.Particles(self.tables)
+        particles.add(self.tables.group('group-test'), np.zeros(3))
         counts = []
-        for _step in range(12):
-            particles.step()
-            particles.spawn(burst, np.zeros(3))
+        for step in range(12):
+            particles.step(5 * step)
+            particles.spawn(np.zeros(3), 5 * step)
             counts.append(int(particles.live.sum()))
         self.assertEqual(counts[0], 1)                                    # the later item was asked before the first one woke it
         self.assertEqual(counts[1:3], [2, 3])
         self.assertEqual(counts[-1], counts[-2])                          # the first is gone, so no more
-        self.assertEqual(burst.states[1].flags, 0)
+        self.assertFalse(particles.states['active'][particles.states['number'] == 2].any())
+
+    def parts(self, name, place=(0, 0, 0), **more):
+        return parts.Parts(self.tables, {}, [(self.tables.group(name), place)], **more)
+
+    def test_a_group_of_a_level(self):
+        found = self.parts('group-periodic', tint=(0.5, 1, 1))
+        self.assertEqual(len(found.particles.states), 1)                  # one rests at noon, one is not known
+        self.assertEqual([number for number, _why in found.skipped], [0])
+        particles, counts = found.particles, []
+        for step in range(20):
+            particles.step(5 * step)
+            particles.spawn(np.zeros(3), 5 * step)
+            counts.append(int(particles.live.sum()))
+        self.assertEqual(counts[:11], [1, 2, 2, 2, 2, 2, 2, 1, 0, 0, 1])  # two steps in ten, seven steps each
+        found.reset()
+        found.particles.spawn(np.zeros(3), 0)
+        found.particles.step(0)
+        self.assertEqual(next(iter(found.particles.sprites().values()))[0][6:9].tolist(), [0.5, 0, 0])
+
+    def test_a_clock_that_stands_still(self):
+        found, near, planes = self.parts('group-periodic'), np.array((1.0, 0, 0)), np.zeros((0, 4))
+        found.advance((50, 0, 0), 0.1, planes)                            # the first picture may come before the camera is set
+        self.assertFalse(found.particles.live.any())
+        found.advance(near, 0.1, np.array(((1.0, 0, 0, -5),)))            # out of view
+        self.assertFalse(found.particles.live.any())
+        found.advance(near, 0.1, planes)
+        first = found.particles.rows[found.particles.live].copy()
+        self.assertTrue(len(first))
+        found.advance(near, 0.1, planes)
+        np.testing.assert_array_equal(found.particles.rows[found.particles.live], first)
+
+    def test_corners(self):
+        flat = np.array(((1, 2, 3, 2, 0, 4, 1, 1, 1, 1, 0.5),), float)
+        places, _sizes, _colours, uvs = jak_sparks.corners(flat, False)
+        self.assertEqual((places.shape, uvs.shape), ((6, 3), (6, 3)))
+        solid = np.array(((1, 2, 3, 2, 0, 4, 1, 1, 1, 1, 0, 0, 0),), float)
+        ways = jak_sparks.corners(solid, True)[1]
+        self.assertAlmostEqual(float(np.ptp(ways, axis=0).max()), 4)
+        self.assertAlmostEqual(float(np.ptp(ways, axis=0).min()), 0)      # flat
+
+
+class LiveLightTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for name, text in (('engine/gfx/mood/mood.gc', MOOD_LIVE), (live_light.WATER_FADE, '(defun f () (set-fade! *palette-fade-controls* 3 1.0 2.0 (-> self root trans)))')):
+            path = Path(tmp.name) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+        self.folder, self.light = Path(tmp.name), goal.Light((0.25, 0.75, 0, 0, 0, 0, 0, 0), None, False, mood='update-mood-sunken')
+
+    def test_the_weights(self):
+        def pool(x, danger, period=1.0):
+            return type('Pool', (), dict(place=np.array((x, 0, 0.0)), period=period, danger=lambda self, seconds: danger))()
+        live = live_light.read_live(self.folder, self.light, [pool(0, 0.5), pool(10, 5.0), pool(4, 1.0, None)])
+        weights = live.weights(np.zeros(3), 10 / 60)
+        self.assertEqual(weights[:2], (0.25, 0.75))
+        self.assertAlmostEqual(weights[2], 0.875 + 0.25 * np.cos(42 / 128 * 2 * np.pi))
+        self.assertEqual(weights[3:], (0.5, 0.75, 0.25, 0.0, 0.0))        # the nearest that switches; ripples in turn
+        self.assertEqual(live.weights(np.array((9.0, 0, 0)), 0)[3], live_light.BRIGHTEST)
+        self.assertIsNone(live_light.read_live(self.folder, goal.Light((1.0,), None, False, mood='update-mood-x'), []))
+
+    def test_colours_by_number(self):
+        seen = []
+
+        def mix(palettes, weights, tints, whole):
+            seen.append((tints.tolist(), whole.tolist()))
+            return palettes[0]
+        palettes = np.arange(3 * 4, dtype=np.uint8).reshape(1, 3, 4)
+        found = live_light.Mix(palettes, np.array(((2, 9, 9, 9, 0), (0, 9, 9, 9, 1), (2, 9, 9, 9, 0))), mix)
+        np.testing.assert_array_equal(found.colours((1.0,))[found.index], palettes[0][[2, 0, 2]])
+        self.assertEqual(seen, [([[9, 9, 9], [9, 9, 9]], [True, False])])
+        np.testing.assert_array_equal(jak_light.numbers(found)[0, :, 0], [1, 0, 1])
 
 
 class GroupTests(unittest.TestCase):
@@ -118,7 +210,12 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(all(pool.sparks for pool in found))
         eye = dark.centre + (5, 5, 5)
         dark.sparks.advance(dark, eye, 1.0, dark.surface(eye, 1.0)[0])
-        self.assertIn('textures/effects/hotdot', dark.sparks.particles.sprites())
+        self.assertIn('textures/effects/hotdot', {look[0] for look in dark.sparks.particles.sprites()})
+
+    def test_the_particles_of_levels(self):
+        for stem, actors, drawn in (('lavatube', 272, 271), ('sunken', 78, 77), ('jungleb', 0, 0)):
+            found, _why, count = parts.read_parts(self.source, stem, self.source.moods.light(stem), pools.entities(self.source, stem))
+            self.assertEqual((count, len(found.drawn) if found else 0), (actors, drawn))
 
 
 if __name__ == '__main__':

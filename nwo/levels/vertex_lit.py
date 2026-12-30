@@ -60,6 +60,7 @@ VERTEX = """
 #version 130
 in vec4 aInst0; in vec4 aInst1; in vec4 aInst2; in vec4 aInst3;
 uniform sampler2D uRows; uniform int uVertices;
+uniform sampler2D uPalette; uniform int uNumbers;   // above 0: the rows hold numbers of colours in here (nwo.levels.jak_light)
 uniform int uLights; uniform vec4 uLightAt[8];   // place, radius
 uniform vec4 uLightColour[8];                    // w: the share faces turned away get, negative
 uniform vec4 uLightCentre;                       // the model's middle; w: 0 each vertex by itself, 1 a tie or shrub, 2 a moby
@@ -72,7 +73,13 @@ void main() {
     if (uMoves > 0) move(int(aInst0.w + 0.5), model, normal);
     vec3 p = model.x * aInst0.xyz + model.y * aInst1.xyz + model.z * aInst2.xyz + aInst3.xyz;
     int at = int(aInst0.w + 0.5) * uVertices + gl_VertexID;
-    vColour = texelFetch(uRows, ivec2(at % 4096, at / 4096), 0) * (255.0 / 128.0);
+    vec4 row = texelFetch(uRows, ivec2(at % 4096, at / 4096), 0);
+    if (uNumbers > 0) {
+        ivec3 part = ivec3(row.rgb * 255.0 + 0.5);
+        int number = part.r + 256 * part.g + 65536 * part.b;
+        row = texelFetch(uPalette, ivec2(number % 4096, number / 4096), 0);
+    }
+    vColour = row * (255.0 / 128.0);
     if (uLights > 0) {   // the level code's point lights, over the stored light
         vec3 n = normalize(normal.x * aInst0.xyz + normal.y * aInst1.xyz + normal.z * aInst2.xyz);
         vec3 from = p, way = vec3(0.0), sum = vec3(0.0);
@@ -210,11 +217,12 @@ varying vec2 vUV; varying vec4 vColour;
 uniform sampler2D uTex; uniform int uHasTex;
 void main() { gl_FragColor = uHasTex != 0 ? texture2D(uTex, vUV) * vColour : vColour; }
 """
-UNIFORMS = ("uTex", "uRows", "uVertices", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange",
+UNIFORMS = ("uTex", "uRows", "uVertices", "uPalette", "uNumbers", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange",
             "uFogReciprocal", "uFogPlanes", "uBlend", "uCut", "uSolid", "uLights", "uSlide", "uMetal", "uMetalSphere", "uLightCentre", *level_motion.UNIFORMS,
             *(f"{name}[{i}]" for name in ("uLightAt", "uLightColour") for i in range(8)))
 SECOND_UNIFORMS = ("uSecond", "uSecondSlide", "uSecondTex", "uSecondColour", "uSecondShare")
 SECOND_UNIT = 3
+PALETTE_UNIT = 4
 GL_COLOR_ARRAY, GL_RGBA, GL_RGBA8, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_REPEAT = 0x8076, 0x1908, 0x8058, 0x2600, 0x812F, 0x2901
 GL_LESS, GL_LEQUAL = 0x0201, 0x0203
 
@@ -245,17 +253,22 @@ def _pixels(view, width, height, data):
     return name.value
 
 
-def rows_texture(view, colours):
-    """dict(texture, vertices, soft) of a model's (instances, vertices, 4) colour bytes. ``soft``: some vertex is see-through."""
+def rows_texture(view, colours, mix=None):
+    """dict(texture, vertices, soft) of a model's (instances, vertices, 4) colour bytes. ``soft``: some vertex is see-through.
+    With ``mix`` (nwo.games.jak.live_light.Mix) the texture holds the numbers of its colours."""
     import numpy as np
     count = colours.shape[0] * colours.shape[1]
     height = max(1, -(-count // ROW_WIDTH))
     data = np.zeros((height * ROW_WIDTH, 4), np.uint8)
-    data[:count] = colours.reshape(-1, 4)
+    if mix is None:
+        data[:count] = colours.reshape(-1, 4)
+    else:
+        from nwo.levels.jak_light import numbers
+        data[:count] = numbers(mix).reshape(-1, 4)
     name = _pixels(view, ROW_WIDTH, height, data.tobytes())
     if not name:
         raise ValueError(f"the driver rejects a {ROW_WIDTH} x {height} colour texture")
-    return dict(texture=name, vertices=colours.shape[1], soft=bool((colours[..., 3] < SOLID * 128).any()))
+    return dict(texture=name, vertices=colours.shape[1], soft=bool((colours[..., 3] < SOLID * 128).any()), mix=mix)
 
 
 def delete_textures(view, names):
@@ -309,7 +322,7 @@ def draw_level(view):
     if view.world.get("effects") == "hig":   # materials with their own blend modes, sorted triangles and glow
         from nwo.viewer.hig_effects import draw_level as draw
         return draw(view)
-    if view.world.get("sea") or view.world.get("pools"):
+    if any(view.world.get(part) for part in ("sea", "pools", "parts")):
         return draw_with_water(view)
     if view.effects and view.effects.split():   # the level's sea comes before its shrubs and objects
         scenery = {id(model) for path, model in view._models.items() if path.startswith(("terrain/", "ties/"))}
@@ -325,10 +338,12 @@ def draw_level(view):
 
 
 def draw_with_water(view):
-    """A level of Jak and Daxter: the flat sea, the level, its pools, and the sea's waves near the camera (nwo.levels.jak_ocean, jak_pools)."""
-    from nwo.levels import jak_ocean, jak_pools
+    """A level of Jak and Daxter: the flat sea, the level, its pools, the sea's waves near the camera, and its particles (nwo.levels.jak_ocean,
+    jak_pools, jak_sparks). Its stored light may change with the clock (jak_light)."""
+    from nwo.levels import jak_light, jak_ocean, jak_pools, jak_sparks
+    jak_light.refresh(view, view._draw_list)
     for part, paint in (("sea", jak_ocean.draw), (None, lambda view: draw_models(view, view._draw_list)), ("pools", jak_pools.draw),
-                        ("sea", lambda view: jak_ocean.draw(view, near=True))):
+                        ("sea", lambda view: jak_ocean.draw(view, near=True)), ("parts", jak_sparks.draw_parts)):
         try:
             paint(view)
         except Exception as exc:   # as in the viewport: the level stays, its water is dropped
@@ -350,6 +365,7 @@ def draw_models(view, drawn, last=True):
     sh.glUniform1i(u["uRows"], 1)
     sh.glUniform1i(u["uMotion"], level_motion.UNIT)
     sh.glUniform1i(u["uSecondTex"], SECOND_UNIT)
+    sh.glUniform1i(u["uPalette"], PALETTE_UNIT)
     set_fog(view, u)
     lights = view.effects.lights(view) if view.effects else []
     sh.glUniform1i(u["uLights"], len(lights))
@@ -406,6 +422,10 @@ def draw_models(view, drawn, last=True):
                     sh.glActiveTexture(view.GL_TEXTURE0 + 1)
                     gl.glBindTexture(view.GL_TEXTURE_2D, light["texture"])
                     sh.glUniform1i(u["uVertices"], light["vertices"])
+                    sh.glUniform1i(u["uNumbers"], 1 if light.get("palette") else 0)
+                    if light.get("palette"):
+                        sh.glActiveTexture(view.GL_TEXTURE0 + PALETTE_UNIT)
+                        gl.glBindTexture(view.GL_TEXTURE_2D, light["palette"])
                     level_motion.bind(view, u, model)
                     sh.glUniform4f(u["uLightCentre"], *model.get("light_centre") or (0.0, 0.0, 0.0, 0.0))
                 if flags.get("metal"):
@@ -414,7 +434,7 @@ def draw_models(view, drawn, last=True):
     finally:
         end_blend(view)
         gl.glDepthFunc(GL_LESS)
-        for unit in (SECOND_UNIT, level_motion.UNIT, 1, 0):
+        for unit in (PALETTE_UNIT, SECOND_UNIT, level_motion.UNIT, 1, 0):
             sh.glActiveTexture(view.GL_TEXTURE0 + unit)
             gl.glBindTexture(view.GL_TEXTURE_2D, 0)
     if last:
