@@ -14,14 +14,17 @@ The level files (FR3) are compressed with zstd, which Python 3.14 has built in. 
 
 ## What is supported
 
-- **Shown:** characters and objects at rest in the 3D view with their levels of detail, and the Textures tab with export. The shading is a labelled preview: the texture times the vertex colour (`nwo/viewer/vertex_tint.py`; a decal is the texture alone), lit by the viewer, with the texels cut out that are nearly see-through ([alpha](#values-that-are-easy-to-get-wrong)).
+- **Shown:** characters and objects at rest in the 3D view with their levels of detail, and the Textures tab with export. The shading is a labelled preview: the texture times the vertex colour (`nwo/viewer/vertex_tint.py`; a decal is the texture alone), lit by the viewer, with the shine and the eyes the game adds while it runs, and the texels cut out that are nearly see-through ([alpha](#values-that-are-easy-to-get-wrong)).
 - **Levels:** terrain, scenery and foliage in the level viewer, with the light the game stores in them at noon, its fog, its sky, its sea and its pools of water, dark eco, lava and mud ([Levels](#levels)).
 - **Jak II:** the same for its characters, objects and textures, with the skull gems of the metal heads (`composed.py`), which stand still here. Its level files are read, but the level viewer does not open them yet: their light is in other tables.
-- **Read, not shown yet:** skeletons, animation clips, blend shapes and environment-map passes.
-- **Not read yet:** placed objects other than pools and lava falls, cutscene clips, eye tracks, particles other than the sparks over pools.
+- **Read, not shown yet:** skeletons, animation clips and blend shapes.
+- **Not read yet:** placed objects other than pools and lava falls, cutscene clips, particles other than the sparks over pools.
 - **Not available yet:** model export.
 
-The preview uses the viewer's light, not the game's, and leaves out the alpha of the vertices, which differs from a whole in about 2% of the draws. The game composes eyes while it runs, so many characters have blank ones.
+The preview uses the viewer's light, not the game's, and leaves out the alpha of the vertices, which differs from a whole in about 2% of the draws (it does weaken a shine).
+
+- **Shine:** `merc-effect` names a picture of the surroundings for metal, glass and hair. It is looked up by the way the surface mirrors the view and added after the light, times the texture's alpha. The model's strength and colour are the game's; the colour of the sky it is multiplied by is a neutral grey here (`hooks.SKY`), as a model has no level or time of day. The strength is the one close by.
+- **Eyes:** `composed.eye` draws iris, pupil and lid as `render-eyes` does, at 128 pixels instead of 32 or 64. A model at rest plays no clip, so where they look is the viewer's choice: ahead, with open lids, with the sizes and the squint of the character's first clip that moves its eyes (`composed.ahead`). A character whose eye pictures its level does not hold keeps the stored grey ones, and the model's notes say so.
 
 ## Files
 
@@ -49,7 +52,7 @@ An install without the art groups still shows its models at rest.
 - **Pools:** `pools.py` reads the `water-anim` actors: water, dark eco, lava and mud. `nwo/levels/jak_pools.py` draws them after the level, in the zone `pools`. A pool's vertices lie on a grid, over which a table of 16 x 16 heights repeats; it is a sum of up to three sine waves. The heights replace the stored ones, and waves flatten between two distances from the camera that each pool sets. Pools are lit like characters, by the mood times the pool's own colour, with their shine. The electrified water of the Lost Precursor City switches on and off as in the game. The helix pool stands at the bottom, where it waits. An actor's `light-index` puts it in another of its level's groups of lights, as the bucket in Rock Village (`Moods.group`).
 - **Lava falls:** `falls.py` places the falls and flows of the Lava Tube. They loop their only clip while their picture slides, and are drawn with the pools. Village 3's two `lavaspoutdrip` actors are left out: no code in the game makes them.
 - **Sparks:** `sparks.py` runs the game's particles over dark eco and electrified water, and `nwo/levels/jak_sparks.py` draws them. It reads the `defpart` tables, but only the fields that these sparks use, and refuses others. The lots come from a seed, so bursts are of the game's kind but never the same ones.
-- **Not drawn:** the shine of environment maps on anything but sea and pools, so metal and glass look flat; other placed objects and particles, such as the smoke and embers in the Lava Tube. Scenery in the wind stands still.
+- **Not drawn in levels:** the shine of environment maps on anything but sea and pools, so metal and glass look flat; other placed objects and particles, such as the smoke and embers in the Lava Tube. Scenery in the wind stands still.
 
 Without `goal_src` in the install a level opens with its first palette and no fog, sky or sea, and says so.
 
@@ -61,7 +64,8 @@ Without `goal_src` in the install a level opens with its first palette and no fo
 - An environment-map mode leaves bits unset: its alpha-test field means nothing while the test is off.
 - The alpha test in a character's draw mode is not what cuts holes: it is on for the parts with a shine alone, and OpenGOAL's renderer does not read it. There the texture's alpha is the strength of the shine. In the other parts `merc2.frag` discards a pixel under 0.128, but in Jak II not where the part's `ignore-alpha` bit is set.
 - The effects of a `merc-ctrl` begin at byte 160 in Jak II and 112 in Jak 1. Their triangle counts agree with the FR3 file's, which proves the place.
-- A mood table's `env-color` is not what a shine gets: `time-of-day.gc` halves it, once, after the tables are read.
+- An art group names the textures of eyes by other numbers than the FR3 file. The level's `bsp-header` holds the table between them (`art.remap`); in some levels it has rows twice, and in some it is empty.
+- A mood table's `env-color` in Jak 1 is not what a shine gets: `time-of-day.gc` halves it, once, after the tables are read.
 - A light's stored alpha means nothing: the game sets it to 1 for the ambient light and 0 for the others, so how see-through a pool is comes from its own colour.
 - Vertices of draws in the wind are not placed; they need their instance's matrix.
 - Background strips do not all face the same way. OpenGOAL draws both sides.

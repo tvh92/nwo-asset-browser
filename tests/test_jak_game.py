@@ -15,7 +15,7 @@ import numpy as np
 from nwo import games
 from nwo.games import JAK1, JAK2
 from nwo.games import jak_game
-from nwo.games.jak import composed, hooks, source as jak_source
+from nwo.games.jak import art, composed, hooks, source as jak_source
 from nwo.games.jak.inspect import main as inspect_main
 from tests.test_jak_fr3 import MODE, count, level, zstd
 
@@ -147,7 +147,8 @@ class SourceTests(Temporary):
 
     def test_which_effects_cut_holes(self):
         shiny, plain = SimpleNamespace(envmap=True), SimpleNamespace(envmap=False)
-        first, second = SimpleNamespace(game='jak1'), SimpleNamespace(game='jak2', art=SimpleNamespace(solid={'foe': [True, False, False]}))
+        first, second = SimpleNamespace(game='jak1'), SimpleNamespace(game='jak2', art=SimpleNamespace(
+            effects={'foe': [art.Effect(solid, None, False) for solid in (True, False, False)]}))
         self.assertEqual([hooks.cuts(first, 'foe', 0, e) for e in (shiny, plain)], [False, True])
         self.assertEqual([hooks.cuts(second, 'foe', n, e) for n, e in ((0, plain), (1, plain), (2, shiny))], [False, True, False])
         self.assertFalse(hooks.cuts(second, 'unknown', 0, plain))     # without its art group
@@ -165,8 +166,31 @@ class SourceTests(Temporary):
     def test_the_tint_comes_before_the_light(self):
         from nwo.viewer import vertex_tint
         vertex, fragment = vertex_tint.sources()
-        self.assertIn('vVertexTint = aVertexTint.rgb * (255.0 / 128.0);', vertex)
+        self.assertIn('vVertexTint = aVertexTint * (255.0 / 128.0);', vertex)
         self.assertLess(fragment.index('c.rgb *= vVertexTint'), fragment.index(vertex_tint.BASE_COLOUR))
+
+    def test_the_shine_has_a_texture_unit_of_its_own(self):
+        import inspect
+        import re
+        from nwo.viewer import native_glsl, shading, vertex_tint
+        from nwo.viewer.viewport import ModelViewport
+        text = inspect.getsource(ModelViewport._apply_material)   # what it binds after the shine
+        bound = {int(unit) for unit in re.findall(r'GL_TEXTURE0 *\+ *(\d+)', text)}
+        bound |= {value for name, value in vars(shading).items() if name.endswith('_TEXTURE_UNIT')}
+        self.assertNotIn(vertex_tint.SHINE_TEXTURE_UNIT, bound | {16, 17, *native_glsl.TEXTURE_UNITS})
+
+    def test_a_shine_goes_through_its_material_path(self):
+        path = hooks.material_path('textures/p/metal', MODE, shine=((128, 64, 0), 'textures/env/front-1'))
+        self.assertEqual(hooks.shine_of(path), ((1.0, 0.5, 0.0), 'textures/env/front-1'))
+        self.assertEqual(hooks._material(path)[0], 'textures/p/metal')
+        for cut in (False, True):
+            self.assertIsNone(hooks.shine_of(hooks.material_path('textures/p/metal', MODE, cut=cut)))
+
+    def test_the_colour_of_a_shine(self):
+        rows = [art.Effect(False, (-1e-5, 3.0, (255, 160, 0)), False), art.Effect(False, (0.0, 0.5, (128, 128, 128)), True),
+                art.Effect(True, None, False)]
+        source = SimpleNamespace(art=SimpleNamespace(effects={'foe': rows}))
+        self.assertEqual([hooks.shine_colour(source, 'foe', n) for n in range(4)], [(191, 120, 0), (64, 64, 64), None, None])
 
     def test_textures_open_and_export(self):
         source = self.open()
@@ -221,6 +245,28 @@ class ComposedTests(unittest.TestCase):
         self.assertFalse((composed.gem(layers, 0) == composed.gem(layers, 0.4)).all())
 
 
+    def eye(self, state=composed.OPEN, right=False):
+        iris, pupil = np.full((8, 8, 4), 128, np.uint8), np.zeros((8, 8, 4), np.uint8)
+        iris[0, 0, :3], iris[1:, 1:, :3] = 250, (0, 0, 200)
+        pupil[3:5, 3:5, 3] = 128                       # a black dot, see-through around it
+        lid = np.full((8, 8, 4), 128, np.uint8)
+        lid[:, :4, :3], lid[:, 4:, :3] = (90, 0, 0), (0, 90, 0)
+        return composed.eye(iris, pupil, lid, state, right, 64)[..., :3]
+
+    def test_an_eye(self):
+        half = (0.0, 0.0, 0.0, 0.5, 0.5, 1.0)
+        picture = self.eye(half)
+        self.assertEqual([picture[y, x].tolist() for y, x in ((60, 4), (32, 32), (42, 42))], [[250] * 3, [0] * 3, [0, 0, 200]])
+        self.assertEqual(self.eye((0.25, *half[1:]))[32, 48].tolist(), [0] * 3)      # looking aside
+        shut = (0.0, 0.0, 1.0, *half[3:])
+        self.assertEqual([self.eye(shut, right)[32, 8].tolist() for right in (False, True)], [[90, 0, 0], [0, 90, 0]])
+
+    def test_eyes_at_rest_look_ahead_with_open_lids(self):
+        left, right = composed.ahead(np.array([[[0.1, 0.2, 0.6, 0.9, 0.4, 1.0], [0.3, 0.2, 0.6, 0.8, 0.4, 1.0]]]))
+        np.testing.assert_allclose(left, (-0.1, 0.2, 0, 0.9, 0.4, 1))
+        np.testing.assert_allclose(right, (0.1, 0.2, 0, 0.8, 0.4, 1))
+
+
 @unittest.skipUnless(DATA_2 and zstd, 'JAK2_OPENGOAL is not set')
 class Jak2InstallTests(Temporary):
     def test_the_metal_heads_have_their_gems_and_no_holes_in_their_shine(self):
@@ -237,6 +283,9 @@ class Jak2InstallTests(Temporary):
             self.assertFalse(cut & {'torn-hair-01', 'torn-hair-02', 'ashelin-hair'}, name)
             self.assertIs('grunt-teeth-01' in cut, name == 'grunt')
             self.assertTrue(source.rig(key).clips, name)
+            eyes = {m['path'].split('/')[3] for m in decoded['materials'] if m['path'].startswith('materials/eyes/')}
+            self.assertEqual(len(eyes), 2 if name.endswith('-highres') else 0, name)
+            self.assertTrue(any(entry.get('shine') and entry['_shine'] for entry in textures.values()), name)
 
 
 @unittest.skipUnless(DATA and zstd, 'JAK1_OPENGOAL is not set')

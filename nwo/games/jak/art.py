@@ -24,7 +24,8 @@ NO_LINK = 0xFFFFFFFF      # what the linker replaces by a symbol or type; also i
 LINK_DATA = 4             # the kind of object file that holds data only
 HEADER = 16
 EFFECTS, EFFECT = {'jak1': 112, 'jak2': 160}, 32    # of a merc-ctrl: where its effects begin, and the size of one
-IGNORE_ALPHA = 1 << 7     # the bit of an effect in Jak II whose alpha hides nothing
+OWN_TINT, IGNORE_ALPHA = 1 << 4, 1 << 7     # bits of an effect in Jak II: its shine leaves the time of day out, its alpha hides nothing
+EYES, SHADER = 96, 80      # of a merc-ctrl: where the pointer to its eyes is, and the size of a shader
 PACKED = 1                # the flag of a clip whose frames are packed
 
 
@@ -330,13 +331,50 @@ def carrier(group, model):
     return found
 
 
-def solid(group, model, game):
-    """For every effect of a model, as the FR3 file orders them, whether its ``ignore-alpha`` bit is set (``merc-effect`` in
-    goal_src/jak2/engine/gfx/foreground/merc/merc-h.gc). Jak 1 has no such bit."""
-    if game != 'jak2':
+@dataclass(frozen=True)
+class Effect:
+    """What a ``merc-effect`` says of a part of a model and its FR3 file does not."""
+    solid: bool               # its alpha hides nothing (Jak II)
+    shine: tuple | None       # (change of its strength over a game unit, strength at the camera, (r, g, b) bytes)
+    own_tint: bool            # the shine's colour is not times the mood's (Jak II)
+
+
+def effects(group, model, game):
+    """The ``Effect`` of every part of a model, in the order of its FR3 file (``merc-effect`` and ``mei-envmap-tint`` in
+    engine/gfx/merc/merc-h.gc of Jak 1 and engine/gfx/foreground/merc/merc-h.gc of Jak II)."""
+    o, found = group.object, []
+    for at in range(model.at + EFFECTS[game], model.at + EFFECTS[game] + EFFECT * o.value('I', model.at + 56), EFFECT):
+        bits, more = o.value('B', at + 17) if game == 'jak2' else 0, o.pointer(at + 28)
+        tint = o.value('B', more) if more is not None else 0
+        shine = o.values('2f3B', more + 16 * tint) if tint and o.value('B', at + 27) else None
+        found.append(Effect(bool(bits & IGNORE_ALPHA), shine and (shine[0], shine[1], shine[2:]), bool(bits & OWN_TINT)))
+    return found
+
+
+def eye_textures(group, model):
+    """The textures (page << 16 | number) of iris, pupil and lid, and in Jak II of those of the right eye, that a model names
+    (``merc-eye-ctrl``); empty without eyes. A level's ``remap`` says which of its own textures they are."""
+    o = group.object
+    at = o.pointer(model.at + EYES)
+    if at is None:
         return []
-    o, first = group.object, model.at + EFFECTS[game]
-    return [bool(o.value('B', first + EFFECT * i + 17) & IGNORE_ALPHA) for i in range(o.value('I', model.at + 56))]
+    names = [o.value('I', at + 16 + SHADER * i + 24) for i in range(o.value('b', at + 2))]
+    return [name >> 20 << 16 | name >> 8 & 0xFFF for name in names]
+
+
+def remap(data):
+    """{texture as an art group names it: the level's own}, both page << 16 | number, of a level's object file (``bsp-header``,
+    ``level-remap-texture`` in engine/level/bsp.gc)."""
+    if len(data) < HEADER or struct.unpack_from('<IIH', data)[::2] != (NO_LINK, LINK_DATA):
+        raise ValueError('not a data object file')
+    words = Block(memoryview(data)[HEADER:HEADER + struct.unpack_from('<I', data, 12)[0]])
+    at, count = words.values('2I', 52)
+    if not count:
+        return {}
+    rows = np.frombuffer(words.block(at, 8 * count), '<u4').reshape(-1, 2)
+    if (np.diff(rows[:, 0].astype(np.int64)) < 0).any():   # some rows are there twice
+        raise ValueError('the table of textures is out of order')
+    return {int(a): int(b) for a, b in (rows >> 20 << 16 | rows >> 8 & 0xFFF)}
 
 
 def fitting(group, clip):

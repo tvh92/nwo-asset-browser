@@ -8,7 +8,8 @@ Paths: ``models/<name>``, ``textures/<page>/<name>``, ``levels/<FR3 file name>``
 shares and is not a level. The index is computed once per install and kept in the game's cache folder; it holds names,
 sizes and hashes, no game data.
 
-Jak II draws the skull gems of its metal heads while it runs; the texture they stand in for is that picture here (``composed.py``).
+Jak II draws the skull gems of its metal heads while it runs; the texture they stand in for is that picture here (``composed.py``). Both games
+draw the eyes of most characters; ``eye_path`` names such a picture.
 
 The skeletons and clips are in other files, the art groups of ``decompiler_out/<game>/raw_obj`` (``art.py``). They are listed
 when first asked for, which takes under a second, and an install without them still shows its models at rest.
@@ -33,6 +34,7 @@ LEVELS_KEPT = 2
 GROUPS_KEPT = 4
 COMMON = 'GAME'
 CUSTOM = frozenset({'test-zone'})
+EYES = 'textures/eyes/'       # of the pictures of ``eye_path``, which no list of textures holds
 _PARSER_SHA = sha(b''.join((Path(__file__).resolve().parent / name).read_bytes() for name in ('source.py', 'fr3.py')))
 
 
@@ -135,13 +137,13 @@ def build_index(scans):
 
 
 class ArtLibrary:
-    """The art groups of a folder: which skeleton each model hangs on, which clips each skeleton plays, and (``solid``) whether each
-    effect of a model says that its alpha hides nothing. ``game`` says how their models are laid out."""
+    """The art groups of a folder: which skeleton each model hangs on, which clips each skeleton plays, and for each model its
+    ``art.Effect`` rows and the textures of its eyes. ``game`` says how their models are laid out."""
 
     def __init__(self, folder, game='jak1'):
         self.files = {path.name[:-len('-ag.go')]: path for path in sorted(Path(folder).glob('*-ag.go'))}
         self.errors, self._groups, self._lock = [], OrderedDict(), threading.RLock()
-        self.models, self.clips, self.solid, groups, homeless = {}, {}, {}, {}, []
+        self.models, self.clips, self.effects, self.eyes, groups, homeless = {}, {}, {}, {}, {}, []
         for stem, path in self.files.items():
             try:
                 group = art.read(path.read_bytes())
@@ -151,7 +153,8 @@ class ArtLibrary:
             groups[stem] = group
             for model in group.of(art.Model):
                 self.models[model.name] = (art.carrier(group, model), model)
-                self.solid[model.name] = art.solid(group, model, game)
+                self.effects[model.name] = art.effects(group, model, game)
+                self.eyes[model.name] = art.eye_textures(group, model)
         for stem, group in groups.items():
             for clip in group.of(art.Clip):
                 skeletons = art.fitting(groups[clip.group], clip) if clip.group in groups else []
@@ -220,6 +223,7 @@ class JakSource:
         stats = [(stem, path.stat().st_size, path.stat().st_mtime_ns) for stem, path in self.files.items()]
         self.layout_identity = sha(repr((INDEX_VERSION, _PARSER_SHA, stats)).encode())
         self.warnings, self._levels, self._lock, self._art, self._moods = [], OrderedDict(), threading.RLock(), None, None
+        self._remaps = {}
         index = self._cached_index()
         if index is None:
             index = self._build_index()
@@ -288,6 +292,8 @@ class JakSource:
             return level
 
     def picture(self, path):
+        if path.startswith(EYES):
+            return _Picture(fr3.Texture(path, '', 0, self._eye(path), False))
         keys = self.resolve(path)
         if not keys or self.entries[keys[0]]['type'] != 'texture':
             raise KeyError(path)
@@ -298,6 +304,52 @@ class JakSource:
             if len(held) == len(composed.GEM_LAYERS):
                 texture = replace(texture, pixels=composed.gem([held[name] for name in composed.GEM_LAYERS]))
         return _Picture(texture)
+
+    # -- eyes ----------------------------------------------------------------------------------------
+
+    def _remap(self, stem):
+        """The level's own number of each texture that an art group names; empty for what all levels share."""
+        with self._lock:
+            if stem not in self._remaps:
+                folder, found = self.data_path / f'decompiler_out/{self.game}/raw_obj', {}
+                path = next((path for path in (folder / f'{stem}-vis.go', folder / f'{stem}.go') if path.is_file()), None)
+                if path is not None:
+                    try:
+                        found = art.remap(path.read_bytes())
+                    except (OSError, ValueError) as error:
+                        self.log('warning', message=f'{path.name}: its table of textures is not read: {error}')
+                self._remaps[stem] = found
+            return self._remaps[stem]
+
+    def eye_path(self, stem, name, right):
+        """The path of a composed eye of the character ``name`` in the level file ``stem``; None when its pictures are missing."""
+        return f'{EYES}{stem}/{name}-{"right" if right else "left"}' if self._eye_parts(stem, name, right) else None
+
+    def _eye_parts(self, stem, name, right):
+        """[iris, pupil, lid] pixels, or None."""
+        numbers = self.art.eyes.get(name, [])
+        numbers = numbers[3:6] if right and len(numbers) == 6 else numbers[:3]
+        table, parts = self._remap(stem), []
+        for number in numbers:
+            wanted = table.get(number, number)
+            parts.append(next((texture.pixels for level in dict.fromkeys((stem, COMMON)) for texture in self.level(level).textures
+                               if texture.id == wanted), None))
+        return parts if len(parts) == 3 and all(part is not None for part in parts) else None
+
+    def _eye(self, path):
+        stem, name = path[len(EYES):].split('/')
+        name, _mark, side = name.rpartition('-')
+        parts = self._eye_parts(stem, name, side == 'right')
+        if parts is None:
+            raise KeyError(path)
+        skeleton, _model = self.art.models[name]
+        for file, clip in self.art.clips.get(skeleton.name, []) if skeleton else []:
+            if clip.eyes_at is not None:
+                state = composed.ahead(anim.eyes(self.art.group(file), clip))
+                break
+        else:
+            state = (composed.OPEN, composed.OPEN)
+        return composed.eye(*parts, state[side == 'right'], side == 'right')
 
     def model(self, key):
         entry = self.entries.get(key)

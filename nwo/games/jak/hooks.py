@@ -8,30 +8,44 @@ from __future__ import annotations
 import numpy as np
 
 from nwo.games.jak import composed, draw_mode, fr3
+from nwo.games.jak.source import EYES
 from nwo.games.ps2 import hooks as ps2
 from nwo.games.ps2 import mesh
 
 CODEC = 'opengoal-fr3'
 RULE_KIND = 'jak preview'
 LIMITATION = ('Jak preview: the texture times each vertex\'s own colour, as in the game (a decal is the texture alone), lit by '
-              'the viewer. The game\'s lights and environment maps are not drawn, blended surfaces are drawn solid, and the '
-              'alpha of the vertices is not used. Texels that are nearly see-through are cut out, except on surfaces with a '
+              'the viewer. A shine is added after the light, in the colour the model gives it under a neutral sky. The '
+              'game\'s lights are not drawn, blended surfaces are drawn solid, and the alpha of the vertices only '
+              'weakens a shine. Texels that are nearly see-through are cut out, except on surfaces with a '
               'shine, where the alpha is its strength.')
 
 # The archive surface is the one the PS2 games' texture code reads.
-load_texture, texture_header, texture_paths = ps2.load_texture, ps2.texture_header, ps2.texture_paths
+load_texture, texture_paths = ps2.load_texture, ps2.texture_paths
 export_textures = ps2.export_textures
+
+
+def texture_header(source, path):
+    if path.startswith(EYES):
+        size = composed.EYE_SIZE
+        return dict(format=29, width=size, height=size, sd_width=size, sd_height=size, hd_width=0, hd_height=0, mips=1, srgb=True,
+                    cubemap=False, array_size=1, location='composed')
+    return ps2.texture_header(source, path)
 
 
 # -- materials -------------------------------------------------------------------------------------------
 # A material is a texture drawn in one mode: ``materials/<page>/<name>/<mode>``, the mode in hexadecimal, with ``-cut`` behind it
-# where the alpha of the texture cuts holes.
+# where the alpha of the texture cuts holes, or ``+<colour>+<page>+<name>`` of its shine: rrggbb, 80 a whole, and the picture.
 CUT = '-cut'
+SKY = 96             # of 128: the mood's colour for a shine, a neutral choice: what Jak II sets indoors (update-mood-interior in
+                     # mood.gc); Jak 1's moods give 0 to 128 for each part, once time-of-day.gc has halved them
 CUT_BELOW = 0.128    # merc2.frag discards a pixel under this alpha, 1 a whole
 
 
-def material_path(texture, mode, cut=False):
-    return f'materials/{texture.split("/", 1)[1] if texture else "untextured"}/{mode:08x}{CUT if cut else ""}'
+def material_path(texture, mode, cut=False, shine=None):
+    """``shine``: ((r, g, b) bytes, texture path)."""
+    more = '+{:02x}{:02x}{:02x}+'.format(*shine[0]) + shine[1].split('/', 1)[1].replace('/', '+') if shine else CUT if cut else ''
+    return f'materials/{texture.split("/", 1)[1] if texture else "untextured"}/{mode:08x}{more}'
 
 
 def _material(path):
@@ -39,7 +53,15 @@ def _material(path):
     if not path or not path.startswith('materials/'):
         raise KeyError(path)
     tail, mode = path[len('materials/'):].rsplit('/', 1)
-    return None if tail == 'untextured' else f'textures/{tail}', draw_mode.decode(int(mode.removesuffix(CUT), 16))
+    return None if tail == 'untextured' else f'textures/{tail}', draw_mode.decode(int(mode[:8], 16))
+
+
+def shine_of(path):
+    """((r, g, b), 1 a whole, texture path) of a material's shine, or None."""
+    parts = path.rsplit('/', 1)[-1].split('+')
+    if len(parts) != 4:
+        return None
+    return tuple(value / 128 for value in bytes.fromhex(parts[1])), f'textures/{parts[2]}/{parts[3]}'
 
 
 def cuts(source, name, number, effect):
@@ -50,17 +72,29 @@ def cuts(source, name, number, effect):
         return False
     if source.game == 'jak1':
         return True
-    solid = source.art.solid.get(name, ())
-    return number < len(solid) and not solid[number]
+    effects = source.art.effects.get(name, ())
+    return number < len(effects) and not effects[number].solid
+
+
+def shine_colour(source, name, number):
+    """The bytes of an effect's shine close by, or None: its strength, times its colour, times the sky's unless it says not to
+    (foreground.gc, bones.gc)."""
+    effects = source.art.effects.get(name, ())
+    if number >= len(effects) or effects[number].shine is None:
+        return None
+    _change, strength, tint = effects[number].shine
+    sky = 1.0 if effects[number].own_tint else SKY / 128
+    return tuple(int(min(max(strength, 0.0), 1.0) * sky * part) for part in tint)
 
 
 # -- models ----------------------------------------------------------------------------------------------
 
-def _parts(source, level, model, lod, names):
+def _parts(source, stem, level, model, lod, names):
     """One part for each effect of a character: its triangles by material."""
     merc = level.merc
     for number, effect in enumerate(model.effects):
-        faces = {}
+        faces, colour = {}, shine_colour(source, model.name, number) if effect.envmap else None
+        shine = (colour, names[effect.envmap_texture]) if colour and any(colour) and effect.envmap_texture < len(names) else None
         for draw in effect.draws:
             tris = merc.triangles(draw)
             if len(tris):
@@ -70,11 +104,15 @@ def _parts(source, level, model, lod, names):
             if not len(tris):
                 continue
             texture = None
-            if 0 <= draw.texture < len(level.textures):
+            if draw.eye != fr3.NO_EYE:
+                texture = source.eye_path(stem, model.name, bool(draw.eye & 1))
+            if texture:
+                pass
+            elif 0 <= draw.texture < len(level.textures):
                 texture = names[draw.texture]
             elif source.game == 'jak2' and draw.texture == -(composed.GEM_SLOT + 1):
                 texture = f'textures/programmer/{composed.GEM}'
-            path = material_path(texture, draw.mode, cuts(source, model.name, number, effect))
+            path = material_path(texture, draw.mode, cuts(source, model.name, number, effect), shine)
             faces.setdefault(path, []).append(tris)
         if not faces:
             continue
@@ -105,20 +143,21 @@ def _names(source, stem):
 def decode_model(source, model_id, source_path, as_arrays):
     """(decoded, data): the decoded-model dict of a character, at rest, and its vertex bytes."""
     row = source.model(model_id)
-    materials, meshes, lods, envmap, eyes, shapes, gem = {}, [], [], False, False, False, False
+    materials, meshes, lods, envmap, eyes, missing, shapes, gem = {}, [], [], False, False, False, False, False
     for lod, stem, number in row['lods']:
         level = source.level(stem)
         model, mine = level.merc.models[number], []
         envmap = envmap or any(e.envmap for e in model.effects)
-        eyes = eyes or any(d.eye != fr3.NO_EYE for e in model.effects for d in e.draws)
+        for eye in {d.eye for e in model.effects for d in e.draws if d.eye != fr3.NO_EYE}:
+            eyes, missing = True, missing or source.eye_path(stem, model.name, bool(eye & 1)) is None
         shapes = shapes or any(e.has_moving for e in model.effects)
         gem = gem or source.game == 'jak2' and any(d.texture == -(composed.GEM_SLOT + 1) for e in model.effects for d in e.draws)
-        for part in _parts(source, level, model, lod, _names(source, stem)):
+        for part in _parts(source, stem, level, model, lod, _names(source, stem)):
             for path, tris in part['faces'].items():
                 texture, _mode = _material(path)
                 name = texture.rsplit('/', 1)[-1] if texture else 'untextured'
                 if any(m['name'] == name and m['path'] != path for m in materials.values()):
-                    name = f'{name}_{path.rsplit("/", 1)[-1]}'
+                    name = f'{name}_{path.rsplit("/", 1)[-1].replace("+", "_")}'
                 material = materials.get(path) or materials.setdefault(path, dict(path=path, name=name, index=len(materials)))
                 mine.append(len(meshes))
                 meshes.append(mesh.mesh_dict(len(meshes), part, path, tris, material, as_arrays, 0))
@@ -130,9 +169,10 @@ def decode_model(source, model_id, source_path, as_arrays):
         raise ValueError(f'{source_path} has no drawn triangles')
     notes = ['At rest: its skeleton and animations are read but not shown yet']
     if envmap:
-        notes.append('Its environment map (the shine) is not drawn')
+        notes.append('Its shine has the colour of the model under a neutral sky; the game\'s follows the level and the time of day')
     if eyes:
-        notes.append('The game composes the eyes while it runs; the stored eye texture is drawn')
+        notes.append('The game composes the eyes while it runs; the stored eye texture is drawn' if missing else
+                     'The eyes are composed as in the game and look ahead; there its animations move them')
     if gem:
         notes.append('Its skull gem is still: the game slides the layers of its picture over each other')
     if shapes:
@@ -185,6 +225,12 @@ def material_textures(source, materials, cache, translations=None, hd=False):
             if material['path'].endswith(CUT) and entry['_c'] is not None:
                 entry['alpha_cut'] = CUT_BELOW
             entry['vertex_tint'] = mode is None or not mode.decal
+            entry['unlit'] = not entry['vertex_tint']
+            shine = shine_of(material['path'])
+            if shine:
+                entry['_shine'] = ps2._cached(source, cache, shine[1])
+                if entry['_shine'] is not None:
+                    entry['shine'] = (*shine[0], 0.5 / entry['_shine']['width'])
         if translations is not None and material.get('path'):
             translations[material['path']] = None
         result[material['index']] = entry
@@ -198,10 +244,12 @@ def model_texture_list(source, materials):
             path = _material(material.get('path'))[0]
         except (KeyError, ValueError):
             continue
-        if path:
-            row = rows.setdefault(path, dict(path=path, suffix='_c', materials=[], via_graph=False))
-            if material['name'] not in row['materials']:
-                row['materials'].append(material['name'])
+        shine = shine_of(material['path'])
+        for path, suffix in ((path, '_c'), (shine and shine[1], '_shine')):
+            if path:
+                row = rows.setdefault(path, dict(path=path, suffix=suffix, materials=[], via_graph=False))
+                if material['name'] not in row['materials']:
+                    row['materials'].append(material['name'])
     return list(rows.values())
 
 

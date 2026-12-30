@@ -257,6 +257,22 @@ class ArtTests(unittest.TestCase):
             anim.track(other, other.elements[2])
 
 
+class RemapTests(unittest.TestCase):
+    def data(self, rows, at=64):
+        words = bytearray(64) + b''.join(struct.pack('<2I', *row) for row in rows)
+        struct.pack_into('<2I', words, 52, at, len(rows))
+        return struct.pack('<IIHHI', art.NO_LINK, 0, art.LINK_DATA, 0, len(words)) + words
+
+    def test_the_levels_own_textures(self):
+        rows = [(3 << 20 | 1 << 8, 9 << 20 | 7 << 8), (3 << 20 | 2 << 8, 9 << 20 | 8 << 8)]
+        found = {3 << 16 | 1: 9 << 16 | 7, 3 << 16 | 2: 9 << 16 | 8}
+        self.assertEqual(art.remap(self.data(rows)), found)
+        self.assertEqual(art.remap(self.data([rows[0], *rows])), found)      # some levels have rows twice
+        self.assertEqual(art.remap(self.data([], art.NO_LINK)), {})          # and some have no table
+        with self.assertRaisesRegex(ValueError, 'out of order'):
+            art.remap(self.data(rows[::-1]))
+
+
 class FittingTests(unittest.TestCase):
     def names(self, group):
         return {clip.name: [s.name for s in art.fitting(group, clip)] for clip in group.of(art.Clip)}
