@@ -66,6 +66,10 @@ Classes 1 and 2 (Up Your Arsenal also 5952 and 5953) hold sequences but no skele
 
 The games are Z-up with a moby's front along +X. The reader turns (x, y, z) into (y, z, x).
 
+## Normals in exports
+
+The packets store a vertex again wherever a strip, a joint set or a texture seam ends, often with another normal. Under Blender's lights that draws creases over round shapes, such as Ratchet & Clank's blimp (class 795). Exports to every format therefore give vertices at one place one normal where the faces that meet there bend less than 44 degrees (`nwo/export/merge_normals.py`); sharper edges keep theirs. Parts of one surface are smoothed over a texture seam; the metal layer, bangles and lower details are each kept apart. Positions, UVs, weights and vertex counts do not change, and `export.json` notes how many normals did. This is a choice of this browser, not game data: the Options... checkbox *Merge normals* (`ExportOptions.merge_normals`, on by default) turns it off, and the 3D view and the level viewer always use the stored normals.
+
 ## Levels
 
 The Level type lists the disc's levels and loads one as a scene (`scene.py`, `world.py`; drawn by `nwo/levels/vertex_lit.py`). Its layers are the zones of the zone list:

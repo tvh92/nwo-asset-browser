@@ -43,6 +43,7 @@ import numpy as np
 
 from nwo.common import run_captured
 from nwo.export import blend_index
+from nwo.export.merge_normals import LIMIT, merge_parts
 from nwo.viewer.animation import NotPlayable
 
 FORMATS = {   # key: (label, file suffix, needs Blender)
@@ -80,6 +81,7 @@ class ExportOptions:
     layer_bases: bool = False        # additive layers over their first partner clip (layer_partners; Rift Apart)
     vertex_animation: bool = False   # bake vertex-program motion over shader time as morph-target frames (Rift Apart)
     effects: bool = True             # the meshes of the model's visual effects: glows, thrusters (Rift Apart)
+    merge_normals: bool = True       # one normal for vertices that share a place on a round surface (PS2, export.merge_normals)
     scene: bool = False              # the .blend as a render-ready scene: review lighting, HDRI, camera, Render Region
     atmosphere: str = ''             # with scene: a Rift Apart atmosphere asset lights it instead (games.rcra.atmosphere)
     key_elevation: float = 0.0       # with atmosphere: the key light's elevation in degrees (0: the atmosphere's own)
@@ -95,8 +97,9 @@ class ExportOptions:
                 d.pop(name)
         if d['skeleton']:   # the default is left out, so keys of exports that predate the option still match
             d.pop('skeleton')
-        if d['effects']:
-            d.pop('effects')
+        for name in ('effects', 'merge_normals'):
+            if d[name]:
+                d.pop(name)
         d['setup'] = json.loads(json.dumps(d['setup']))   # as export.json reads back
         if not self.setup:
             d.pop('setup')
@@ -1151,6 +1154,11 @@ class ModelExporter:
             parts.append(dict(name=f"{stem}_mesh{mesh['index']:02d}", material=material,
                               arrays=mesh_arrays(mesh, joint_count, colours=decoded.get('game') == 'rcra'),
                               mesh_index=mesh['index']))
+        if options.merge_normals and game.has('merge_normals'):
+            changed = merge_parts(parts, [mesh.get('part') for mesh in meshes])
+            if changed:
+                notes.append(f'{changed} vertices share the normal of another at the same place, where the faces bend less than '
+                             f'{LIMIT:g} degrees: the game stores them apart, which draws creases on round surfaces.')
         share_vertex_light(parts)
         baked = []
         if options.vertex_animation and decoded.get('vertex_motion') is not None:

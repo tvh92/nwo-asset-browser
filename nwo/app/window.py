@@ -115,6 +115,9 @@ HELP = {
                           "only. Only applies with Include animations and Skeleton on."),
     "visual_effects": ("Also export the still frame of the effects the model starts by itself (glows, thrusters, holograms), as "
                        "the 3D view draws them. They can be much larger than the model; untick this for the model alone."),
+    "merge_normals": ("The PS2 games store a vertex more than once, often with different normals, which draws creases over round "
+                      "shapes in Blender. On, vertices at one place share a normal where the surface bends gently; sharp edges stay. "
+                      "Off, the normals are the game's own. The 3D view always shows the game's own.\n\nPS2 games only."),
     "vertex_animation": ("Some materials move their vertices over time with their own vertex program: crowds and other "
                          "vertex-animation textures, flags, wind sway, rotating parts. On, 4 seconds of that motion "
                          "are baked at 15 frames a second: one morph target (shape key) per frame and an animation "
@@ -317,6 +320,7 @@ class AssetBrowserApp:
         self.export_faces_var = remember_var(tk.BooleanVar(value=False), "export.face_performances")
         self.export_layers_var = remember_var(tk.BooleanVar(value=False), "export.layer_bases")
         self.export_vertex_var = remember_var(tk.BooleanVar(value=False), "export.vertex_animation")
+        self.export_normals_var = remember_var(tk.BooleanVar(value=True), "export.merge_normals")
         self.export_effects_var = remember_var(tk.BooleanVar(value=True), "export.visual_effects")
         self.export_skeleton_var = remember_var(tk.BooleanVar(value=True), "export.skeleton")
         self.export_attachments_var = remember_var(tk.BooleanVar(value=True), "export.attachments")
@@ -684,6 +688,9 @@ class AssetBrowserApp:
         self.effects_check = ttk.Checkbutton(include, text="Visual effects (glows, thrusters, holograms)", variable=self.export_effects_var)
         self.effects_check.grid(row=13, column=0, columnspan=3, sticky="w", pady=(6, 2))
         self._gate("visual_effects", HELP["visual_effects"], self.effects_check, None)
+        self.normals_check = ttk.Checkbutton(include, text="Merge normals (smooth round surfaces, keep sharp edges)", variable=self.export_normals_var)
+        self.normals_check.grid(row=14, column=0, columnspan=3, sticky="w", pady=(6, 2))
+        self._gate("merge_normals", HELP["merge_normals"], self.normals_check, None)
         picker = ttk.Frame(include)
         picker.grid(row=8, column=0, columnspan=3, sticky="w", padx=(22, 0))
         self.picker_check = ttk.Checkbutton(picker, text="Animation picker: ask which clips to export when a model has more than",
@@ -768,7 +775,8 @@ class AssetBrowserApp:
 
         for variable in (*self.export_format_vars.values(), self.export_textures_var, self.export_dds_var,
                          self.export_animations_var, self.export_cutscenes_var, self.export_root_motion_var, self.export_faces_var,
-                         self.export_layers_var, self.export_vertex_var, self.export_effects_var, self.export_skeleton_var, self.export_attachments_var,
+                         self.export_layers_var, self.export_vertex_var, self.export_effects_var, self.export_normals_var,
+                         self.export_skeleton_var, self.export_attachments_var,
                          self.export_lod_var, self.blend_scene_var, self.backend_var, self.group_blend_var, self.picker_var):
             variable.trace_add("write", lambda *_args: self._options_changed())
         self._options_changed()
@@ -929,6 +937,7 @@ class AssetBrowserApp:
         self.faces_check.configure(state="normal" if animated and self._game_has("face_performances") else "disabled")
         self.layers_check.configure(state="normal" if animated and self._game_has("layer_partners") else "disabled")
         self.effects_check.configure(state="normal" if pipeline and not research_blend and self._game_has("visual_effects") else "disabled")
+        self.normals_check.configure(state="normal" if pipeline and not research_blend and self._game_has("merge_normals") else "disabled")
         self.vertex_check.configure(state="normal" if pipeline and not research_blend and self._game_has("vertex_animation") else "disabled")
         # Looks are exported by the portable export only, and the LOD All already holds every look's meshes.
         self.look_picker_check.configure(state="normal" if pipeline and not research_blend
@@ -988,7 +997,7 @@ class AssetBrowserApp:
                              root_motion=animations and self._game_has("root_motion") and self.export_root_motion_var.get(),
                              performances=animations and self._game_has("face_performances") and self.export_faces_var.get(),
                              layer_bases=animations and self._game_has("layer_partners") and self.export_layers_var.get(),
-                             effects=self.export_effects_var.get(),
+                             effects=self.export_effects_var.get(), merge_normals=self.export_normals_var.get(),
                              vertex_animation=self._game_has("vertex_animation") and self.export_vertex_var.get())
 
     def _path_row(self, parent, row: int, label: str, variable, command, tooltip: str) -> None:
