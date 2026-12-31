@@ -487,6 +487,9 @@ class World:
 
     def mobys(self):
         placed = mobys(self.gameplay, self.game)
+        if self.game == 'rac2':
+            from nwo.games.ps2 import later     # which needs this module first
+            return later.recoloured(placed, self.level)
         return recoloured(placed, self.level.number) if self.game == 'rac1' else placed
 
     def sky(self):

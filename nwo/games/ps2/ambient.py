@@ -418,6 +418,7 @@ def _flight(spline, speed, roll, pitch, smooth, bank, keep, yaw_offset, steady):
 
 class Room:
     """What the rules read of a level."""
+    paths = PATHS
 
     def __init__(self, level):
         self.level, self.number, self.gameplay = level, level.number, level.gameplay()
@@ -454,7 +455,7 @@ class Room:
 
     def path(self, index):
         """The (n, 4) points of a path of the gameplay file; the fourth number is the path's own."""
-        start = struct.unpack_from('<i', self.gameplay, PATHS)[0]
+        start = struct.unpack_from('<i', self.gameplay, self.paths)[0]
         count, data = struct.unpack_from('<2i', self.gameplay, start)
         if not 0 <= index < count:
             raise ValueError(f'the level has no path {index}')
@@ -543,7 +544,7 @@ def sized(scale):
     return lambda room, o: put(o, scale=scale)
 
 
-CRATES = (500, 501, 502, 505, 511)
+CRATES = (500, 501, 502, 505, 511, 512)   # the last in Going Commando only
 DROP = 3.5             # the furthest fall in the running levels is 3.1; what is higher stands on another object
 
 
@@ -1512,9 +1513,11 @@ def grounded(o, collision):
 
 
 def later(level):
-    """``movements`` of a level of Going Commando: of the few classes that are read so far."""
-    found, collision = {}, None
-    for o in liquids.later_objects(level):
+    """``movements`` of a level of Going Commando: what ``later`` has of it, and the classes below."""
+    from nwo.games.ps2 import later as more     # which needs this module first
+    found, notes, room = *more.movements(level), more.Room(level)
+    collision, known = None, room.starts.known
+    for o in room.objects:
         number = o['number']
         if number == LAMP:
             found[o['index']] = spins(o, LAMP_TURN * TICK, 1)
@@ -1523,9 +1526,11 @@ def later(level):
         elif number == CRYSTAL:
             collision = collision or effects.Collision(level.block(struct.unpack_from('<i', level.index, 0x14)[0]))
             found[o['index']] = grounded(o, collision)
-        elif number in SCALES:
-            found[o['index']] = Still(o['position'], o['rotation'], SCALES[number])
-    return found
+        elif number in SCALES and not known:
+            found[o['index']] = Still(o['position'], o['rotation'], o['scale'] * SCALES[number])
+        elif number in CRATES and o['index'] not in room.starts.places and (stands := crate(room, o)) is not None:
+            found[o['index']] = stands
+    return found, notes
 
 
 def movements(level):
@@ -1535,7 +1540,7 @@ def movements(level):
 
     def make():
         if level.game == 'rac2':
-            return later(level), []
+            return later(level)
         room = Room(level)
         for o in room.objects:
             room.movement(o['index'])

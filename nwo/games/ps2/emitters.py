@@ -11,7 +11,7 @@ import types
 
 import numpy as np
 
-from nwo.games.ps2 import ambient, anim, effects, kinds, liquids, moby, moby_motion, particles, spawned
+from nwo.games.ps2 import ambient, anim, effects, kinds, later, liquids, moby, moby_motion, particles, spawned
 from nwo.games.ps2.effects import TICK
 
 RED, YELLOW, BLUE = (0xCF0000FF, 0x000000CF), (0x6000FFFF, 0x00000080), (0xEFFF7F4F, 0x00FF0000)    # the first and the last colour of a jet
@@ -135,7 +135,7 @@ def troopers(level):
     zones, known = {}, kinds.load(level.game)
     for o in liquids.later_objects(level):
         if o['number'] == LEGS:
-            zones.setdefault(kinds.zone(known.get(LEGS, kinds.MOBYS), o['mission']), []).append(dict(o, scale=ambient.SCALES[LEGS]))
+            zones.setdefault(later.zone(level, o, known), []).append(dict(o, scale=ambient.SCALES[LEGS]))
     return sorted(zones.items())
 
 
@@ -281,7 +281,7 @@ def made(level, liquid=None):
     known, groups = kinds.load(level.game), {}
     for o in liquids.later_objects(level):
         if o['number'] in GIVERS and not waits(o):
-            groups.setdefault((o['number'], kinds.zone(known.get(o['number'], kinds.MOBYS), o['mission'])), []).append(o)
+            groups.setdefault((o['number'], later.zone(level, o, known)), []).append(o)
     for zone, things in troopers(level):
         if walking := [o for o in things if struct.unpack_from('<i', o['settings'], PATH)[0] >= 0 and not o['settings'][WAITS]]:
             groups[LEGS, zone] = walking

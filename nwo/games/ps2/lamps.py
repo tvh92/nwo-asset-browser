@@ -11,7 +11,7 @@ import types
 
 import numpy as np
 
-from nwo.games.ps2 import ambient, kinds, liquids, moby, particles, spawned, weather, world
+from nwo.games.ps2 import ambient, kinds, later, liquids, moby, particles, spawned, weather, world
 
 HALO, ONE = 89, 1                 # the kind of particle, and which of its pictures
 PULSE = 0.0349066                 # radians a tick
@@ -96,7 +96,7 @@ def sweepers(level):
     for thing in liquids.later_objects(level):
         if thing['number'] == SWEEPER:
             thing['scale'] = ambient.SCALES[SWEEPER]
-            zones.setdefault(kinds.zone(known.get(SWEEPER, kinds.MOBYS), thing['mission']), []).append(thing)
+            zones.setdefault(later.zone(level, thing, known), []).append(thing)
     if not zones:
         return []
     reader, texture = types.SimpleNamespace(level=level), liquids.particle_textures(level, HALO, 2)[ONE]

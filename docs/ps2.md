@@ -115,7 +115,7 @@ Each instance has its own phase, from the memory address of its matrix. The orde
 
 Not shown:
 
-- What level code changes on the objects a level places: colours, and any animation past the one they start in. Positions and visibility follow the code in Ratchet & Clank only ([below](#objects-that-move-by-themselves)). Every mission's mobys are in the list at once.
+- What level code changes on the objects a level places: colours, and any animation past the one they start in. Positions and visibility follow the code in Ratchet & Clank ([below](#objects-that-move-by-themselves)) and Going Commando ([below](#going-commandos-placed-objects)) only. Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
 - Particles, point lights, created objects and most water of Going Commando, and all of these of Up Your Arsenal and Deadlocked. Going Commando's open seas ([below](#going-commandos-open-seas)), weather ([below](#going-commandos-weather)) and some lamps ([below](#going-commandos-lamps)) are shown.
 - The star sprites of one Going Commando level (2) and of some Deadlocked levels.
@@ -182,7 +182,7 @@ The places were compared with all 19 levels running in the emulator, at their st
 - That the rings of Eudora's floating platforms turn about their own upright axis is inferred. Three of that level's bolt cranks spin in the emulator, for which its code gives no reason, so they stand still here.
 - Some classes set a colour of their own when a level starts, which the light then goes over instead of the stored one: Versa-targets (758, 803) and a few more (`world.RECOLOURED`). Colours that change later are not followed.
 - The swinging Versa-targets (803), which turn to Ratchet, stand as placed. So do Orxon's gates, which open by what the player has done, and one of Drek's fleet's doors.
-- Everything of the later games stands where it is placed.
+- Going Commando has [rules of its own](#going-commandos-placed-objects). Everything of Up Your Arsenal and Deadlocked stands where it is placed.
 
 ### Enemies and characters
 
@@ -213,6 +213,7 @@ A character that plays one sequence shares it with its class. One that changes g
 | class without code | The level program's class table gives the class no update function, so sequence 0 simply repeats. Read from the disc, all four games |
 | its code's start | Ratchet & Clank only: Lombyte's C of the class never changes the animation (`KEEPS`), or its first state sets this sequence (`STARTS`) |
 | assumed | Sequence 0, because nothing readable says otherwise. This is most classes, and all with code in the later three games |
+| as the running level has it; held, as the running level has it | Going Commando only: the sequence its running level plays, or stands in ([below](#going-commandos-placed-objects)) |
 | held | Also assumed, but the sequence does not run back into its start, like a door that opens. The moby stands in its first key |
 
 The held rule is this browser's own: the step from the last key to the first must turn a joint by over 30 degrees, or move one by over half a model unit, and be over 2.5 times the largest step between two keys. Classes the first two notes cover are never held.
@@ -382,6 +383,24 @@ The height map belongs to the first part of a level that is loaded in parts, so 
 
 All four were compared with the running game in the emulator, for the same camera: pictures, sizes, colours, blending and the space they fill are the same, and the numbers of drops, splashes, rings and flakes agree but for what is random. Level 19 ran for 68 ticks only, level 7's flakes were compared once as many fall as will, and a moving camera was not compared. The game makes fewer drops while its frames take long, which is left out.
 
+### Going Commando's placed objects
+
+`later.py` does for Going Commando what `hidden.py`, `ambient.py` and `walkers.py` do for Ratchet & Clank. It has two sources:
+
+- **`data/rac2.starts`**, measured: every placed object of the 27 levels ran its code in the emulator, wherever it stands. For each level the file lists the rows of its own table of objects that the game hides, that stand elsewhere, that have another size or colour, and the sequence each class plays or holds. It belongs to the USA disc (v2.00). A level whose table differs, as on the PAL review disc, gets none of it and shows every object as placed; only the movements below still apply.
+- **`RULES`**, movements: ships, swimmers and birds that follow a path, the convoys and trains of levels 17 and 18, wheels, lifts, belts, taxis that bob, and what turns on the spot. Paths, speeds, heights and times come from the level's data where the objects have them there. The swings and turns are fitted to the running objects, to about a thousandth of a unit.
+
+What the game hides is in the zone `hidden_at_start`, with the [same rule](#hidden-at-the-start) as in Ratchet & Clank: out of reach is not hidden. Groups that show only while Ratchet is in some box, and parts of a level that load later, are in their usual zones.
+
+What differs from the game, or is left out:
+
+- Enemies and animals that roam at random stand where they set out and play their sequence. About 30 classes do, such as the Gadgetron Hounds, Mutant Test-Squirrels and Grulches.
+- The fliers of level 25, which chase each other, stand where they start.
+- The floating things of level 17 (2223, 2225) bob, but do not rise out of the way of the convoys.
+- Swingshot Nodes (803) turn to the game's camera and stand as placed here. Crates get a random quarter turn, as in the game, but not the same one.
+- Random starts and speeds are within the measured range, but the same every time a level is opened. Two ships of a group keep an even distance.
+- The ships' trails are not shown.
+
 ### Going Commando's lamps
 
 The game makes a lamp's halo as a particle that lasts one tick. `lamps.py` draws those of two classes the same way, without a running level; they are under `particles` too. Class 3325 (levels 4, 6, 7, 12 and 13) pulses between red and yellow and shows from the front only, brightest straight on. Class 4337 (level 16) has a large red halo. Their number, places, sizes and brightness equal those of the running game in the levels' starts. Class 3358 (levels 0 and 14) turns 3 degrees a tick. The game makes two halos for each, but takes their brightness from a direction it never sets, which comes out as nought in the running levels, so nothing is drawn. The Megacorp Sweeper Bot (class 4083, level 3) carries a light that pulses between two greens.
@@ -413,7 +432,7 @@ The game makes a lamp's halo as a particle that lasts one tick. `lamps.py` draws
 python -m nwo.games.ps2.inspect --game <disc image> --output-root <folder> --summary --verify
 ```
 
-This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_sky.py`, `tests/test_ps2_live.py`, `tests/test_ps2_effects.py`, `tests/test_ps2_glows.py` and `tests/test_ps2_particles.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
+This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_sky.py`, `tests/test_ps2_live.py`, `tests/test_ps2_effects.py`, `tests/test_ps2_later.py`, `tests/test_ps2_glows.py` and `tests/test_ps2_particles.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
 
 ## Credits
 

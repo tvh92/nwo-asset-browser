@@ -476,10 +476,10 @@ class OpenSeaDiscTests(unittest.TestCase):
             halos.update({(entry.number, one.number): len(one.places) for one in lamps.made(own) if isinstance(one, lamps.Lamps)})
             given.update({(entry.number, *emitter.number): len(emitter.places) for one in emitters.made(own) for emitter in one.emitters})
             if entry.number == 3:
-                self.assertEqual([len(one.spots.matrices) for one in lamps.sweepers(own)], [87])
+                self.assertEqual(sum(len(one.spots.matrices) for one in lamps.sweepers(own)), 87)      # some hidden at the start
             if entry.number == 14:
                 turning = [what for what in ambient.movements(own)[0].values() if isinstance(what, ambient.Moves) and what.seconds < 3]
-                self.assertEqual(len(turning), 39)                             # the lamps, two seconds a turn
+                self.assertEqual(len(turning), 40)                             # 39 lamps, two seconds a turn, and one of class 4908
                 self.vats(own)
             if entry.number == 9:
                 self.troopers(own)
@@ -493,10 +493,10 @@ class OpenSeaDiscTests(unittest.TestCase):
         self.assertEqual({n: type(one).__name__ for n, one in falling.items()}, {1: 'Rain', 7: 'Flurry', 15: 'Rain', 19: 'Snow'})
         self.assertEqual(len(falling[7].s['boxes']), 4)
         self.assertEqual(halos, {(4, 3325): 4, (6, 3325): 32, (7, 3325): 28, (12, 3325): 7, (13, 3325): 29, (16, 4337): 64})
-        for key, count in {(3, 4092, 'characters_missions'): 5, (3, 2198, 'mobys'): 4, (9, 803, 'mobys'): 4, (9, 3260, 'characters_missions'): 3,
+        for key, count in {(3, 4092, 'characters_missions'): 5, (3, 2198, 'mobys'): 4, (9, 803, 'mobys'): 4, (9, 3260): 3,
                            (9, 3343, 'characters_missions'): 4,
                            (19, 4551, 'mobys_mission_12'): 68, (20, 1134, 'crates'): 2}.items():
-            self.assertEqual(given[key], count)
+            self.assertEqual(sum(places for found, places in given.items() if found[:len(key)] == key), count)
         rain, eye = falling[1], np.array([288.17, 402.72, 118.99])             # where the level starts
         rain.step(120, eye, np.array([0.54, 0.84, -0.07]))
         self.assertGreater(len(rain.rings['life']), 100)                       # its swamp
@@ -511,7 +511,7 @@ class OpenSeaDiscTests(unittest.TestCase):
 
     def troopers(self, own):
         torsos = emitters.torsos(own)
-        self.assertEqual([(one.zone, len(one.matrices)) for one in torsos], [('characters_missions', 43)])
+        self.assertEqual((torsos[0].zone, sum(len(one.matrices) for one in torsos)), ('characters_missions', 43))
         legs = emitters.troopers(own)[0][1]
         off = np.linalg.norm(torsos[0].at(0.0, None)[0][:, 3] - [o['position'] for o in legs], axis=1)
         np.testing.assert_allclose(off, 1.566, atol=0.01)                      # as in the running game

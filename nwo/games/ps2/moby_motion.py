@@ -28,6 +28,7 @@ STILL = 1e-4           # a clip that moves no joint by more is a pose
 JUMP, TURN, MOVE = 2.5, 30.0, 0.5   # see ``closes``: times the largest step, degrees, model units
 GAME, CODE, ASSUMED, HELD = 'class without code', "its code's start", 'assumed', 'held: it does not run back into its start'
 TURNED = 'assumed, and turned by its code'
+RUNS, STANDS = 'as the running level has it', 'held, as the running level has it'
 KEEPS = {'rac1': frozenset((
     35, 38, 90, 99, 233, 326, 336, 417, 447, 466, 480, 485, 488, 490, 493, 494, 495, 712, 726, 750, 758, 774, 795, 816, 835, 851, 890,
     903, 924, 998, 1012, 1110, 1172, 1190, 1259, 1283, 1377, 1410, 1455, 1474))}
@@ -159,9 +160,10 @@ def _product(a, b):
                      aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz], -1)
 
 
-def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True, turns=(), others=()):
+def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True, turns=(), others=(), idle=None):
     """The ``Pose`` of a class. ``sequence``: (data, offset, slot) of one kept outside the class (Ratchet's). ``moving``
-    False: only its first key. ``turns``: what ``turning`` adds. ``others``: more slots, which some of its instances play."""
+    False: only its first key. ``turns``: what ``turning`` adds. ``others``: more slots, which some of its instances play. ``idle``: (slot,
+    whether it runs), as a running level had it."""
     from nwo.games.ps2 import hooks
     out, skeleton = Pose(parts), moby.skeleton(blob, game)
     out.sphere = sphere(blob, moby.SPHERE, moby.header(blob)['scale'])
@@ -170,6 +172,8 @@ def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True, 
         return out
     if offsets:
         out.slot, out.whose = choice(game, number, sorted(offsets), code)
+        if idle and idle[0] in offsets:
+            out.slot, out.whose = idle[0], RUNS if idle[1] else STANDS
         data, at = blob, offsets[out.slot]
     else:
         (data, at, out.slot), out.whose = sequence, ASSUMED
@@ -180,7 +184,7 @@ def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True, 
     if rig['helpers']:
         parts = [hooks._onto_scale_joints(part, rig['helpers']) for part in parts]
     fps, q, t, s = anim.pose(keys, rig)
-    if not moving:
+    if not moving or out.whose == STANDS:
         q, t, s = q[:1], t[:1], s[:1]
     if turns:
         if not moving or out.whose == ASSUMED and not closes(keys, skeleton['scale'] / moby.UNITS):

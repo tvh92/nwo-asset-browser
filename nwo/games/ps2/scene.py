@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import (ambient, effects, emitters, fog_zones, glows, hidden, hooks, kinds, lamps, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
+from nwo.games.ps2 import (ambient, effects, emitters, fog_zones, glows, hidden, hooks, kinds, lamps, later, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
                            scenery, spawned, static, world, walkers, weather)
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
@@ -368,7 +368,7 @@ class _Loader:
         level, hero = self.source.level(self.number), None
         if number == 0:
             hero = next(((level.block(at), 0, slot) for slot, at in level.hero_sequences()), None)
-        return dict(number=number, code=codes is None or number in codes, sequence=hero,
+        return dict(number=number, code=codes is None or number in codes, sequence=hero, idle=later.starts(level).idles.get(number),
                     turns=ambient.TURNS.get(number, ()) if ambient.supported(level) else ())
 
     def mobys(self, placed, names):
@@ -436,7 +436,10 @@ class _Loader:
         """The rows of the placed objects that the game hides until something happens."""
         if self.hidden is None:
             level = self.source.level(self.number)
-            self.hidden = hidden.placed(ambient.Room(level)) if ambient.supported(level) else frozenset()
+            if self.game == 'rac2':
+                self.hidden = later.starts(level).hidden
+            else:
+                self.hidden = hidden.placed(ambient.Room(level)) if ambient.supported(level) else frozenset()
         return self.hidden
 
     def movements(self):
