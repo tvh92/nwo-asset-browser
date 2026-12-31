@@ -135,21 +135,10 @@ class Walks(Playing, Moves):
     """A movement that also says what its object plays."""
 
 
-class Aims(Walks):
-    """One whose code turns two joints on top of what it plays, the second hanging on the first, so that the second's front looks at a point:
-    the first about Z, the second about Y. ``aims``: times -> (n, 3) the points; ``joints``: the two, numbered as in the skeleton."""
-    aims, joints = None, ()
-
-    def angles(self, times, places):
-        """(n, 2) radians about Z and Y. ``places``: of the two joints on the object, in the games' axes."""
-        positions, rotations, scales = self.place(times)
-        turn = world.euler_columns(np.zeros_like(positions), rotations, np.ones(len(positions)))[:, :3, :3]
-        ahead = np.einsum('nij,nj->ni', turn, self.aims(times) - positions) / np.reshape(scales, (-1, 1))
-        yaw = np.arctan2(*(ahead - places[0])[:, 1::-1].T)
-        arm = places[1] - places[0]
-        lamp = places[0] + np.stack([arm[0] * np.cos(yaw) - arm[1] * np.sin(yaw), arm[0] * np.sin(yaw) + arm[1] * np.cos(yaw), 0 * yaw + arm[2]], -1)
-        ahead = ahead - lamp
-        return np.stack([yaw, -np.arctan2(ahead[:, 2], np.hypot(ahead[:, 0], ahead[:, 1]))], -1)
+class Turns(Walks):
+    """One whose code turns joints on top of the one pose it plays. ``joints``: numbered as in the skeleton, each hanging on the one before
+    it; ``axes``: what each turns about, in the games' axes; ``angles``: (times, their places) -> (n, joints) radians."""
+    joints, axes = (), ()
 
     def act(self, motion, instance, look):
         frames = self.frames(look)
@@ -162,13 +151,38 @@ class Aims(Walks):
         out = np.repeat(look.others[slot][0][:1], count, 0)
         back = np.argsort(moby.AXES)                        # from the viewer's axes to the games'
         angles = self.angles(self.seconds * np.arange(count) / count, look.places[list(self.joints)][:, back])
-        yaw, pitch = (_about(axis, angle)[:, moby.AXES][:, :, moby.AXES] for axis, angle in zip((2, 1), angles.T))
-        for joint, turn in zip(self.joints[::-1], (pitch, yaw)):      # the outer one last, as it carries the other
+        for joint, axis, turned in reversed(list(zip(self.joints, self.axes, angles.T))):      # the outer one last, as it carries the other
+            turn = _about(axis, turned)[:, moby.AXES][:, :, moby.AXES]
             middle = look.places[joint]
             hangs = [i for i, own in enumerate(look.used) if joint in _down_to(look.parents, own)]
             out[:, hangs] = np.einsum('nij,nkjl->nkil', turn, out[:, hangs])
             out[:, hangs, :, 3:] += (middle - turn @ middle)[:, None, :, None]
         return out
+
+
+class Nods(Turns):
+    """One of whose joints nods about Y. ``nods``: times -> (n,) radians."""
+    axes, nods = (1,), None
+
+    def angles(self, times, _places):
+        return self.nods(times)[:, None]
+
+
+class Aims(Turns):
+    """One with a joint on another that turn so that the second's front looks at a point: the first about Z, the second about Y.
+    ``aims``: times -> (n, 3) the points."""
+    axes, aims = (2, 1), None
+
+    def angles(self, times, places):
+        """(n, 2) radians about Z and Y. ``places``: of the two joints on the object, in the games' axes."""
+        positions, rotations, scales = self.place(times)
+        turn = world.euler_columns(np.zeros_like(positions), rotations, np.ones(len(positions)))[:, :3, :3]
+        ahead = np.einsum('nij,nj->ni', turn, self.aims(times) - positions) / np.reshape(scales, (-1, 1))
+        yaw = np.arctan2(*(ahead - places[0])[:, 1::-1].T)
+        arm = places[1] - places[0]
+        lamp = places[0] + np.stack([arm[0] * np.cos(yaw) - arm[1] * np.sin(yaw), arm[0] * np.sin(yaw) + arm[1] * np.cos(yaw), 0 * yaw + arm[2]], -1)
+        ahead = ahead - lamp
+        return np.stack([yaw, -np.arctan2(ahead[:, 2], np.hypot(ahead[:, 0], ahead[:, 1]))], -1)
 
 
 def _about(axis, angles):

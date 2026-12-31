@@ -116,7 +116,7 @@ class DiscTests(unittest.TestCase):
         self.assertTrue(np.isfinite(rows).all() and shown.any())
 
     def test_every_level_gives_its_glows(self):
-        for number, owners in ((6, {501, spawned.GADGEBOT}), (14, {501, 8}), (17, None)):
+        for number, owners in ((6, {501, spawned.GADGEBOT}), (14, {501, 8, nearby.PLASMABOT}), (17, None)):
             with self.subTest(level=number):
                 own = level(number)
                 (made,), pictures, notes = glows.made(own)
@@ -128,7 +128,7 @@ class DiscTests(unittest.TestCase):
                 self.assertEqual({run[0] for run in frame['runs']} - set(pictures), set())
                 self.assertTrue(glows.drawn(own))
                 found = [owner for part in made.parts for owner in part.owners]
-                self.assertTrue(set(found) <= {501, 44, spawned.GADGEBOT} if owners is None else set(found) == owners, found)
+                self.assertTrue(set(found) <= {501, 44, spawned.GADGEBOT, nearby.ROBOMUTT} if owners is None else set(found) == owners, found)
 
     def test_rilgars_ships_glow_and_trail_once_they_move(self):
         own = level(5)
@@ -338,6 +338,31 @@ class DiscTests(unittest.TestCase):
         for place in ((204.703, 164.917, 130.448), (205.96, 184.293, 130.448)):     # both ends, as the running level has them
             self.assertLess(min(np.linalg.norm(rails[:, 3] - place, axis=1)), 0.01)
             self.assertLess(min(np.linalg.norm(plates[:, 3] - place, axis=1)), 0.01)
+
+
+class RobotTests(unittest.TestCase):
+    """The lights of robots: draw_plasmabot_effect_quads, draw_veldin_robot_effect_quad and draw_three_moby_effect_quads."""
+
+    def setUp(self):
+        if not os.environ.get('RAC1_ISO'):
+            self.skipTest('RAC1_ISO is not set')
+
+    def test_each_has_its_lights(self):
+        for number, make, function, lights in ((0, nearby.electroids, 0x2E1C78, 1), (15, nearby.plasmabots, 0x296710, 6), (17, nearby.robomutts, 0x2F0448, 3)):
+            with self.subTest(level=number):
+                r = glows.Reader(level(number), lambda n: n)
+                numbers = {0: 1440, 15: 28, 17: 1382}
+                row = next(i for i, thing in enumerate(r.placed) if thing['number'] == numbers[number])
+                r.only = lambda i: i == row
+                part, = make(r)[function]
+                part.clock = 2.0
+                batches = list(part.batches(np.array(r.placed[row]['position']) + (6, 0, 2), None))
+                self.assertEqual(sum(len(batch[0]) for batch in batches), 6 * lights)
+                self.assertLess(max(np.abs(batch[0] - part.points.where(120)[0][0]).max() for batch in batches), 4)
+
+    def test_a_plasmabot_has_its_eyes_beside_each_other(self):
+        points = nearby.robots(level(15), 28, None, (2, 2), [(0.4, 0.1, 0.125), (0.4, -0.1, 0.125)])[1]()
+        self.assertAlmostEqual(float(np.linalg.norm(np.diff(points(0.0)[0], axis=0))), 0.2, places=4)
 
 
 class ViewerTests(unittest.TestCase):

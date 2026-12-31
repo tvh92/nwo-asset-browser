@@ -10,7 +10,7 @@ import unittest
 
 import numpy as np
 
-from nwo.games.ps2 import ambient, disc, hidden, level, moby, moby_motion, spawned, walkers
+from nwo.games.ps2 import ambient, disc, glows, hidden, level, moby, moby_motion, spawned, walkers
 from nwo.levels.level_motion import Motion
 from tests.test_ps2_ambient import SQUARE, Room, placed
 
@@ -265,6 +265,25 @@ class DiscTests(unittest.TestCase):
             wanted = one.aims(times) - at
             wanted, ways = (v / np.linalg.norm(v, axis=1, keepdims=True) for v in (wanted, ways))
             self.assertGreater((ways * wanted).sum(axis=1).min(), 0.9999)
+
+    def test_a_swinging_lamp_turns_with_its_beam(self):
+        for number in (5, 7):
+            with self.subTest(level=number):
+                source, found = level.Level(self.disc, number), self.found(number, 823)
+                blob = source.block(next(row[1] for row in source.classes('moby') if row[0] == 823))
+                look = moby_motion.pose([part for part in moby.parts(blob, 'rac1')[0] if part['role'] == 'body'], blob, 'rac1', 823, others=[0])
+                shade, = found[0].joints
+                self.assertEqual(shade, spawned.point_joint(blob, 0))
+                part, = next(iter(glows.searchlights(glows.Reader(source, lambda n: n)).values()))
+                part.clock = 7.0
+                beams = [batch[0] for batch in part.batches(np.zeros(3), None)]
+                for one, beam in zip(found, beams, strict=True):
+                    frames = one.frames(look)
+                    at = (one.start + part.clock) % one.seconds
+                    up = frames[round(at / one.seconds * len(frames)) % len(frames), look.used.tolist().index(shade), :, moby.AXES.index(2)]
+                    up = up[np.argsort(moby.AXES)] @ one.sample(np.array([at]))[0, :3, :3]
+                    way = beam[len(beam) // 2 - 6:len(beam) // 2].mean(axis=0) - beam[:6].mean(axis=0)     # the last quad of the first beam
+                    self.assertGreater(way @ up / np.linalg.norm(way) / np.linalg.norm(up), 0.995)
 
     def test_nothing_that_waits_is_moved(self):
         source = level.Level(self.disc, 15)

@@ -121,9 +121,10 @@ class Joints:
 
 class Moving:
     """Where points of placed objects of one class are as ``ambient.movements`` has the objects move and ``walkers.Playing`` says what
-    they play; one that says nothing plays its first sequence. ``rows``: which of the level's objects, ``things``: these themselves."""
+    they play; one that says nothing plays its first sequence. ``rows``: which of the level's objects, ``things``: these themselves;
+    ``offsets``: how far from each point along its joint's own axes, in the games' order."""
 
-    def __init__(self, level, number, rows, points, things=None):
+    def __init__(self, level, number, rows, points, things=None, offsets=None):
         from nwo.games.ps2 import ambient
         blob = level.block(next(row[1] for row in level.classes('moby') if row[0] == number))
         self.found = ambient.movements(level)[0]
@@ -133,6 +134,7 @@ class Moving:
         self.rows, self.where = rows, ambient.Where(things, self.found)
         self.blob, self.game, self.skeleton = blob, level.game, moby.skeleton(blob, level.game)
         self.joints, self.offsets, self.kept = [point_joint(blob, point) for point in points], dict(anim.sequence_offsets(blob)), {}
+        self.beside = np.zeros((len(points), 3)) if offsets is None else np.array(offsets, np.float64)[:, moby.AXES]
 
     def frames(self, slot):
         """((F, P, 3) places in the model, the ticks of all) of a sequence."""
@@ -140,7 +142,8 @@ class Moving:
             keys = anim.read(self.blob, self.offsets[slot], len(self.skeleton['joints']), self.game, self.skeleton['inherits'])
             rig = anim.rig(self.skeleton, anim.own_joints(keys, self.skeleton['joints']))
             _fps, q, t, s = anim.pose(keys, rig)
-            places = anim.worlds(q, t, s, [j['parent'] for j in rig['joints']])[:, self.joints][..., :3, 3]
+            worlds = anim.worlds(q, t, s, [j['parent'] for j in rig['joints']])[:, self.joints]
+            places = worlds[..., :3, 3] + np.einsum('fpij,pj->fpi', worlds[..., :3, :3], self.beside)
             self.kept[slot] = places[:, :, np.argsort(moby.AXES)], max(keys.ticks, 1.0)
         return self.kept[slot]
 
@@ -164,10 +167,11 @@ class Moving:
             return now if before < 0 else held(before) * (1 - share) + now * share
         return held(min(first + int(tick % (last - first)), len(plays) - 1))
 
-    def __call__(self, clock):
-        """(n, P, 3)."""
+    def __call__(self, clock, on=None):
+        """(n, P, 3). ``on``: the numbers of those asked for, all without it."""
         places, axes = self.where(clock * 60)
-        return np.stack([self.played(self.found.get(i), clock) for i in self.rows]) @ axes + places[:, None]
+        on = np.arange(len(self.rows)) if on is None else on
+        return np.stack([self.played(self.found.get(self.rows[k]), clock) for k in on]) @ axes[on] + places[on, None]
 
 
 # -- groups --------------------------------------------------------------------------------------------------

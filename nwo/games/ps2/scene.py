@@ -128,7 +128,7 @@ def metal_mask(parts):
 
 
 # The colours that classes' code gives what glows, the middle of each pulse: shared/enemies/sentrybot.c, l14/mobys/mine.c.
-GLOWS = {44: (50, 180, 20), 643: (0xCF, 0x30, 0x30)}
+GLOWS = {44: (50, 180, 20), 1382: (50, 180, 20), 643: (0xCF, 0x30, 0x30)}
 
 
 def glowing(parts, number=None):

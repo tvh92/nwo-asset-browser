@@ -10,7 +10,7 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import effects, glows, particles, spawned
+from nwo.games.ps2 import effects, glows, liquids, particles, spawned
 from nwo.games.ps2.glows import ADDED, BLENDED, SPRITE_UVS, TICK, UP, columns, quads, rgba, sprites, unit
 from nwo.games.ps2.level import own_ships
 
@@ -570,9 +570,7 @@ class Antennas(glows.Part):
             self.points = spawned.Moving(self.level, 44, self.rows, (4, 5, 6))
         places = self.points(self.clock).reshape(-1, 3)
         places = places[np.isfinite(places).all(1)]
-        pulse = math.sin(self.clock / TICK % self.PULSE / self.PULSE * 2 * math.pi - math.pi)
-        colour = np.array([50 + 20 * pulse, 180 + 70 * pulse, 20 + 10 * pulse, 0x30], np.uint8)
-        yield glows.sprites(places, eye, self.SIZE, colour, self.texture, self.AHEAD)
+        yield glows.sprites(places, eye, self.SIZE, pulsing(self.clock), self.texture, self.AHEAD)
 
 
 # draw_sentrybot_effect_quads of the levels with Sentry-bots.
@@ -584,4 +582,85 @@ def antennas(r):
     return {ANTENNAS[r.number]: [Antennas(r.level, rows, r.picture(0xB))]} if rows and r.number in ANTENNAS else {}
 
 
-MAKERS = (antennas, orbs, flashers, gates, fences, links, chain, rings, arcs, glass, swept, scanners)
+class Halos(glows.Part):
+    """Glows at points of robots, as they move. ``spots``: (size, how much nearer to the camera, what gives its colour at a time) for each
+    point of ``points``, a ``spawned.Moving`` that ``make`` gives; ``below``: how far under them they are; ``ground``: (size, how much
+    nearer at the most, how far from the camera at the least, colour) of a flat one at the robots' feet, or None."""
+
+    def __init__(self, number, make, spots, texture, below=0.0, ground=None):
+        self.owners, self.make, self.points = (number,), make, None
+        self.spots, self.texture, self.below, self.ground = spots, texture, np.array((0, 0, below)), ground
+
+    def batches(self, eye, _forward):
+        if self.points is None:
+            self.points = self.make()
+        found = self.points(self.clock) - self.below
+        there = np.isfinite(found).all((1, 2))
+        for k, (size, nearer, colour) in enumerate(self.spots):
+            yield sprites(found[there, k], eye, size, colour(self.clock), self.texture, nearer)
+        if self.ground and there.any():
+            size, most, least, colour = self.ground
+            feet = self.points.where(self.clock / TICK)[0][there] + (0, 0, 0.01)
+            towards = eye - feet
+            feet = feet + unit(towards) * np.clip(np.linalg.norm(towards, axis=1) - least, 0, most)[:, None]
+            flat = np.array([(-1, 1, 0), (-1, -1, 0), (1, 1, 0), (1, -1, 0)]) * size
+            yield quads(feet[:, None] + flat, SPRITE_UVS, colour, self.texture, ADDED, (0, 0), effects.NO_DEPTH)
+
+
+def robots(level, number, only, points, offsets=None):
+    """(the rows of a class's shown objects, what makes their ``spawned.Moving``)"""
+    rows = [i for i, thing in enumerate(liquids.objects(level.gameplay())) if thing['number'] == number and (only is None or only(i))]
+    return rows, lambda: spawned.Moving(level, number, rows, points, offsets=offsets)
+
+
+# l00/mobys/veldin_robot_enemy.c, the Electroid: the class, the point its ball of light is at, and how far below that.
+ELECTROID = 1440, 1, 0.333
+
+
+def electroids(r):
+    """draw_veldin_robot_effect_quad; the sparks in it are ``particles.Sparkling``."""
+    number, point, below = ELECTROID
+    rows, make = robots(r.level, number, r.only, (point,)) if r.number == 0 else ((), None)
+    return {0x2E1C78: [Halos(number, make, [(0.2, 0.0, steady(0x80FFFFFF))], r.picture(0xB), below)]} if rows else {}
+
+
+def steady(word):
+    colour = rgba(word)
+    return lambda _clock: colour
+
+
+# shared/enemies/plasmabot.c: the class, and per level draw_plasmabot_effect_quads, draw_plasmabot_glow_quad and where their numbers are.
+PLASMABOT, PLASMABOTS = 28, {14: (0x2B2928, 0x2B3A20, 0x1614A8), 15: (0x296710, 0x297808, 0x161388)}
+
+
+def plasmabots(r):
+    """The ball of light at its foot, the lamps on its antenna and its chest, its two eyes, and the light on the ground."""
+    if r.number not in PLASMABOTS:
+        return {}
+    function, below, at = PLASMABOTS[r.number]
+    chest, ahead, x, y, z, nearer, size = r.words(at, '7f')
+    flat, most, least = r.words(at + 0x50, '3f')
+    rows, make = robots(r.level, PLASMABOT, r.only, (1, 6, 7, 2, 2), [(0, 0, 0), (0, 0, 0), (chest, 0, 0), (x, y, z), (x, -y, z)])
+    if not rows:
+        return {}
+    eyes = (size, nearer, steady(0x40FF2020))
+    spots = [(0.4, 0.5, steady(0x80FFFFFF)), (0.2, 0.0, steady(0x202020FF)), (0.2, ahead, steady(0x4020FF20)), eyes, eyes]
+    return {function: [Halos(PLASMABOT, make, spots, r.picture(0xB), ground=(flat, most, least, rgba(r.words(at + 0x5C, 'I')[0])))], below: []}
+
+
+def pulsing(clock):
+    """The colour of the lamps of Sentry-bots and Robomutts that nothing alarms."""
+    pulse = math.sin(clock / TICK % Antennas.PULSE / Antennas.PULSE * 2 * math.pi - math.pi)
+    return np.array([50 + 20 * pulse, 180 + 70 * pulse, 20 + 10 * pulse, 0x30], np.uint8)
+
+
+ROBOMUTT = 1382
+
+
+def robomutts(r):
+    """l17/mobys/robot_dog.c: draw_three_moby_effect_quads."""
+    rows, make = robots(r.level, ROBOMUTT, r.only, (1, 2, 3)) if r.number == 17 else ((), None)
+    return {0x2F0448: [Halos(ROBOMUTT, make, [(0.2, 0.08, pulsing)] * 3, r.picture(0xB))]} if rows else {}
+
+
+MAKERS = (antennas, electroids, plasmabots, robomutts, orbs, flashers, gates, fences, links, chain, rings, arcs, glass, swept, scanners)

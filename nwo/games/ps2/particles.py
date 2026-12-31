@@ -366,6 +366,16 @@ def flares(e, places, speeds, first, last, life, leaves, size=10000.0):
     p.f[:, 8:11], p.w[:, 12], p.w[:, 13], p.h[:, 28], p.h[:, 29], p.f[:, 15] = speeds, first, last, life, leaves, size
 
 
+def dancing(p, e):
+    """Kind 69, update_mode_controlled_rotating_alpha_fade_particle, of mode 0: turns to and fro while it goes out."""
+    p.position[:] += p.f[:, 8:11]
+    turn = p.spin + (e.random.uniform(-64, 64, len(p))).astype(np.int64)
+    p.spin[:] = np.where(turn > 255, turn - 255, turn) & 255
+    over = timer(p.life)
+    p.colour[:] = alpha(p.colour, p.life * p.f[:, 12] * p.h[:, 26])
+    return over
+
+
 def ageing(p, _e):
     """Kinds 41 and 59, tick_finite_effect_particle_lifetime and update_timed_hero_relative_particle: they stay where they are."""
     return timer(p.life)
@@ -796,7 +806,7 @@ def bubble(p, _e):
 
 UPDATES = {1: splash, 2: spark, 4: trailing, 5: swelling, 6: driven, 8: puffing_up, 11: blazing, 15: shrinking, 16: debris, 21: flaring, 22: exhaust, 23: smoking, 26: following,
            34: bubbling, 35: spraying, 40: flame, 43: glowing, 41: ageing, 45: rippling, 46: widening, 53: crackling, 56: foaming, 57: pulsing,
-           59: ageing, 60: drifting, 62: orbiting, 64: bursting, 71: seeking, 73: snowflake, 74: carried, 77: blowing, 79: running, 98: bubble}
+           59: ageing, 60: drifting, 62: orbiting, 64: bursting, 69: dancing, 71: seeking, 73: snowflake, 74: carried, 77: blowing, 79: running, 98: bubble}
 
 
 # -- the engine -----------------------------------------------------------------------------------------------------
@@ -1686,6 +1696,32 @@ class Crackles(Emitter):
                     p.b[:, 0x2B], p.f[:, 11:14], p.f[:, 14] = 0x7F, way, fall
 
 
+class Sparkling(Emitter):
+    """The sparks in the ball of light at a robot's foot, one a tick: update_veldin_robot_effects and update_plasmabot_visual_effects. The
+    larger ones that these make as well go to another of the robot's own numbers; a picture of the game has none at the ball."""
+
+    reach, EVERY = 224.0, 4       # ``EVERY``: ticks between two looks at where the balls are
+
+    def __init__(self, count, make, below=0.0):
+        super().__init__(np.zeros((count, 3)))
+        self.make, self.points, self.below, self.left, self.on = make, None, np.array((0, 0, below)), 0, np.zeros(0, np.int64)
+
+    def near(self, eye, share):
+        self.points, self.left = self.points or self.make(), self.left - 1
+        return np.zeros(1, np.int64) if self.left < 0 else self.on       # ``tick`` looks which are near
+
+    def tick(self, e, _on):
+        if self.left < 0:
+            self.places, self.left = self.points.where(e.now)[0], self.EVERY - 1
+            self.on = np.flatnonzero(np.linalg.norm(self.places - e.eye, axis=1) < self.reach * e.share + MARGIN)
+            self.balls = self.points(e.now * TICK, self.on)[:, 0] - self.below if len(self.on) else self.places[self.on]
+        r, count = e.random, len(self.on)
+        life = r.integers(10, 31, count)
+        p = e.make(69, count, colour=0x7F7F7F7F, life=life, size=r.uniform(6000, 32000, count), far=224, blend=ADDED,
+                   position=self.balls, spin=r.integers(0, 256, count))
+        p.f[:, 8:11], p.f[:, 12], p.h[:, 26] = along(r.normal(size=(count, 3)), r.uniform(0.005, 0.03, count)), 1 / life, 0x7F
+
+
 class Shocking(Emitter):
     """shared/props/electric_water.c, class 655: what flares up at both ends of ``nearby.Arcs`` each tick."""
 
@@ -2209,6 +2245,14 @@ def sweeping(r, _things):
     return [Sweeping(found, r.program.words(0x161B94, 'I')[0], r.program.words(0x161B8C, 'f')[0])] if found else []
 
 
+def sparkling(number, point, below=0.0):
+    def make(r, _things):
+        from nwo.games.ps2 import nearby
+        rows, points = nearby.robots(r.level, number, r.only, (point,))
+        return [Sparkling(len(rows), points, below)]
+    return make
+
+
 def told(_r, _where):
     """For a class whose effects ``glows`` draws: ``made`` tells it where they are."""
     return []
@@ -2295,17 +2339,19 @@ SHARED = {501: lambda _r, things: [Orbits(things)], 1134: rays(sparks=bolt_spark
           1120: rays(above=0.25), **dict.fromkeys((18, 1005, 1016, 1388, 1428), rays(above=0.5))}
 
 directed = lambda _r, things: [Directed(things)]
-GIVERS = {0: {760: smoke}, 1: {751: pooling}, 2: {1479: vents}, 6: {1512: cables, 911: lambda r, t: [Gas(t, r.program.words(0x161CEC, '4f2I5i3f'))]},
+GIVERS = {0: {760: smoke, 1440: sparkling(1440, 1, 0.333)}, 1: {751: pooling}, 2: {1479: vents}, 6: {1512: cables, 911: lambda r, t: [Gas(t, r.program.words(0x161CEC, '4f2I5i3f'))]},
           5: {439: boards},
           8: {648: directed, 1641: lambda _r, t: [Foam(t)], 671: lambda _r, t: [Burning(t)], 435: rockets},
           9: {265: impacts},
           10: {947: lambda r, _t: [Glowing(spawned.wires(r))], 702: lambda r, t: [Torches(t, r.collision())], 648: directed, 1544: points, 1240: lambda r, t: [Drops(t, r.program.words(0x161EF0, '2I3fi'))], 1301: standing(Scanners), 1302: lambda _r, t: [Numbers([x for x in t if struct.unpack_from('<i', x['settings'])[0] != -1])]},
-          11: {1264: drippings}, 13: {170: towers}, 14: {1224: beams, 684: crackles}, 15: {1394: bursts, 655: shocking}, 17: {655: shocking, 669: sweeping, 99: lambda r, _t: [Running(glows.lasers(glows.Reader(r.level, lambda _n: None))[0x2A95B8][0])]},
+          11: {1264: drippings}, 13: {170: towers}, 14: {1224: beams, 684: crackles, 28: sparkling(28, 1)}, 15: {1394: bursts, 655: shocking, 28: sparkling(28, 1)}, 17: {655: shocking, 669: sweeping, 99: lambda r, _t: [Running(glows.lasers(glows.Reader(r.level, lambda _n: None))[0x2A95B8][0])]},
           16: {439: boards}}
 
 
 class Reader:
-    """What the makers of emitters ask of a level."""
+    """What the makers of emitters ask of a level. ``only``: which rows of the objects' table give something off, as ``made`` has it."""
+
+    only = None
 
     def __init__(self, level):
         self.level, self.program, self.gameplay = level, liquids.Program(level), level.gameplay()
@@ -2369,6 +2415,7 @@ def made(level, moving=None, only=None):
     if not liquids.supported(level):
         return []
     r, found = Reader(level), []
+    r.only = only
     for number, giver in {**SHARED, **GIVERS.get(level.number, {})}.items():
         things = [t for i, t in enumerate(r.placed) if t['number'] == number and (only is None or only(i))]
         if things:

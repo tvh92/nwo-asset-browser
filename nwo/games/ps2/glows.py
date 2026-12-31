@@ -650,16 +650,13 @@ class Lights(Part):
 
 
 class Searchlights(Part):
-    """shared/props/lamp.c: the two beams of a lamp that swings, each of ten quads that widen and fade."""
+    """shared/props/lamp.c: the two beams of a lamp that swings, each of ten quads that widen and fade. ``ways``: how the lamps move
+    (``walkers.Nods``); ``shade``: where on a lamp its shade hangs, in its own axes."""
 
-    WIDE, QUADS = math.radians(30.0), 10
+    QUADS = 10
 
-    def __init__(self, places, yaws, first, second, uvs, colours, texture, seed=1):
-        random, count = np.random.default_rng(seed), len(places)
-        self.places, self.yaws, self.uvs, self.texture = places, yaws, uvs, texture
-        self.phases = random.uniform(-math.pi, math.pi, (2, count))
-        turn = lambda low, high: np.radians(random.uniform(low, high, count) * random.choice((-1, 1), count))
-        self.rates = np.stack([turn(12, 15), turn(27, 30)])
+    def __init__(self, ways, shade, first, second, uvs, colours, texture):
+        self.ways, self.shade, self.uvs, self.texture = ways, shade, uvs, texture
         steps = (np.arange(self.QUADS)[:, None] + (0, 1, 0, 1)) * 0.1
         side, up = np.array([1, 1, -1, -1]), np.arange(self.QUADS)[:, None] * np.ones(4)
         shift = lambda wide, high: np.stack([steps * wide * side, steps * 0, up * high], -1)
@@ -667,12 +664,15 @@ class Searchlights(Part):
         self.colours = np.tile(effects.tween(*colours, steps.ravel()).reshape(-1, 4, 4), (2, 1, 1))
 
     def batches(self, eye, _forward):
-        swing = np.sin(self.phases + self.rates * self.time * TICK) * self.WIDE
-        turns = np.stack([swing[0] * 0, swing[1] + self.WIDE, self.yaws + swing[0]], -1)
-        up = world.euler_columns(self.places, turns, np.ones(len(turns)))[:, 2, :3]
-        across = np.cross(unit(eye - self.places), up)
+        places, turns = np.zeros((2, len(self.ways), 3))
+        for k, way in enumerate(self.ways):
+            at = np.array([(way.start + self.clock) % way.seconds])
+            columns = way.sample(at)[0]
+            places[k], turns[k] = self.shade @ columns[:3, :3] + columns[3, :3], (0, way.nods(at)[0], way.place(at)[1][0, 2])
+        up = world.euler_columns(places, turns, np.ones(len(turns)))[:, 2, :3]
+        across = np.cross(unit(eye - places), up)
         axes = np.stack([across, np.cross(up, across), up], 1)
-        for frame, place in zip(axes, self.places):
+        for frame, place in zip(axes, places):
             yield quads(self.corners @ frame + place, self.uvs, self.colours, self.texture, ADDED)
 
 
@@ -1239,9 +1239,10 @@ def searchlights(r):
     things = r.objects(823)
     if not things or r.number not in SEARCHLIGHTS:
         return {}
-    function, at = SEARCHLIGHTS[r.number]
-    places = spawned.Joints(r, things, 0)(0.0)
-    return {function: [Searchlights(places, np.array([thing['rotation'][2] for thing in things]), r.vectors(at + 0x20, 4), r.vectors(at + 0x60, 4),
+    from nwo.games.ps2 import ambient, particles
+    (function, at), found, own = SEARCHLIGHTS[r.number], ambient.movements(r.level)[0], {id(thing) for thing in things}
+    ways = [found[i] for i, thing in enumerate(r.placed) if id(thing) in own]
+    return {function: [Searchlights(ways, particles.Reader(r.level).joints(823, 1)[0], r.vectors(at + 0x20, 4), r.vectors(at + 0x60, 4),
                                     r.places(at, 4), (rgba(0x40807070), rgba(0x804040)), r.picture(0x13))]}
 
 

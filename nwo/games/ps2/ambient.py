@@ -843,8 +843,22 @@ def television(room, o):
 
 
 def swaying_lamp(room, o):
-    """shared/props/lamp.c: turns to both sides by 30 degrees in 24 to 30 seconds. The nodding of its shade is not shown."""
-    return sways(room, o, [(5, 0.5235988, room.random(o).uniform(0.20943951, 0.2617994))])
+    """shared/props/lamp.c: turns to both sides by 30 degrees in 24 to 30 seconds, while its shade, the joint of the class's point 0,
+    nods by as much in 12 to 13. ``glows.Searchlights`` are its beams."""
+    from nwo.games.ps2 import walkers
+    random = room.random(o)
+    rates = random.uniform((0.20943951, 0.47123888), (0.2617994, 0.5235988)) * random.choice((-1, 1), 2)
+    seconds, turns = together(np.abs(rates))
+    phases, base, wide = random.uniform(0, TURN, 2), np.array(o['rotation'], np.float64), 0.5235988
+    swing = lambda times, k: wide * np.sin(np.asarray(times) / seconds * turns[k] * np.sign(rates[k]) * TURN + phases[k])
+
+    def place(times):
+        rows = np.repeat(base[None], len(times), 0)
+        rows[:, 2] += swing(times, 0)
+        return np.repeat([o['position']], len(times), 0).astype(np.float64), rows, o['scale']
+    found = walkers.Nods(seconds, place)
+    found.plays, found.joints, found.nods = (0, 0.0, 1.0), (1,), lambda times: swing(times, 1) + wide
+    return found
 
 
 def hovering_taxi(room, o):
