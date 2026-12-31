@@ -14,6 +14,7 @@ from nwo.levels.jak_ocean import client_arrays, native_eye, replace_pixels, zone
 from nwo.levels.vertex_lit import FOG, FOG_UNIFORMS, GL_CLAMP_TO_EDGE, GL_REPEAT, _pixels, _program, delete_textures, set_fog
 
 ZONE = "pools"
+ROOM = 10.0                  # metres around a pool for its waves and sparks
 BLANK = np.zeros((1, 1, 4), np.uint8)
 GL_LINEAR_MIPMAP_LINEAR, GL_GENERATE_MIPMAP = 0x2703, 0x8191
 VERTEX = """
@@ -71,13 +72,27 @@ def _textures(view, pool):
     return out
 
 
+def in_view(view, pools, eye, seconds):
+    """The pools of which something can be in the picture. One that is not is left alone, and its sparks catch up when it is again."""
+    planes, held, out = jak_sparks.view_planes(view), view.world.setdefault("pools_reach", {}), []
+    for pool in pools:
+        if id(pool) not in held:
+            places = pool.surface(eye, seconds)[0]
+            middle = (places.min(0) + places.max(0)) / 2
+            held[id(pool)] = middle, float(np.linalg.norm(places - middle, axis=1).max()) + ROOM
+        middle, reach = held[id(pool)]
+        if (planes[:, :3] @ middle + planes[:, 3] >= -reach).all():
+            out.append(pool)
+    return out
+
+
 def draw(view):
     """All pools that are shown; the level has been drawn."""
     pools = (view.world or {}).get("pools")
     if not pools or not zone_shown(view, ZONE):
         return
     eye, seconds = native_eye(view), view.game_time()
-    shown = sorted((pool for pool in pools if not pool.hidden(eye)), key=lambda pool: (pool.blended, -pool.distance(eye)))
+    shown = sorted((pool for pool in in_view(view, pools, eye, seconds) if not pool.hidden(eye)), key=lambda pool: (pool.blended, -pool.distance(eye)))
     gl, sh = view._gl, view._shading
     program, u = _program(view, "jak_pools", VERTEX, FRAGMENT, {}, UNIFORMS)
     textures, sparkling = [_textures(view, pool) for pool in shown], []

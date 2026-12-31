@@ -1,11 +1,14 @@
-"""The particles that stand in Jak and Daxter's levels: smoke, embers, bubbles, falls and birds, launched by the ``part-spawner`` actors.
+"""The particles that stand in Jak and Daxter's levels: smoke, embers, bubbles, falls and birds, launched by the ``part-spawner`` actors, and those
+of the vents and clusters of eco.
 
 Follows goal_src/jak1/engine/common-obs/generic-obs.gc (``part-spawner``: its group is the actor's ``art-name``, and it launches while its bounds
 are in view), the ``spawn`` method in engine/gfx/sprite/sparticle/sparticle-launcher.gc, and the kinds that the levels' own ``*-part.gc`` and
-rolling-obs.gc derive from it (ISC, Copyright (c) 2020-2026 OpenGOAL Team). The tables are game data, read from the install when a level is opened.
+rolling-obs.gc derive from it; for the others ``vent``, ``eco-collectable`` and ``eco`` in engine/common-obs/collectables.gc
+(ISC, Copyright (c) 2020-2026 OpenGOAL Team). The tables are game data, read from the install when a level is opened.
 
 The distances in the tables count, as on the console; OpenGOAL ignores them unless its setting "PS2 particles" is on. An item of a group that
-asks for what ``sparks.py`` does not know is left out and counted with its reason. The drawing is ``nwo.levels.jak_sparks``.
+asks for what ``sparks.py`` does not know is left out and counted with its reason. A ``launcher`` shows its rays only while Jak carries blue
+eco, so here it has none. The drawing is ``nwo.levels.jak_sparks``.
 """
 from __future__ import annotations
 
@@ -15,10 +18,15 @@ import re
 import numpy as np
 
 from nwo.games.jak.goal import METRE
-from nwo.games.jak.sparks import AT, CATCH_UP, STEPS, TICKS, Particles, Tables
+from nwo.games.jak.sparks import AT, BENT, CATCH_UP, STEPS, TICKS, Particles, Tables
 
 NOTICED = 8                  # of the shortest reach in a group: how far a camera moves before the group is run anew while the clock stands still
 LONGEST = 600                # steps that a group new to a picture has run before it, at most
+ECO = {1: 'yellow', 2: 'red', 3: 'blue', 4: 'green'}      # of a ``pickup-type``
+VENTS = {'ecovent': 'blue', 'ventblue': 'blue', 'ventred': 'red', 'ventyellow': 'yellow'}       # without a kind of its own (``fact-info``)
+ECO_MIDDLE = 3276.8 / METRE  # an eco cluster's height over its place
+VENT_BLOCKED, ECO_BLOCKED = 1, 1 << 18       # of an actor's options
+SHUT = 'it is shut at the start of the game'
 _KIND = re.compile(r'\(deftype\s+(\S+)\s+\(part-spawner\)')
 
 
@@ -94,16 +102,43 @@ def files(folder):
     return kinds, names
 
 
+def launches(actor, kinds):
+    """(the name of the group that an actor launches, None without a name; its height over its place, metres), None for an actor that launches
+    nothing known here. ValueError for one that is shut: here it is always the start of the game."""
+    kind, lump = actor.get('etype'), actor.get('lump') or {}
+    options, eco = lump.get('options') or 0, ECO.get((lump.get('eco-info') or (0,))[0])
+    if kind in kinds:
+        name = lump.get('art-name')
+        return name[0] if isinstance(name, list) and name else name, 0.0
+    if kind in VENTS:
+        if options & VENT_BLOCKED or 'alt-actor' in lump:
+            raise ValueError(SHUT)
+        return f'group-part-vent-{eco or VENTS[kind]}-active', 0.0
+    if kind == 'eco' and eco:
+        if options & ECO_BLOCKED:
+            raise ValueError(SHUT)
+        return f'group-eco-{eco}', ECO_MIDDLE
+    return None
+
+
 def read_parts(source, stem, light, rows):
     """(``Parts`` or None without any, {why: number of actors of which something is left out}, number of actors) for the actors ``rows`` of a level file."""
     kinds, names = files(source.moods.folder)
-    actors, why, placed = [row for row in rows if row.get('etype') in kinds], Counter(), []
-    if not actors:
-        return None, why, 0
+    count, why, asked, placed = 0, Counter(), [], []
+    for actor in rows:
+        try:
+            found = launches(actor, kinds)
+        except ValueError as problem:
+            found = None
+            why[str(problem)] += 1
+            count += 1
+        if found is not None:
+            asked.append((actor, *found))
+    count += len(asked)
+    if not asked:
+        return None, why, count
     tables, groups = Tables(source.moods.folder, names), {}
-    for actor in actors:
-        name = (actor.get('lump') or {}).get('art-name')
-        name = name[0] if isinstance(name, list) and name else name
+    for actor, name, up in asked:
         if name not in groups:
             try:
                 groups[name] = tables.group(name)
@@ -112,11 +147,14 @@ def read_parts(source, stem, light, rows):
         if isinstance(groups[name], str):
             why[groups[name]] += 1
         else:
-            placed.append((groups[name], actor['trans'][:3]))
+            x, y, z = actor['trans'][:3]
+            placed.append((groups[name], (x, y + up, z)))
     if not placed:
-        return None, why, len(actors)
+        return None, why, count
     found = Parts(tables, {}, placed, tint=light.motes)
     why.update(reason for _number, reason in set(found.skipped))
     for look in tables.looks:
+        if look == BENT:
+            continue
         found.pictures.setdefault(look[0], source.picture(look[0]).rgba())
-    return found, why, len(actors)
+    return found, why, count

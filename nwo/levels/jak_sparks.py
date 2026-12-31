@@ -5,6 +5,9 @@ As OpenGOAL's sprite3_3d shader and Sprite3.cpp do: a flat sprite faces the came
 blended or add their light, know no fog, and one that covers less than a pixel of the console's picture is as much fainter; a flat one is then
 drawn a pixel large. One close by is drawn at most twice as wide and high as it is far (``max-scale`` in engine/gfx/sprite/sprite.gc, 2048 of a
 projection that has 1024 at a depth of 1). Those with a turn come first, and the rest by picture, in the order in which each first turns up.
+
+Before them comes the shimmer of heat (engine/gfx/sprite/sprite-distort.gc and OpenGOAL's sprite_distort shaders): a polygon that faces the camera
+and shows a copy of the picture so far, in which a ring around the middle shows what lies nearer to it or further out.
 """
 from __future__ import annotations
 
@@ -13,7 +16,7 @@ import ctypes
 import numpy as np
 
 from nwo.levels.jak_ocean import client_arrays, native_eye, zone_shown
-from nwo.levels.vertex_lit import GL_CLAMP_TO_EDGE, _program
+from nwo.levels.vertex_lit import GL_CLAMP_TO_EDGE, GL_COLOR_ARRAY, GL_RGBA8, _pixels, _program
 
 ZONE = "particles"
 CORNERS = np.array(((0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)), np.float32)
@@ -49,7 +52,27 @@ void main() {
     gl_FragColor = vec4(colour.rgb * colour.a, uAdded > 0.5 ? 0.0 : colour.a);
 }
 """
+BEND_VERTEX = """
+#version 120
+varying vec2 vUV;
+void main() {            // gl_Normal: the way to the corner, and its ring: 0 the middle, 1 the inner, 2 the outer. gl_MultiTexCoord0: ``Particles.bends``
+    vec4 place = gl_ModelViewMatrix * gl_Vertex, middle = gl_ProjectionMatrix * place;
+    vec3 radii = gl_MultiTexCoord0.xyz * min(1.0, -place.z / 8.0 / max(gl_MultiTexCoord0.x, 1e-6));      // 128 of the console's 1024 at a depth of 1
+    vec2 ways = gl_Normal.z > 1.5 ? radii.xx : gl_Normal.z > 0.5 ? radii.yz : vec2(0.0);
+    vec4 shown = gl_ProjectionMatrix * vec4(place.xy + gl_Normal.xy * ways.y, place.zw);
+    vUV = shown.xy / shown.w * 0.5 + 0.5;
+    gl_Position = gl_ProjectionMatrix * vec4(place.xy + gl_Normal.xy * ways.x, place.zw);
+    if (any(greaterThan(abs(middle.xyz), middle.www))) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);           // only with its middle in view
+}
+"""
+BEND_FRAGMENT = """
+#version 120
+varying vec2 vUV;
+uniform sampler2D uPicture;
+void main() { gl_FragColor = vec4(texture2D(uPicture, vUV).rgb, 1.0); }
+"""
 GL_MODELVIEW_MATRIX, GL_PROJECTION_MATRIX = 0x0BA6, 0x0BA7
+GL_VIEWPORT = 0x0BA2
 
 
 def corners(rows, turned):
@@ -64,6 +87,49 @@ def corners(rows, turned):
     ways = np.stack([(1 - 2 * (y * y + z * z)) * across + 2 * (x * z + y * w) * down, 2 * (x * y + z * w) * across + 2 * (y * z - x * w) * down,
                      2 * (x * z - y * w) * across + (1 - 2 * (x * x + y * y)) * down], 1)
     return each[:, :3], ways, each[:, 6:10], np.concatenate([uvs, each[:, 3:4] * each[:, 5:6]], 1)
+
+
+def polygon(sides):
+    """(9 * sides, 3): the triangles of a polygon of two rings; for each corner the way to it, x and y, and its ring."""
+    angle = 2 * np.pi * np.arange(sides + 1) / sides
+    ways = np.stack([np.sin(angle), -np.cos(angle)], 1)
+    a, b, middle = ways[:-1], ways[1:], np.zeros((sides, 2))
+    rows = [np.concatenate([way, np.full((sides, 1), ring)], 1) for way, ring in ((a, 2), (b, 2), (a, 1), (b, 2), (a, 1), (b, 1), (a, 1), (b, 1), (middle, 0))]
+    return np.stack(rows, 1).reshape(-1, 3).astype(np.float32)
+
+
+def draw_bends(view, rows):
+    """The shimmer of ``rows`` of ``Particles.bends``, all from one copy of the picture so far."""
+    gl, sh, held = view._gl, view._shading, view.world.setdefault("pools_drawn", {})
+    places, ways, radii = [], [], []
+    for sides in np.unique(rows[:, 6]).astype(int):
+        some, shape = rows[rows[:, 6] == sides], polygon(sides)
+        places.append(some[:, :3].repeat(len(shape), axis=0))
+        radii.append(some[:, 3:6].repeat(len(shape), axis=0))
+        ways.append(np.tile(shape, (len(some), 1)))
+    arrays = [np.ascontiguousarray(np.concatenate(part), np.float32) for part in (places, ways, radii)]
+    frame = (ctypes.c_int * 4)()
+    gl.glGetIntegerv.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    gl.glGetIntegerv(GL_VIEWPORT, frame)
+    if "picture" not in held:
+        held["picture"] = _pixels(view, 1, 1, None)
+    program, u = _program(view, "jak_bends", BEND_VERTEX, BEND_FRAGMENT, {}, ("uPicture",))
+    with client_arrays(view, normals=True) as (pointer, _uint):
+        sh.glUseProgram(program)
+        sh.glUniform1i(u["uPicture"], 0)
+        sh.glActiveTexture(view.GL_TEXTURE0)
+        gl.glBindTexture(view.GL_TEXTURE_2D, held["picture"])
+        gl.glCopyTexImage2D.argtypes = [ctypes.c_uint, ctypes.c_int, ctypes.c_uint] + [ctypes.c_int] * 5
+        gl.glCopyTexImage2D(view.GL_TEXTURE_2D, 0, GL_RGBA8, *frame, 0)
+        for parameter in (view.GL_TEXTURE_MIN_FILTER, view.GL_TEXTURE_MAG_FILTER):
+            gl.glTexParameteri(view.GL_TEXTURE_2D, parameter, view.GL_LINEAR)
+        gl.glDisable(view.GL_BLEND)
+        gl.glDepthMask(0)
+        gl.glVertexPointer(3, view.GL_FLOAT, 0, pointer(arrays[0]))
+        gl.glNormalPointer(view.GL_FLOAT, 0, pointer(arrays[1]))
+        gl.glTexCoordPointer(3, view.GL_FLOAT, 0, pointer(arrays[2]))
+        gl.glDisableClientState(GL_COLOR_ARRAY)
+        gl.glDrawArrays(view.GL_TRIANGLES, 0, len(arrays[0]))
 
 
 def view_planes(view):
@@ -82,6 +148,9 @@ def draw_parts(view):
     if parts is None or not zone_shown(view, ZONE):
         return
     parts.advance(native_eye(view), view.game_time(), view_planes(view))
+    bent = parts.particles.bends()
+    if len(bent):
+        draw_bends(view, bent)
     draw(view, [parts])
 
 

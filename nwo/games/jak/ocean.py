@@ -33,6 +33,7 @@ PICTURE = 128                # texels along the picture's side
 MID_REACH = 309237600000.0 ** 0.5 / METRE     # nearer cells are drawn in parts ...
 NEAR_REACH = 19327350000.0 ** 0.5 / METRE     # ... and nearer parts with waves
 DRY = 0.5                    # ground this far under the surface is a hole that the game keeps dry
+LEVEL = 0.05                 # ground that lies in the surface to within this, as the swamp's tar, is one too
 FLAT_ABOVE = 196608.0 / METRE                 # with the camera this far from the surface's height 0, neither
 SUNKEN_BELOW = -100.0        # the camera under this: the sea of the Lost Precursor City, further down
 SUNKEN = '*ocean-map-sunken*'
@@ -146,9 +147,10 @@ def sampled(picture, s, t):
     height, width = picture.shape[:2]
     x, y = (np.clip(value * size - 0.5, 0, size - 1) for value, size in ((s, width), (t, height)))
     x0, y0 = x.astype(np.int64), y.astype(np.int64)
-    x1, y1 = np.minimum(x0 + 1, width - 1), np.minimum(y0 + 1, height - 1)
-    fx, fy = (x - x0)[..., None], (y - y0)[..., None]
-    return (picture[y0, x0] * (1 - fx) + picture[y0, x1] * fx) * (1 - fy) + (picture[y1, x0] * (1 - fx) + picture[y1, x1] * fx) * fy
+    fx, fy, texels = (x - x0)[..., None], (y - y0)[..., None], picture.reshape(width * height, -1)
+    here, right, down = y0 * width + x0, (x0 < width - 1).astype(np.int64), width * (y0 < height - 1)
+    above, below = (first + (texels.take(at + right, 0) - first) * fx for at in (here, here + down) for first in (texels.take(at, 0),))
+    return above + (below - above) * fy
 
 
 class Sea:
@@ -302,7 +304,8 @@ def uncovered(sea, corners, level=0.0):
     surface that would be flooded. There lies the land of another level, which the game has loaded beside this one, or land above the sea."""
     a, b, c = corners[:, 0], corners[:, 1], corners[:, 2]
     normal = np.cross(b - a, c - a)
-    ground = (np.abs(normal[:, 1]) > 0.5 * np.linalg.norm(normal, axis=1)) & (corners[..., 1].max(1) < level - DRY)
+    heights = corners[..., 1] - level
+    ground = (np.abs(normal[:, 1]) > 0.5 * np.linalg.norm(normal, axis=1)) & ((heights.max(1) < -DRY) | (np.abs(heights).max(1) < LEVEL))
     low, high = (np.floor((edge[:, (2, 0)] - (sea.corner[1], sea.corner[0])) / PART).astype(np.int64).clip(0, CELLS * FINE - 1)
                  for edge in (corners[ground].min(1), corners[ground].max(1)))
     dry = np.zeros((CELLS * FINE,) * 2, bool)

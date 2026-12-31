@@ -19,7 +19,11 @@ PARTS = """
 (defpart 4 :init-specs ((:num 1.0 6.0) (:rotvel-z (degrees -0.3) 1 (degrees 0.6)) (:timer (seconds 0.2) (seconds 0.5))))
 (defpart 5 :init-specs ((:sound (new 'static 'sound-spec))))
 (defpart 6 :init-specs ((:texture (dot effects)) (:num 1.0) (:r 128.0) (:a 128.0) (:timer (seconds 0.1)) (:flags (bit12))))
-(defpart 7 :init-specs ((:num 1.0) (:timer (seconds 1)) (:flags (aux-list))))
+(defpart 7 :init-specs ((:num 1.0) (:timer (seconds 1))))
+(defpart 8 :init-specs ((:num 1.0) (:rot-x 5) (:r 4096.0) (:g 2048.0) (:b 3072.0) (:timer (seconds 1)) (:flags (aux-list))))
+(defpart 9 :init-specs ((:texture (dot effects)) (:num 1.0) (:x (meters 2)) (:a 128.0) (:timer (seconds 1)) (:func 'sparticle-track-root-prim)))
+(defpartgroup group-bend :id 4 :bounds (static-bspherem 0 0 0 0) :parts ((sp-item 8)))
+(defpartgroup group-track :id 5 :bounds (static-bspherem 0 0 0 0) :parts ((sp-item 9)))
 (defpartgroup group-periodic :id 2 :bounds (static-bspherem 0 0 0 1)
   :parts ((sp-item 6 :fade-after (meters 10) :period 50 :length 10) (sp-item 6 :hour-mask #b1000000000000) (sp-item 7)))
 (defpartgroup group-solid :id 3 :bounds (static-bspherem 0 0 0 0) :parts ((sp-item 2 :flags (is-3d))))
@@ -124,6 +128,38 @@ class SparkTests(unittest.TestCase):
         found.advance(near, 0.1, planes)
         np.testing.assert_array_equal(found.particles.rows[found.particles.live], first)
 
+    def run_group(self, name, place=(1, 2, 3)):
+        particles = self.parts(name, place).particles
+        particles.spawn(np.zeros(3), 0)
+        particles.step(0)
+        return particles
+
+    def test_the_shimmer_of_heat(self):
+        particles = self.run_group('group-bend')
+        self.assertEqual(particles.bends().tolist(), [[1, 2, 3, 1, 0.5, 0.75, 5]])      # lengths, not colours that stop at 255
+        self.assertEqual(particles.sprites(), {})
+        self.assertEqual(self.run_group('group-track').bends().shape, (0, 7))
+        shape = jak_sparks.polygon(5)
+        self.assertEqual(shape.shape, (45, 3))
+        self.assertEqual(np.bincount(shape[:, 2].astype(int)).tolist(), [5, 25, 15])
+
+    def test_a_particle_that_stays_with_its_actor(self):
+        particles = self.run_group('group-track')
+        self.assertEqual(next(iter(particles.sprites().values()))[0][:3].tolist(), [1, 2, 3])
+
+    def test_what_an_actor_launches(self):
+        def of(kind, **lump):
+            return parts.launches(dict(etype=kind, lump=lump), {'x-part'})
+        self.assertEqual(of('x-part', **{'art-name': ['group-a']}), ('group-a', 0.0))
+        self.assertEqual(of('ecovent'), ('group-part-vent-blue-active', 0.0))
+        self.assertEqual(of('eco', **{'eco-info': [2, 1]})[0], 'group-eco-red')
+        self.assertEqual(of('ecovent', **{'eco-info': [1, 5]})[0], 'group-part-vent-yellow-active')
+        self.assertIsNone(of('eco'))              # a pill
+        self.assertIsNone(of('launcher'))
+        for more in ({'alt-actor': 3}, {'options': 5}):
+            with self.assertRaises(ValueError):
+                of('ecovent', **more)
+
     def test_corners(self):
         flat = np.array(((1, 2, 3, 2, 0, 4, 1, 1, 1, 1, 0.5),), float)
         places, _sizes, _colours, uvs = jak_sparks.corners(flat, False)
@@ -213,7 +249,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn('textures/effects/hotdot', {look[0] for look in dark.sparks.particles.sprites()})
 
     def test_the_particles_of_levels(self):
-        for stem, actors, drawn in (('lavatube', 272, 271), ('sunken', 78, 77), ('jungleb', 0, 0)):
+        for stem, actors, drawn in (('lavatube', 293, 292), ('sunken', 82, 81), ('jungleb', 3, 0), ('title', 0, 0)):
             found, _why, count = parts.read_parts(self.source, stem, self.source.moods.light(stem), pools.entities(self.source, stem))
             self.assertEqual((count, len(found.drawn) if found else 0), (actors, drawn))
 

@@ -56,6 +56,8 @@ STATE = np.dtype([('emitter', np.int64), ('number', np.int64), ('launcher', np.i
                   ('period', np.int64), ('length', np.int64), ('offset', np.int64), ('since', np.int64), ('rest', float), ('parent', np.int64), ('first', np.int64),
                   *((name, bool) for name in ('prompt', 'again', 'eager', 'solid', 'alive', 'active', 'launched'))])
 NEVER = -1 << 40
+BENT = None, 0, False, False  # the look of what bends the picture
+SIDES = 3, 11                # of its polygon, at least and at most
 GROUP_FLAGS = {'use-local-clock', 'always-draw', 'unknown-bit-01'}
 ITEM_FLAGS = {'is-3d', 'bit1', 'start-dead', 'launch-asap', 'bit6'}
 
@@ -100,8 +102,6 @@ class Launcher:
             else:
                 self._field(DRAWN[name], name, values)
         self.flags = int(self.base[AT['flags']])
-        if self.flags & BENDS:
-            raise ValueError('it bends the picture behind it')
         if self.flags & ERASES and not self.flags & (ADDS | TAKES):
             raise ValueError('its way of blending is not known')
 
@@ -150,7 +150,8 @@ class Tables:
 
     def __init__(self, folder, names):
         self.forms, self.launchers, self.numbers, self.order, self._followers = {}, {}, {}, [], {}
-        self.funcs, self.looks = [None], []       # the functions of particles by their number; (texture, blend, solid, whether it has a turn of its own)
+        # The functions of particles by their number; (texture, blend, solid, whether it has a turn of its own), without a texture for one that bends the picture.
+        self.funcs, self.looks = [None], []
         self._stack = None
         for name in names:
             text = (folder / name).read_text(encoding='utf-8')
@@ -242,6 +243,12 @@ class Tables:
     def look(self, launcher, solid):
         """The number of a launcher's look; ValueError for one that a sprite cannot have."""
         one = self.order[launcher]
+        if one.flags & BENDS:
+            if solid:
+                raise ValueError('it bends the picture and has a turn of its own')
+            if BENT not in self.looks:
+                self.looks.append(BENT)
+            return self.looks.index(BENT)
         if one.texture is None:
             raise ValueError('it has no picture')
         if not solid and one.has[AT['rot-x']] and (one.base[AT['rot-x']] not in (0, 4) or one.span[AT['rot-x']]):
@@ -338,11 +345,20 @@ def _bob(self, rows, at, tick):
     rows[:, AT['y']] = self.emitters['place'][self.emitter[at], 1] - 2048 * np.sin(218.45334 * (tick % 300) * RADIANS)
 
 
+def _track(self, rows, at, _tick):
+    rows[:, PLACE] = self.emitters['place'][self.emitter[at]]
+
+
+def _stay(_self, rows, _at, _tick):
+    rows[:, AT['next-time']] = 2 * TICKS       # it goes over to its next launcher when it is told to fade, which never happens here
+
+
 def _moon(_self, rows, _at, _tick):
     rows[:, AT['rot-z']] = wrapped(rows[:, AT['omega']] - 16384)
 
 
 FUNCTIONS = {'bird-bob-func': _bob, 'snow-bird-bob-func': _bob, 'tra-bird-bob-func': _bob,
+             'sparticle-track-root-prim': _track, 'eco-fadeout': _stay,
              'sparticle-seagull-moon': _moon, 'sparticle-snow-birds-moon': _moon, 'tra-sparticle-seagull-moon': _moon}
 
 
@@ -504,7 +520,7 @@ class Particles:
         rows[:, :OWN] = drawn[:, :OWN]
         flags = rows[:, AT['flags']].astype(np.int64)
         rows[~solid, AT['rot-z']] = wrapped(rows[~solid, AT['rot-z']])
-        rows[:, LIGHT] = np.minimum(rows[:, LIGHT], 255)
+        rows[:, LIGHT] = np.where((flags & BENDS > 0)[:, None], rows[:, LIGHT], np.minimum(rows[:, LIGHT], 255))     # there they are lengths
         held = states >= 0
         parents = np.where(held, self.states['parent'][states], -1) if len(self.states) else np.full(count, -1)
         orbits = held & (flags & ORBITS > 0)
@@ -677,12 +693,25 @@ class Particles:
         shown = np.flatnonzero(self.live & ~self.new & (self.rows[:, AT['a']] >= 1))
         out = {}
         for look in dict.fromkeys(self.look[shown].tolist()):
+            if self.tables.looks[look] == BENT:
+                continue
             rows = self.rows[shown[self.look[shown] == look]]
             made = rows[:, MOVING] / (*(METRE,) * 4, TURN / 2 / np.pi, METRE, 128, 128, 128, 128)
             made[:, 6:] = (rows[:, COLOUR].astype(np.int64) & 255) / 128
             more = rows[:, QUAT][:, :3] if self.tables.looks[look][3] else np.where(rows[:, [AT['rot-x']]] == 4, 0, 0.5)
             out[self.tables.looks[look]] = np.concatenate([made, more], 1)
         return out
+
+
+    def bends(self):
+        """(n, 7) of what bends the picture: the place, the radii of the outer ring, of the inner one and of what the inner one shows, metres, and
+        the number of sides."""
+        if BENT not in self.tables.looks:
+            return np.zeros((0, 7))
+        rows = self.rows[self.live & ~self.new & (self.look == self.tables.looks.index(BENT))]
+        sides = np.trunc(rows[:, AT['rot-x']])
+        sides = np.where((sides < SIDES[0]) | (sides > SIDES[1]), np.where(sides == 0, 0, SIDES[1]), sides)      # without sides it is not drawn
+        return np.concatenate([rows[:, PLACE] / METRE, rows[:, LIGHT] / METRE, sides[:, None]], 1)[sides > 0]
 
 
 # -- the sparks of pools -------------------------------------------------------------------------------

@@ -15,6 +15,7 @@ The drawing is ``nwo.levels.jak_pools``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 import json
 import math
 from pathlib import Path
@@ -53,8 +54,9 @@ class Waves:
     normal_scale: float
     terms: tuple             # of (height, crests across the table, crests down it, speed)
 
+    @lru_cache(maxsize=16)      # noqa: B019, a few small tables that a level's pools share
     def table(self, seconds):
-        """(16, 16) heights, row by column; 128 a whole."""
+        """(16, 16) heights, row by column; 128 a whole. Not to be written to."""
         rows, columns = np.mgrid[:WAVES, :WAVES]
         total = np.zeros((WAVES, WAVES))
         for height, across, down, speed in self.terms:

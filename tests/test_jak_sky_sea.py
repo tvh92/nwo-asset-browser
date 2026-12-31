@@ -84,6 +84,7 @@ class SeaTests(unittest.TestCase):
         self.assertEqual(np.argwhere(whole[:150, :150]).tolist(), [[r, c] for r in range(4) for c in ([0, 1, 2, 3, 8] if r == 0 else range(4))])
         self.assertEqual(np.argwhere(edge).tolist(), [[0, 4]])
         self.assertFalse(ocean.uncovered(self.map, ground)[0][0, 8])
+        self.assertFalse(ocean.uncovered(self.map, ground + (0, 3, 0))[0][0, 8])         # it lies in the surface, as the swamp's tar
         self.assertFalse(ocean.uncovered(self.map, ground - (100, 0, 0))[1].any())
 
     def test_no_hole_is_left_around_the_camera(self):
