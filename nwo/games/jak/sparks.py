@@ -23,6 +23,7 @@ RADIANS = 2 * np.pi / TURN
 TICKS = 5                    # of the game's 300 in a second, in a step
 STEPS = 60                   # a second
 CATCH_UP = 150               # steps done at most at once, and before the first picture: as long as a burst lasts
+AT_ONCE = 4                  # steps that a pool behind the clock does for one picture while the clock runs, so that the view does not halt
 MOST = 8192                  # particles at once, this viewer's bound; the console had 1,920 flat ones and 256 with a turn of their own
 FILES = ('engine/common-obs/dark-eco-pool.gc', 'engine/common-obs/collectables-part.gc')
 WATER_FILE, WATER_SPARK = 'levels/sunken/sunken-water.gc', 1736
@@ -727,18 +728,21 @@ class PoolSparks:
         self.particles, self.done = Particles(self.tables, self.seed), None
         self.near = False
 
-    def advance(self, pool, eye, seconds, places):
-        """Bring the sparks to the time ``seconds``. ``places``: (n, 3) of the pool's vertices then, metres."""
+    def advance(self, pool, eye, seconds, places, still=True):
+        """Bring the sparks to the time ``seconds``. ``places``: (n, 3) of the pool's vertices then, metres.
+        ``still``: the clock stands still, so a pool that comes near is shown as if the camera had been there.
+        While it runs, sparks that are far behind, of a pool that comes into view, catch up over some pictures."""
         now = int(seconds * STEPS)
         near = pool.distance(np.asarray(eye)) < ECO_REACH
-        if self.done is not None and (now < self.done or now == self.done and near and not self.near):     # the latter: a clock that stands still
+        if self.done is not None and (now < self.done or still and now == self.done and near and not self.near):
             self.reset()
         self.near = near
         first = now - CATCH_UP if self.done is None else max(self.done, now - CATCH_UP)
-        for step in range(first, now):
+        last = now if still else min(now, first + AT_ONCE)
+        for step in range(first, last):
             self.particles.step(step * TICKS)
             self.launch(pool, eye, step / STEPS, places)
-        self.done = now
+        self.done = last
 
     def launch(self, pool, eye, seconds, places):
         raise NotImplementedError

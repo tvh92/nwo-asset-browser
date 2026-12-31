@@ -104,7 +104,7 @@ def draw(view):
         for pool, names in zip(shown, textures):
             positions, normals, colours = (np.ascontiguousarray(a, np.float32) for a in pool.surface(eye, seconds))
             if pool.sparks:
-                pool.sparks.advance(pool, eye, seconds, positions)
+                pool.sparks.advance(pool, eye, seconds, positions, still=not view.clock_runs())
                 sparkling.append(pool.sparks)
             uvs, tris = np.ascontiguousarray(pool.uvs(seconds), np.float32), np.ascontiguousarray(pool.tris, np.uint32)
             for unit, name in ((1, names[1]), (0, names[0])):

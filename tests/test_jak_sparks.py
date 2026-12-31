@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -127,6 +128,27 @@ class SparkTests(unittest.TestCase):
         self.assertTrue(len(first))
         found.advance(near, 0.1, planes)
         np.testing.assert_array_equal(found.particles.rows[found.particles.live], first)
+
+    def test_two_pictures_in_one_step_of_a_clock_that_runs(self):
+        found, near, planes = self.parts('group-periodic'), np.array((1.0, 0, 0)), np.zeros((0, 4))
+        hidden = np.array(((1.0, 0, 0, -5),))
+        found.advance(near, 0.1, hidden, still=False)
+        with mock.patch.object(found.particles, 'step') as step:
+            found.advance(near, 0.1, planes, still=False)                 # it comes into view: its past is not run
+            step.assert_not_called()
+            found.advance(near, 0.1 + 1 / 60, planes, still=False)
+            step.assert_called_once()
+
+    def test_sparks_behind_a_clock_that_runs(self):
+        one = sparks.PoolSparks(self.tables, {})
+        one.launch, pool, eye = mock.Mock(), mock.Mock(distance=lambda _eye: 0.0), np.zeros(3)
+        one.advance(pool, eye, 10.0, None, still=False)
+        self.assertEqual((one.launch.call_count, one.done), (sparks.AT_ONCE, 600 - sparks.CATCH_UP + sparks.AT_ONCE))
+        while one.done < 600:
+            one.advance(pool, eye, 10.0, None, still=False)
+        self.assertEqual(one.launch.call_count, sparks.CATCH_UP)
+        one.advance(pool, eye, 20.0, None)
+        self.assertEqual((one.launch.call_count, one.done), (2 * sparks.CATCH_UP, 1200))
 
     def run_group(self, name, place=(1, 2, 3)):
         particles = self.parts(name, place).particles

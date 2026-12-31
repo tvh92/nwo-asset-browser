@@ -1495,10 +1495,14 @@ class LevelViewport(ModelViewport):
     TIME_PERIOD = 1024.0             # seconds; the water scrolls do not all repeat over it, so the surface jumps once per wrap
     TIME_FRAME_SECONDS = 1.0 / 30.0  # redraw interval while a time-driven surface is on screen (the game: one frame time)
 
+    def clock_runs(self):
+        """Whether the level clock goes on by itself: two frames at one time are then only close together."""
+        return bool(self.animate_time and self.__dict__.get("_loading_done", True))
+
     def game_time(self):
         """CB0[99] for the frame being drawn; marks the frame as time-driven so the clock keeps redrawing."""
         self._time_used = True
-        if not self.animate_time or not self.__dict__.get("_loading_done", True):
+        if not self.clock_runs():
             return self._time_held
         now = time.perf_counter()
         if self._time_origin is None:

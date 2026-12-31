@@ -147,7 +147,7 @@ def draw_parts(view):
     parts = (view.world or {}).get("parts")
     if parts is None or not zone_shown(view, ZONE):
         return
-    parts.advance(native_eye(view), view.game_time(), view_planes(view))
+    parts.advance(native_eye(view), view.game_time(), view_planes(view), still=not view.clock_runs())
     bent = parts.particles.bends()
     if len(bent):
         draw_bends(view, bent)

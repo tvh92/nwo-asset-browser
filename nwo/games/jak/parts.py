@@ -65,12 +65,15 @@ class Parts:
         inside = self.spheres[:, :3] @ planes[:, :3].T + planes[:, 3] >= -self.spheres[:, 3:]
         return inside.all(axis=1) | self.always
 
-    def advance(self, eye, seconds, planes):
+    def advance(self, eye, seconds, planes, still=True):
         """Bring the particles to the time ``seconds`` for a camera at ``eye``, metres. The groups in the first picture, and those that come into
-        view or much nearer while the clock stands still, have run before: as long as their particles live. Else a group starts when it comes into view."""
+        view or much nearer while the clock stands ``still``, have run before: as long as their particles live. Else a group starts when it comes into view.
+        A clock that runs can give two pictures the same step; nothing happens between those."""
         now, seen, eye = int(seconds * STEPS), self.seen(planes), np.asarray(eye) * METRE
         if self.done is not None and now < self.done:
             self.reset()
+        if now == self.done and not still:
+            return
         if self.done is None or now == self.done:
             far = np.linalg.norm(self.particles.emitters['place'] - eye, axis=1)
             moved = np.abs(far - self.ran_at) > self.notices
