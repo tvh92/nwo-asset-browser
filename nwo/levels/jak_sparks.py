@@ -3,7 +3,8 @@ actors launch (``nwo.games.jak.parts``), last.
 
 As OpenGOAL's sprite3_3d shader and Sprite3.cpp do: a flat sprite faces the camera, one with a turn of its own lies in the level. They are
 blended or add their light, know no fog, and one that covers less than a pixel of the console's picture is as much fainter; a flat one is then
-drawn a pixel large. Those with a turn come first, and the rest by picture, in the order in which each first turns up.
+drawn a pixel large. One close by is drawn at most twice as wide and high as it is far (``max-scale`` in engine/gfx/sprite/sprite.gc, 2048 of a
+projection that has 1024 at a depth of 1). Those with a turn come first, and the rest by picture, in the order in which each first turns up.
 """
 from __future__ import annotations
 
@@ -29,9 +30,9 @@ void main() {            // gl_MultiTexCoord0.z: the sprite's area, or how much 
     if (uTurned > 0.5) {
         place.xyz += mat3(gl_ModelViewMatrix) * gl_Normal;
     } else {
-        size = max(size, vec2(1.0 / sqrt(pixels.x * pixels.y))) * (gl_MultiTexCoord0.xy - vec2(gl_MultiTexCoord0.z, 0.5));
+        size = clamp(size, vec2(1.0 / sqrt(pixels.x * pixels.y)), vec2(2.0 * max(-place.z, 1e-3))) * (gl_MultiTexCoord0.xy - vec2(gl_MultiTexCoord0.z, 0.5));
         float s = sin(gl_Normal.y), c = cos(gl_Normal.y);
-        place.xy += vec2(c * size.x + s * size.y, c * size.y - s * size.x);
+        place.xy += vec2(c * size.x + s * size.y, s * size.x - c * size.y);      // the picture's first row is above: the console's y goes down
     }
     vUV = gl_MultiTexCoord0.xy;
     gl_Position = gl_ProjectionMatrix * place;

@@ -58,6 +58,7 @@ An install without the art groups still shows its models at rest.
   - Groups launch while their bounds are in view, by the distances in the tables. That is the console's rule: OpenGOAL ignores those distances unless its setting for PS2 particles is on.
   - In a still picture the clock stands still, so a group new to it has run before for as long as its particles live, at most ten seconds.
   - A group's last item is launched first. Pictures are drawn one after the other, the one launched first below, as OpenGOAL does; which that is depends on what ran before, so smoke and spray can lie over each other otherwise than in the game.
+  - A flat sprite is drawn at most twice as wide and high as it is far from the camera, as in the game. Without that limit the spray of a waterfall close by covers the whole picture.
   - Left out, and counted with the reason in the log: items that bend the picture behind them (the shimmer of heat), actors that name no group or one the source lacks, and launchers that it lacks. The drops in the grotto on Sentinel Beach are one of these: that actor launches them by its own code.
 - **Not drawn in levels:** the shine of environment maps on anything but sea and pools, so metal and glass look flat; other placed objects, with the particles they launch themselves, such as eco vents; the shimmer of heat. Scenery in the wind stands still.
 
