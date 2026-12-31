@@ -17,7 +17,7 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import ambient, anim, moby
+from nwo.games.ps2 import ambient, anim, moby, world
 from nwo.games.ps2.ambient import TICK, TURN, Moves, Still, approach, spring_turn, wrapped
 
 STEP, STEP2 = 1 / TICK, 1 / TICK ** 2   # the games' frame_time and its square
@@ -133,6 +133,59 @@ class Playing:
 
 class Walks(Playing, Moves):
     """A movement that also says what its object plays."""
+
+
+class Aims(Walks):
+    """One whose code turns two joints on top of what it plays, the second hanging on the first, so that the second's front looks at a point:
+    the first about Z, the second about Y. ``aims``: times -> (n, 3) the points; ``joints``: the two, numbered as in the skeleton."""
+    aims, joints = None, ()
+
+    def angles(self, times, places):
+        """(n, 2) radians about Z and Y. ``places``: of the two joints on the object, in the games' axes."""
+        positions, rotations, scales = self.place(times)
+        turn = world.euler_columns(np.zeros_like(positions), rotations, np.ones(len(positions)))[:, :3, :3]
+        ahead = np.einsum('nij,nj->ni', turn, self.aims(times) - positions) / np.reshape(scales, (-1, 1))
+        yaw = np.arctan2(*(ahead - places[0])[:, 1::-1].T)
+        arm = places[1] - places[0]
+        lamp = places[0] + np.stack([arm[0] * np.cos(yaw) - arm[1] * np.sin(yaw), arm[0] * np.sin(yaw) + arm[1] * np.cos(yaw), 0 * yaw + arm[2]], -1)
+        ahead = ahead - lamp
+        return np.stack([yaw, -np.arctan2(ahead[:, 2], np.hypot(ahead[:, 0], ahead[:, 1]))], -1)
+
+    def act(self, motion, instance, look):
+        frames = self.frames(look)
+        motion.clip(('own', instance), frames, len(frames) / self.seconds)
+        motion.play(instance, ('own', instance), self.start / self.seconds % 1.0)
+
+    def frames(self, look):
+        slot, _at, _pace = self.plays
+        count = max(2, round(self.seconds * CLIP_RATE))
+        out = np.repeat(look.others[slot][0][:1], count, 0)
+        back = np.argsort(moby.AXES)                        # from the viewer's axes to the games'
+        angles = self.angles(self.seconds * np.arange(count) / count, look.places[list(self.joints)][:, back])
+        yaw, pitch = (_about(axis, angle)[:, moby.AXES][:, :, moby.AXES] for axis, angle in zip((2, 1), angles.T))
+        for joint, turn in zip(self.joints[::-1], (pitch, yaw)):      # the outer one last, as it carries the other
+            middle = look.places[joint]
+            hangs = [i for i, own in enumerate(look.used) if joint in _down_to(look.parents, own)]
+            out[:, hangs] = np.einsum('nij,nkjl->nkil', turn, out[:, hangs])
+            out[:, hangs, :, 3:] += (middle - turn @ middle)[:, None, :, None]
+        return out
+
+
+def _about(axis, angles):
+    """(n, 3, 3) matrices, for columns, that turn about X, Y or Z."""
+    out, (a, b) = np.tile(np.eye(3), (len(angles), 1, 1)), ((axis + 1) % 3, (axis + 2) % 3)
+    out[:, a, a] = out[:, b, b] = np.cos(angles)
+    out[:, b, a], out[:, a, b] = np.sin(angles), -np.sin(angles)
+    return out
+
+
+def _down_to(parents, joint):
+    """A joint and all that it hangs on."""
+    out = []
+    while joint >= 0:
+        out.append(joint)
+        joint = parents[joint]
+    return out
 
 
 class Stands(Playing, Still):
@@ -1107,10 +1160,13 @@ def helicopter(room, o):
     return Walks(made.seconds, made.place, begin, [(made.seconds, made.seconds)])
 
 
+INTERCEPTOR_LAMP = 2, 3       # the joints of the class's points 0 and 1, which its code turns
+
+
 def interceptor(room, o):
     """l14/mobys/blarg_heavy_interceptor.c: pulled by a spring after a point on its path, which is as far along as its search light is on the
     light's path; there and back on an open one. It bobs, and turns away by a fixed angle at times. ``aims``: times -> (n, 3), where its
-    light falls."""
+    light falls; the lamp turns there (``update_blarg_heavy_interceptor_aim_transforms``)."""
     way, light = room.path(_set(o, 0x74))[:, :3], room.path(_set(o, 0x78))[:, :3]
     loop, speed, share = _set(o, 0x8A, 'h'), abs(_set(o, 0x168, 'f')), _set(o, 0x210, 'f')
     pull, damp = room.words(0x1613A0)[0], room.words(0x1613A4)[0]
@@ -1151,6 +1207,8 @@ def interceptor(room, o):
     spots = light if not loop else np.concatenate([light, light[:1]])
     lit = _trails(np.stack([np.interp(along, light_marks, spots[:, k]) for k in range(3)], -1), pull, damp)[lap:last + 1]
     grid = np.arange(len(lit))
+    found = Aims(found.seconds, found.place, found.start, found.gone)
+    found.plays, found.joints = (0, 0.0, 1.0), INTERCEPTOR_LAMP
     found.aims = lambda times: np.stack([np.interp(np.asarray(times) * TICK, grid, row) for row in lit.T], -1)
     return found
 

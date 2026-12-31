@@ -42,8 +42,8 @@ class Orbs(glows.Part):
 
 class Scanners(glows.Part):
     """l14/mobys/blarg_heavy_interceptor.c on patrol: a cone of light from its lamp, of two halves that are mirrored and turn to the camera,
-    a glow at the lamp and one on the ground. ``ways``: its movements, with ``aims``; ``bones``: its first two joints, the lamp's
-    place being the second, which turns round the first; ``fades``: which vertices of the cone shimmer, and from where."""
+    a glow at the lamp and one on the ground. ``ways``: its movements, with ``aims``; ``bones``: its first two points, the
+    lamp's arm and the lamp, which turns round the arm; ``fades``: which vertices of the cone shimmer, and from where."""
 
     def __init__(self, ways, bones, vertices, colours, fades, uvs, numbers, sizes, spot, textures):
         self.ways, self.bones, self.vertices, self.colours, self.fades, self.uvs = ways, bones, vertices, colours, fades, uvs
@@ -549,7 +549,7 @@ def scanners(r):
     if not found:
         return {}
     count, (size, ahead, apart), sizes = r.words(0x161418, 'i')[0], r.words(0x161474, '3f'), [struct.unpack_from('<2f', thing['settings'], 0x214) for thing, _way in found]
-    part = Scanners([way for _thing, way in found], particles.Reader(r.level).bones(8, 2), r.vectors(0x1D7A60, count, 3),
+    part = Scanners([way for _thing, way in found], particles.Reader(r.level).joints(8, 2), r.vectors(0x1D7A60, count, 3),
                     r.array(0x1D80C8, 'u1', count * 4).reshape(-1, 4), r.array(0x1D8210, '<i4', count), r.places(0x1D7E38, count),
                     (size, ahead, apart), sizes, rgba(r.words(0x161480, 'I')[0]), (r.picture(0x16), r.picture(0xB)))
     part.owners = (8,)

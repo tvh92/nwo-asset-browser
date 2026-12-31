@@ -10,7 +10,7 @@ import unittest
 
 import numpy as np
 
-from nwo.games.ps2 import ambient, disc, hidden, level, moby_motion, walkers
+from nwo.games.ps2 import ambient, disc, hidden, level, moby, moby_motion, spawned, walkers
 from nwo.levels.level_motion import Motion
 from tests.test_ps2_ambient import SQUARE, Room, placed
 
@@ -244,6 +244,27 @@ class DiscTests(unittest.TestCase):
         slots = [sorted(one.slots()) for one in self.found(4, 563)]
         self.assertEqual(slots.count([12]), 7)
         self.assertTrue(all(12 not in one for one in slots if one != [12]))
+
+    def test_an_interceptor_turns_its_lamp_to_its_light(self):
+        source, found = level.Level(self.disc, 14), self.found(14, 8)
+        aiming = [one for one in found if isinstance(one, walkers.Aims)]
+        self.assertGreater(len(aiming), 0)
+        blob = source.block(next(row[1] for row in source.classes('moby') if row[0] == 8))
+        self.assertEqual(walkers.INTERCEPTOR_LAMP, tuple(spawned.point_joint(blob, point) for point in (0, 1)))
+        parts = [part for part in moby.parts(blob, 'rac1')[0] if part['role'] == 'body']
+        look = moby_motion.pose(parts, blob, 'rac1', 8, others=[0])
+        lamp, front = look.used.tolist().index(walkers.INTERCEPTOR_LAMP[1]), moby.AXES.index(0)
+        for one in aiming:
+            frames = one.frames(look)
+            times = one.seconds * np.arange(len(frames)) / len(frames)
+            columns = one.sample(times)
+            out = lambda rows: np.einsum('nj,njk->nk', rows[:, np.argsort(moby.AXES)], columns[:, :3, :3])     # viewer's axes to the level
+            ways = out(frames[:, lamp, :, front])
+            rest = look.others[0][0][0, lamp]
+            at = out(frames[:, lamp, :, :3] @ (rest[:, :3].T @ (look.places[walkers.INTERCEPTOR_LAMP[1]] - rest[:, 3])) + frames[:, lamp, :, 3]) + columns[:, 3, :3]
+            wanted = one.aims(times) - at
+            wanted, ways = (v / np.linalg.norm(v, axis=1, keepdims=True) for v in (wanted, ways))
+            self.assertGreater((ways * wanted).sum(axis=1).min(), 0.9999)
 
     def test_nothing_that_waits_is_moved(self):
         source = level.Level(self.disc, 15)

@@ -286,7 +286,7 @@ Pools and rain were checked against the game's code in the emulator. The setting
   - the glass of the three ships in Umbris (529);
   - the glow at the ends of a sentry-bot's antennas (44). Its colour, like that of a mine (643), is the middle of the pulse that the code gives it;
   - the fans of light under water in Veldin Orbit (669) with the sparks along their edges.
-  - The search lights of Oltanis' interceptors (class 8, `l14/mobys/blarg_heavy_interceptor.c`): a cone from the lamp to the point the ship follows, a glow at the lamp and one on the ground.
+  - The search lights of Oltanis' interceptors (class 8, `l14/mobys/blarg_heavy_interceptor.c`): a cone from the lamp to the point the ship follows, a glow at the lamp and one on the ground. The lamp itself turns there too (`walkers.Aims`): the game yaws the joint of the class's point 0 and pitches that of point 1, and the light starts at point 1. The game leaves the ship's small sway out of those angles, so its light misses the point by that sway; here it meets it.
 
 **What a level creates** (`spawned.py`). `Group.at` gives the places of the objects of one class at any time; `live_effects.Effects.refresh` asks for them each frame, all at one time. The recording's objects of those classes are not shown.
 

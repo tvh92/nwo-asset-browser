@@ -113,11 +113,13 @@ class Pose:
     """How a class's parts are shown: ``parts`` in the pose they start in; ``bind`` the same in the bind pose with
     the joints of ``clip``; ``clip`` (F, J, 3, 4) and ``rate``, None for one that stands still; ``slot`` and ``whose``;
     ``sphere`` the centre and radius the game measures it by, in model units: its sequence's, else its class's;
-    ``others`` {slot: (its frames like ``clip``, its ticks)}."""
+    ``others`` {slot: (its frames like ``clip``, its ticks)}; ``used`` which of the skeleton's joints those of ``clip`` are, ``parents`` and
+    ``places`` (J, 3) those of the whole skeleton, in the first frame."""
 
     def __init__(self, parts):
         self.parts, self.bind, self.clip, self.rate, self.slot, self.whose = parts, parts, None, 0.0, None, ''
         self.sphere, self.others = None, {}
+        self.used = self.parents = self.places = None
 
     def note(self):
         return '' if not self.whose else f' · seq_{self.slot:02d} ({self.whose})'
@@ -191,7 +193,9 @@ def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True, 
             q, t, s = q[:1], t[:1], s[:1]
         fps, q, t, s = turning(fps, q, t, s, turns)
         out.whose = out.whose if out.whose != ASSUMED else TURNED
-    skin = anim.worlds(q, t, s, [j['parent'] for j in rig['joints']]) @ rig['inverse_binds']
+    parents = [j['parent'] for j in rig['joints']]
+    worlds = anim.worlds(q, t, s, parents)
+    skin = worlds @ rig['inverse_binds']
     if not np.isfinite(skin).all():
         raise ValueError('its pose is not finite')
     out.parts = [posed(part, skin[0]) for part in parts]
@@ -208,7 +212,7 @@ def pose(parts, blob, game, number=None, code=True, sequence=None, moving=True, 
     out.bind = [dict(part, joints=np.where(part['weights'] > 0, numbers[part['joints']], 0)) for part in parts]
     out.clip = thinned(skin, MOST_TURNING if turns else MOST_FRAMES)
     out.rate = len(out.clip) * fps / len(skin)
-    parents = [j['parent'] for j in rig['joints']]
+    out.used, out.parents, out.places = used, parents, worlds[0, :, :3, 3]
     for slot, read in more.items():
         _fps, q, t, s = anim.pose(read, rig)
         frames = (anim.worlds(q, t, s, parents) @ rig['inverse_binds'])[:, used, :3]
