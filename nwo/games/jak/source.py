@@ -223,7 +223,7 @@ class JakSource:
         stats = [(stem, path.stat().st_size, path.stat().st_mtime_ns) for stem, path in self.files.items()]
         self.layout_identity = sha(repr((INDEX_VERSION, _PARSER_SHA, stats)).encode())
         self.warnings, self._levels, self._lock, self._art, self._moods = [], OrderedDict(), threading.RLock(), None, None
-        self._remaps = {}
+        self._remaps, self._boxes = {}, {}
         index = self._cached_index()
         if index is None:
             index = self._build_index()
@@ -307,12 +307,29 @@ class JakSource:
 
     # -- eyes ----------------------------------------------------------------------------------------
 
+    def _object(self, stem):
+        """The level's object file, None without one."""
+        folder = self.data_path / f'decompiler_out/{self.game}/raw_obj'
+        return next((path for path in (folder / f'{stem}-vis.go', folder / f'{stem}.go') if path.is_file()), None)
+
+    def boxes(self, stem):
+        """``art.boxes`` of a level; none where they cannot be read."""
+        with self._lock:
+            if stem not in self._boxes:
+                path, found = self._object(stem), np.zeros((0, 2, 3))
+                if path is not None:
+                    try:
+                        found = art.boxes(path.read_bytes())
+                    except (OSError, ValueError) as error:
+                        self.log('warning', message=f'{path.name}: its boxes are not read: {error}')
+                self._boxes[stem] = found
+            return self._boxes[stem]
+
     def _remap(self, stem):
         """The level's own number of each texture that an art group names; empty for what all levels share."""
         with self._lock:
             if stem not in self._remaps:
-                folder, found = self.data_path / f'decompiler_out/{self.game}/raw_obj', {}
-                path = next((path for path in (folder / f'{stem}-vis.go', folder / f'{stem}.go') if path.is_file()), None)
+                found, path = {}, self._object(stem)
                 if path is not None:
                     try:
                         found = art.remap(path.read_bytes())

@@ -68,6 +68,8 @@ def read_live(folder, light, pools):
 class Mix:
     """The colours of a model, by number: which of a tree's, times what, or a whole one for a decal."""
 
+    light = None      # the ``LiveLight`` it follows
+
     def __init__(self, palettes, keys, mix):
         """``palettes``: (8, colours, 4) bytes; ``keys``: (vertices, 5) of a colour's number, 0 or a tint of three bytes, 1 for a whole one."""
         rows, self.index = np.unique(keys, axis=0, return_inverse=True)

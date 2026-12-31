@@ -228,7 +228,8 @@ def list_models(source, progress=None):
 # -- levels ----------------------------------------------------------------------------------------------
 
 def level_paths(source):
-    return list(source.levels)
+    from nwo.games.jak import one_world
+    return [*source.levels, *one_world.paths(source)]
 
 
 # -- the viewer's material preview -----------------------------------------------------------------------

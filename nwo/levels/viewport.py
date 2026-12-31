@@ -1405,6 +1405,9 @@ class LevelViewport(ModelViewport):
         gl = self._gl
         width, height = self.frame_size()
         gl.glViewport(0, 0, width, height)
+        if (self.world or {}).get("around") and self._ext:
+            from nwo.levels.jak_world import settle
+            settle(self)
         surroundings = self.world if self.show_sky and self._mode in ("Shaded", "Textured") else None
         background = (surroundings or {}).get("background")
         gl.glClearColor(*((*background, 1.0) if background else gl_color("viewport")))

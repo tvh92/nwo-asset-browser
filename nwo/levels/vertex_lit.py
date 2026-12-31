@@ -322,7 +322,7 @@ def draw_level(view):
     if view.world.get("effects") == "hig":   # materials with their own blend modes, sorted triangles and glow
         from nwo.viewer.hig_effects import draw_level as draw
         return draw(view)
-    if any(view.world.get(part) for part in ("sea", "pools", "parts")):
+    if any(view.world.get(part) for part in ("sea", "pools", "parts", "around")):
         return draw_with_water(view)
     if view.effects and view.effects.split():   # the level's sea comes before its shrubs and objects
         scenery = {id(model) for path, model in view._models.items() if path.startswith(("terrain/", "ties/"))}
@@ -340,9 +340,10 @@ def draw_level(view):
 def draw_with_water(view):
     """A level of Jak and Daxter: the flat sea, the level, its pools, the sea's waves near the camera, and its particles (nwo.levels.jak_ocean,
     jak_pools, jak_sparks). Its stored light may change with the clock (jak_light)."""
-    from nwo.levels import jak_light, jak_ocean, jak_pools, jak_sparks
-    jak_light.refresh(view, view._draw_list)
-    for part, paint in (("sea", jak_ocean.draw), (None, lambda view: draw_models(view, view._draw_list)), ("pools", jak_pools.draw),
+    from nwo.levels import jak_light, jak_ocean, jak_pools, jak_sparks, jak_world
+    drawn = jak_world.rows(view)
+    jak_light.refresh(view, drawn)
+    for part, paint in (("sea", jak_ocean.draw), (None, lambda view: draw_models(view, drawn)), ("pools", jak_pools.draw),
                         ("sea", lambda view: jak_ocean.draw(view, near=True)), ("parts", jak_sparks.draw_parts)):
         try:
             paint(view)
@@ -381,8 +382,13 @@ def draw_models(view, drawn, last=True):
     gl.glPolygonMode(view.GL_FRONT_AND_BACK, view.GL_FILL)
     gl.glDisable(view.GL_CULL_FACE)   # the console draws both faces
     gl.glEnable(view.GL_BLEND)
-    blend = 0
+    blend, held = 0, {}
     set_blend(view, blend)
+
+    def put(function, name, *values):   # a uniform that only this function sets, when it changes
+        if held.get(name) != values:
+            held[name] = values
+            function(u[name], *values)
     try:
         for soft in (0, 2, 1):
             sh.glUniform1i(u["uSoft"], soft)
@@ -407,16 +413,18 @@ def draw_models(view, drawn, last=True):
                     texture = (entry or {}).get("_c")
                     sh.glActiveTexture(view.GL_TEXTURE0)
                     gl.glBindTexture(view.GL_TEXTURE_2D, texture[0] if texture else 0)
-                    sh.glUniform1i(u["uHasTex"], 1 if texture else 0)
-                    sh.glUniform1i(u["uOpaque"], 1 if flags.get("opaque") else 0)
-                    sh.glUniform1i(u["uBlend"], blend)
-                    sh.glUniform1f(u["uCut"], flags.get("cut", 0.0))
+                    put(sh.glUniform1i, "uHasTex", 1 if texture else 0)
+                    put(sh.glUniform1i, "uOpaque", 1 if flags.get("opaque") else 0)
+                    put(sh.glUniform1i, "uBlend", blend)
+                    put(sh.glUniform1f, "uCut", flags.get("cut", 0.0))
                     gl.glDepthFunc(GL_LEQUAL if flags.get("after") else GL_LESS)
-                    sh.glUniform1f(u["uSolid"], flags.get("solid", SOLID))
-                    sh.glUniform1i(u["uMetal"], 1 if flags.get("metal") else 0)
+                    put(sh.glUniform1f, "uSolid", flags.get("solid", SOLID))
+                    put(sh.glUniform1i, "uMetal", 1 if flags.get("metal") else 0)
                     slide = flags.get("slide") or (entry or {}).get("slide")   # the clock -> the texture's offset
-                    sh.glUniform2f(u["uSlide"], *(slide(view.game_time()) if slide else (0.0, 0.0)))
-                    _bind_second(view, u, entry, flags.get("second"))
+                    put(sh.glUniform2f, "uSlide", *(slide(view.game_time()) if slide else (0.0, 0.0)))
+                    if flags.get("second") or held.get("second", True):
+                        _bind_second(view, u, entry, flags.get("second"))
+                        held["second"] = bool(flags.get("second"))
                 if rows is not light:
                     rows = light
                     sh.glActiveTexture(view.GL_TEXTURE0 + 1)

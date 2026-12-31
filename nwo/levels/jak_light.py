@@ -23,13 +23,18 @@ def numbers(mix):
 def refresh(view, drawn):
     """Mix the colours of the models in rows of the draw list for the clock and the camera; the context is current."""
     from nwo.levels.jak_ocean import native_eye, replace_pixels
-    light = (view.world or {}).get("live_light")
-    if light is None:
+    lights = (view.world or {}).get("live_light")
+    if lights is None:
         return
-    weights = light.weights(native_eye(view), view.game_time())
+    near, eye, seconds = lights if isinstance(lights, list) else [lights], native_eye(view), view.game_time()      # a list in the one world
+    weights_of = {id(light): light.weights(eye, seconds) for light in near}
     held = view.world.setdefault("pools_drawn", {})      # freed with the pools' textures
     for rows in {id(model): model["rows"] for _key, model, _span, _instances in drawn if (model.get("rows") or {}).get("mix")}.values():
-        if rows.get("weights") == weights:
+        light = rows["mix"].light
+        weights = weights_of.get(id(light))
+        if weights is None and "weights" not in rows:       # far off: once
+            weights = light.weights(eye, seconds)
+        if weights is None or rows.get("weights") == weights:
             continue
         pixels = _rows(rows["mix"].colours(weights))
         if "palette" not in rows:

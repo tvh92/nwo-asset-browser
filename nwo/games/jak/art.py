@@ -377,6 +377,16 @@ def remap(data):
     return {int(a): int(b) for a, b in (rows >> 20 << 16 | rows >> 8 & 0xFFF)}
 
 
+def boxes(data):
+    """(n, 2, 3): the least and the greatest corners, metres, of the boxes that a level's object file calls its own (``bsp-header``)."""
+    if len(data) < HEADER or struct.unpack_from('<IIH', data)[::2] != (NO_LINK, LINK_DATA):
+        raise ValueError('not a data object file')
+    words = Block(memoryview(data)[HEADER:HEADER + struct.unpack_from('<I', data, 12)[0]])
+    at = words.value('I', 148)
+    count = words.value('i', at) if at else 0
+    return np.frombuffer(words.block(at + 12, 32 * count), '<f4').reshape(-1, 2, 4)[..., :3].astype(np.float64) / METRE
+
+
 def fitting(group, clip):
     """The skeletons of ``group``, the one ``clip`` belongs to, that play it: those with its joints, or with as many where it does
     not name them. Where several do it is the

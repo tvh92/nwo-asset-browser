@@ -22,6 +22,8 @@ from nwo.games.jak.sparks import AT, BENT, CATCH_UP, STEPS, TICKS, Particles, Ta
 
 NOTICED = 8                  # of the shortest reach in a group: how far a camera moves before the group is run anew while the clock stands still
 LONGEST = 600                # steps that a group new to a picture has run before it, at most
+AT_ONCE = 8                  # steps done at most for one picture while the clock runs
+FARTHEST = 300.0             # metres past its bounds from which a group without a reach of its own is left out in the one world
 ECO = {1: 'yellow', 2: 'red', 3: 'blue', 4: 'green'}      # of a ``pickup-type``
 VENTS = {'ecovent': 'blue', 'ventblue': 'blue', 'ventred': 'red', 'ventyellow': 'yellow'}       # without a kind of its own (``fact-info``)
 ECO_MIDDLE = 3276.8 / METRE  # an eco cluster's height over its place
@@ -65,6 +67,12 @@ class Parts:
         inside = self.spheres[:, :3] @ planes[:, :3].T + planes[:, 3] >= -self.spheres[:, 3:]
         return inside.all(axis=1) | self.always
 
+    def near(self, eye):
+        """Whether a camera at ``eye``, metres, is where any group launches."""
+        places = self.spheres[self.drawn]
+        reach = np.minimum(self.reach[self.drawn] / METRE, FARTHEST) + places[:, 3]
+        return bool((np.linalg.norm(places[:, :3] - eye, axis=1) < reach).any())
+
     def advance(self, eye, seconds, planes, still=True):
         """Bring the particles to the time ``seconds`` for a camera at ``eye``, metres. The groups in the first picture, and those that come into
         view or much nearer while the clock stands ``still``, have run before: as long as their particles live. Else a group starts when it comes into view.
@@ -72,9 +80,11 @@ class Parts:
         now, seen, eye = int(seconds * STEPS), self.seen(planes), np.asarray(eye) * METRE
         if self.done is not None and now < self.done:
             self.reset()
-        if now == self.done and not still:
-            return
+        if not still:       # of a level that was out of reach: it starts, or goes on, from here
+            self.done = now if self.done is None else max(self.done, now - AT_ONCE)
         if self.done is None or now == self.done:
+            if not still:
+                return
             far = np.linalg.norm(self.particles.emitters['place'] - eye, axis=1)
             moved = np.abs(far - self.ran_at) > self.notices
             seen &= far < self.reach
@@ -124,9 +134,13 @@ def launches(actor, kinds):
     return None
 
 
-def read_parts(source, stem, light, rows):
-    """(``Parts`` or None without any, {why: number of actors of which something is left out}, number of actors) for the actors ``rows`` of a level file."""
-    kinds, names = files(source.moods.folder)
+def read_parts(source, stem, light, rows, held=None):
+    """(``Parts`` or None without any, {why: number of actors of which something is left out}, number of actors) for the actors ``rows`` of a level file.
+    ``held`` keeps the tables for the next level."""
+    held = {} if held is None else held
+    if 'files' not in held:
+        held['files'] = files(source.moods.folder)
+    kinds, names = held['files']
     count, why, asked, placed = 0, Counter(), [], []
     for actor in rows:
         try:
@@ -140,7 +154,9 @@ def read_parts(source, stem, light, rows):
     count += len(asked)
     if not asked:
         return None, why, count
-    tables, groups = Tables(source.moods.folder, names), {}
+    if 'tables' not in held:
+        held['tables'] = Tables(source.moods.folder, names)
+    tables, groups = held['tables'], {}
     for actor, name, up in asked:
         if name not in groups:
             try:

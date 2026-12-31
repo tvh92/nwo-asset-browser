@@ -14,6 +14,7 @@ from nwo.levels.jak_ocean import client_arrays, native_eye, replace_pixels, zone
 from nwo.levels.vertex_lit import FOG, FOG_UNIFORMS, GL_CLAMP_TO_EDGE, GL_REPEAT, _pixels, _program, delete_textures, set_fog
 
 ZONE = "pools"
+REST = 300.0                 # metres from which a pool of the one world stands still, without sparks
 ROOM = 10.0                  # metres around a pool for its waves and sparks
 BLANK = np.zeros((1, 1, 4), np.uint8)
 GL_LINEAR_MIPMAP_LINEAR, GL_GENERATE_MIPMAP = 0x2703, 0x8191
@@ -72,6 +73,23 @@ def _textures(view, pool):
     return out
 
 
+def rests(view, pool, eye):
+    return view.world.get("around") is not None and pool.distance(eye) > REST
+
+
+def surface(view, pool, eye, seconds):
+    """``Pool.surface`` as the driver takes it, kept while the pool rests."""
+    held = view.world.setdefault("pools_resting", {})
+    if not rests(view, pool, eye):
+        held.pop(id(pool), None)
+    elif id(pool) in held:
+        return held[id(pool)]
+    found = [np.ascontiguousarray(a, np.float32) for a in pool.surface(eye, seconds)]
+    if rests(view, pool, eye):
+        held[id(pool)] = found
+    return found
+
+
 def in_view(view, pools, eye, seconds):
     """The pools of which something can be in the picture. One that is not is left alone, and its sparks catch up when it is again."""
     planes, held, out = jak_sparks.view_planes(view), view.world.setdefault("pools_reach", {}), []
@@ -102,8 +120,8 @@ def draw(view):
         sh.glUniform1i(u["uShineTex"], 1)
         set_fog(view, u)
         for pool, names in zip(shown, textures):
-            positions, normals, colours = (np.ascontiguousarray(a, np.float32) for a in pool.surface(eye, seconds))
-            if pool.sparks:
+            positions, normals, colours = surface(view, pool, eye, seconds)
+            if pool.sparks and not rests(view, pool, eye):
                 pool.sparks.advance(pool, eye, seconds, positions, still=not view.clock_runs())
                 sparkling.append(pool.sparks)
             uvs, tris = np.ascontiguousarray(pool.uvs(seconds), np.float32), np.ascontiguousarray(pool.tris, np.uint32)

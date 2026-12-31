@@ -62,6 +62,10 @@ An install without the art groups still shows its models at rest.
   - The shimmer of heat is a polygon that shows a copy of the picture so far, with a ring around its middle that shows what lies nearer to it or further out.
   - Levels are shown as at the start of the game: a vent that opens later has no eco, and launch pads have no rays, as Jak carries no blue eco.
   - Left out, and counted with the reason in the log: actors that name no group or one the source lacks, and launchers that it lacks. The drops in the grotto on Sentinel Beach are one of these: that actor launches them by its own code.
+- **One world:** `levels/whole-world` (`one_world.py`, `nwo/levels/jak_world.py`) loads the 21 level files of the story together; the game keeps all of them in the same coordinates, so nothing is moved. `intro`, `demo` and `title` are left out. The camera starts at Sandover Village.
+  - Fog, sky and the light on the sea are those of the level whose boxes (`bsp-header`, `art.boxes`) are nearest to the camera, and fade into the next as fast as the game's do. An enclosed level counts only for a camera inside it. That rule for a camera away from the boxes is this viewer's; the game has two levels loaded and knows no other place.
+  - The sea goes on beside the levels that have none of their own, which is this viewer's choice too.
+  - From 400 metres on, a level's plants and the enclosed levels (caves, the Lost Precursor City, the lava tube, the citadel) are left out; from inside an enclosed level, all far levels are. Pools stand still from 300 metres on, and particles run only within their reach.
 - **Not drawn in levels:** the shine of environment maps on anything but sea and pools, so metal and glass look flat; other placed objects, with the particles they launch themselves, such as Jak's zoomer. Scenery in the wind stands still.
 
 Without `goal_src` in the install a level opens with its first palette and no fog, sky or sea, and says so.

@@ -174,13 +174,13 @@ class _Loader:
             self.error(self.zone(POOLS), error)
         return []
 
-    def read_parts(self):
+    def read_parts(self, held=None):
         """(the level's particles or None, its number of actors that launch some)"""
         if not self.wanted(PARTS) or self.light.mood is None:      # without the game's source
             return None, 0
         try:
             stem = self.path.split('/', 1)[1]
-            found, why, count = parts.read_parts(self.source, stem, self.light, pools.entities(self.source, self.level.name))
+            found, why, count = parts.read_parts(self.source, stem, self.light, pools.entities(self.source, self.level.name), held)
             for reason, number in why.most_common():
                 self.source.log('info', message=f'{self.zone(PARTS)}: {number} of {count} actors lack something: {reason}')
             return found, len(found.drawn) if found else 0
@@ -231,6 +231,7 @@ class _Loader:
             columns = [None if c is None else np.concatenate([c, whole if c is colours else c[used]]) for c in columns]
         if palettes is not None:
             columns[2] = live_light.Mix(palettes, columns[2], mixed)
+            columns[2].light = self.live
         return (zone, f'{zone}/{self.level.name}/{name}', *columns, {path: np.concatenate(rows).astype(np.int64) for path, rows in faces.items()})
 
     def terrain(self, zone):
@@ -284,6 +285,9 @@ class _Loader:
             colours[:, 3] = WHOLE
             yield 'collision', f'collision/{self.level.name}', positions, np.zeros((len(found), 2), np.float32), colours, normals, {COLLISION: tris}
 
+    def pieces(self, zone):
+        return self.terrain(zone) if zone in ('terrain', 'distant') else dict(ties=self.ties, shrubs=self.shrubs, collision=self.collision)[zone]()
+
     # -- posting
 
     def post(self, piece):
@@ -328,8 +332,6 @@ class _Loader:
         # Without a sky that can be read, the fog's colour stands behind a level under the open sky.
         out.put(('world', dict(background=light.fog['colour'] if light.sky and light.fog and not shells else (0.0, 0.0, 0.0), fog=light.fog,
                                sky=shells, sea=sea, pools=water, parts=motes, live_light=self.live)))
-        makers = dict(terrain=lambda: self.terrain('terrain'), ties=self.ties, shrubs=self.shrubs,
-                      distant=lambda: self.terrain('distant'), collision=self.collision)
         zones = [name for name in ZONES if self.wanted(name)]
         out.put(('zones', [self.zone(name) for name in zones + [SEA] * bool(sea) + [POOLS] * bool(water) + [PARTS] * bool(launchers)]))
         for name, count in ((SEA, bool(sea)), (POOLS, len(water)), (PARTS, launchers)):
@@ -338,7 +340,7 @@ class _Loader:
         for name in zones:
             count = 0
             try:
-                for piece in makers[name]():
+                for piece in self.pieces(name):
                     if self.cancel.is_set():
                         return
                     if piece is None:
@@ -358,7 +360,11 @@ class _Loader:
 
 def load_level(source, path, out, cancel, zone_filter=None):
     """Background loader of one level; posts to ``out`` until ``cancel`` is set."""
+    from nwo.games.jak import one_world
     try:
-        _Loader(source, path, out, cancel, zone_filter).run()
+        if path == one_world.PATH:
+            one_world.load(source, out, cancel, zone_filter)
+        else:
+            _Loader(source, path, out, cancel, zone_filter).run()
     except _ERRORS as error:
         out.put(('fatal', f'{type(error).__name__}: {error}'))

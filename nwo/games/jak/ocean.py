@@ -165,10 +165,15 @@ class Sea:
         # Parts drawn flat though the game has no sea there, and parts with some whose other tiles are drawn as well (``uncovered``).
         self.fill = self.edge = np.zeros((CELLS * FINE,) * 2, bool)
         self.name, self.waves = name, read_waves(folder).astype(np.float32)
-        self.ambient = np.array(light.ambient, np.float32) * LIGHT
-        self.lights = [(np.array(way, np.float32), np.array(colour, np.float32) * LIGHT) for way, colour in light.lights]
-        self.shine = tuple(light.shine)
+        self.fitted = False      # whether ``fill`` and ``edge`` are of some ground
+        self.light([(light, 1.0)])
         self.mirrored, self.over = pictures[0].astype(np.float32), pictures[1]
+
+    def light(self, moods):
+        """Light it by [(``goal.Light``, its share)]."""
+        self.ambient = sum(np.array(light.ambient, np.float32) * LIGHT * share for light, share in moods).astype(np.float32)
+        self.lights = [(np.array(way, np.float32), np.array(colour, np.float32) * LIGHT * np.float32(share)) for light, share in moods for way, colour in light.lights]
+        self.shine = tuple(sum(light.shine[i] * share for light, share in moods) for i in range(3))
 
     def at(self, eye):
         """(``Map``, the height of its surface) for a camera at ``eye``."""

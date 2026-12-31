@@ -168,6 +168,9 @@ def draw(view, near=False):
     if sea is None:
         return
     record = view.world.get("sea_drawn")
+    if record is not None and record.sea is not sea:
+        record.release(view)
+        record = None
     if record is None:
         record = view.world["sea_drawn"] = Drawn(view, sea)
     if not near:
