@@ -142,7 +142,8 @@ def _parts(source, stem, level, model, lod, names):
                    normals=vertices['normal'].astype(np.float64), uvs=vertices['uv'].astype(np.float64), joints=None,
                    weights=None, faces={path: local[rows] for path, rows in faces.items()},
                    # merc2.vert and .frag: texture x vertex colour x light x 2, so 1 is a whole (128 as stored).
-                   vertex_colour=vertices['rgba'].astype(np.float64) / 128)
+                   vertex_colour=vertices['rgba'].astype(np.float64) / 128,
+                   bones=(vertices['matrices'], vertices['weights']))
 
 
 def _names(source, stem):

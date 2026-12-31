@@ -2,7 +2,8 @@
 
 A level has hundreds of draws and the whole world thousands, each a texture of one model, so what is looked up for a draw counts. ``Ready`` holds
 that for every row of the viewport's draw list, with the sphere around its triangles (``nwo.games.jak.scene.spheres``), and one array operation
-finds the draws in the picture. The models of these levels have one instance in its own place, and nothing of them moves by itself.
+finds the draws in the picture. The models of the scenery have one instance in its own place, and nothing of them moves by itself. What the level
+places (``nwo.games.jak.objects``) has its light from the mood instead, and ``vertex_lit.draw_models`` draws it.
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import numpy as np
 
 from nwo.levels import level_motion, sway
 
+FAINTEST = 4.0               # pixels across, under which all objects of one model in the one world are left out
 SMALLEST = 1.5               # pixels across, under which a draw of the one world is left out
 
 
@@ -23,7 +25,11 @@ class Ready:
         from nwo.levels.vertex_lit import SOLID
         self.of, self.models, self.draws = drawn, [], []
         numbers, spheres, solid, soft, owner = {}, [], [], [], []
+        placed = {}
         for key, model, (first, count), groups in drawn:
+            if model.get("mood"):
+                placed.setdefault(id(model), (model, tuple(model["path"].split("/")[:2]), groups, []))[3].append((key, model, (first, count), groups))
+                continue
             light, entry = model.get("rows"), view._materials.get(key[0]) or {}
             if light is None:
                 continue
@@ -44,6 +50,22 @@ class Ready:
                 soft.append(number)
         self.owner, self.spheres = np.array(owner, np.int64), np.array(spheres, np.float64).reshape(-1, 4)
         self.passes = (0, np.array(solid, np.int64)), (1, np.array(soft, np.int64))
+
+        # The objects: (model, (zone, level), its groups, its rows of the draw list), and where all of their instances start.
+        self.placed, moods = list(placed.values()), [row[0]["mood"] for row in placed.values()]
+        self.places = np.concatenate([mood["places"] for mood in moods]) if moods else np.zeros((0, 3))
+        self.starts = np.cumsum([0, *(len(mood["places"]) for mood in moods)])[:-1]
+        self.sizes = np.array([mood["size"] for mood in moods])
+
+    def in_picture(self, counts, resting=frozenset(), smallest=None):
+        """The rows of the objects to draw. ``counts``: {instance buffer: instances in the picture}; the others as for ``seen``, by the nearest
+        instance of a model."""
+        shown = np.ones(len(self.placed), bool)
+        if smallest is not None and len(shown):
+            eye, size = smallest
+            shown = self.sizes >= size * np.sqrt(np.minimum.reduceat(((self.places - eye) ** 2).sum(1), self.starts))
+        return [row for number in np.flatnonzero(shown).tolist() for _model, name, groups, rows in self.placed[number:number + 1]
+                if name not in resting and any(counts.get(group[0], group[1]) for group in groups) for row in rows]
 
     def seen(self, planes, resting=frozenset(), smallest=None):
         """Which draws can be in the picture: by the camera's ``planes``, by the (zone, level) of its model, and by its size with ``smallest``,
@@ -73,8 +95,8 @@ def ready(view):
     return held["found"]
 
 
-def draw(view, found, shown):
-    """Draw the ``shown`` of a ``Ready``, what writes depth and then the rest, and the outline."""
+def draw(view, found, shown, last=True):
+    """Draw the ``shown`` of a ``Ready``, what writes depth and then the rest, and after the ``last`` the outline."""
     from nwo.levels import vertex_lit as lit
     from nwo.viewer.hig_effects import end_blend, set_blend
     from nwo.viewer.shading import INSTANCE_ATTRIBUTES
@@ -88,6 +110,7 @@ def draw(view, found, shown):
     sh.glUniform2f(u["uSlide"], 0.0, 0.0)
     sh.glUniform4f(u["uLightCentre"], 0.0, 0.0, 0.0, 0.0)
     lit.set_fog(view, u)
+    lit.set_mood(view, u, None)
     view._begin_attributes()
     gl.glBlendFunc.argtypes, gl.glDepthMask.argtypes, gl.glDepthFunc.argtypes = [ctypes.c_uint] * 2, [ctypes.c_ubyte], [ctypes.c_uint]
     gl.glIsEnabled.restype, gl.glIsEnabled.argtypes = ctypes.c_ubyte, [ctypes.c_uint]
@@ -153,7 +176,8 @@ def draw(view, found, shown):
             sh.glActiveTexture(unit0 + unit)
             bind(flat, 0)
     view._bound_vao = view._front = None
-    lit.outline_selected(view)
+    if last:
+        lit.outline_selected(view)
     if culled:
         gl.glEnable(view.GL_CULL_FACE)
     view._end_attributes()
@@ -161,7 +185,7 @@ def draw(view, found, shown):
 
 
 def prepare(view):
-    """(the ``Ready``, which of its draws are shown, a row of the draw list for each model of those), or None for ``vertex_lit.draw_models``."""
+    """(the ``Ready``, which of its draws are shown, a row of the draw list for each model of those, the rows of the objects in the picture), or None for ``vertex_lit.draw_models``."""
     from nwo.levels.jak_ocean import native_eye
     from nwo.levels.jak_sparks import view_planes
     from nwo.levels.viewport import FOV_DEGREES
@@ -171,4 +195,5 @@ def prepare(view):
     around = view.world.get("around") is not None
     size = SMALLEST * 2 * math.tan(math.radians(FOV_DEGREES) / 2) / view.frame_size()[1]
     shown = found.seen(view_planes(view), view.world.get("resting", frozenset()), (native_eye(view), size) if around else None)
-    return found, shown, [(None, found.models[number][0], None, None) for number in np.unique(found.owner[shown]).tolist()]
+    placed = found.in_picture(view._cull_counts, view.world.get("resting", frozenset()), (native_eye(view), size * FAINTEST / SMALLEST) if around else None)
+    return found, shown, [(None, found.models[number][0], None, None) for number in np.unique(found.owner[shown]).tolist()], placed

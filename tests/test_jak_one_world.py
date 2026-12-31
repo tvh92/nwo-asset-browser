@@ -73,6 +73,7 @@ class SurroundingsTests(unittest.TestCase):
         self.assertIn(('terrain', 'cave'), far)
         self.assertIn(('shrubs', 'canyon'), far)
         self.assertNotIn(('terrain', 'canyon'), far)
+        self.assertIn(('enemies', 'canyon'), far)
         self.assertFalse({name for _zone, name in far} & {'beach'})      # the camera's own
 
     def test_from_inside_no_far_level_is_drawn(self):

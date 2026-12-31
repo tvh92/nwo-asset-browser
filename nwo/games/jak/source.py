@@ -223,7 +223,7 @@ class JakSource:
         stats = [(stem, path.stat().st_size, path.stat().st_mtime_ns) for stem, path in self.files.items()]
         self.layout_identity = sha(repr((INDEX_VERSION, _PARSER_SHA, stats)).encode())
         self.warnings, self._levels, self._lock, self._art, self._moods = [], OrderedDict(), threading.RLock(), None, None
-        self._remaps, self._boxes = {}, {}
+        self._remaps, self._boxes, self._catalogue = {}, {}, None
         index = self._cached_index()
         if index is None:
             index = self._build_index()
@@ -394,6 +394,15 @@ class JakSource:
             if self._moods is None:
                 self._moods = goal.Moods(self.data_path / f'goal_src/{self.game}')
             return self._moods
+
+    @property
+    def catalogue(self):
+        """The ``catalogue.Catalogue`` of the install: what the actors of its levels look like."""
+        from nwo.games.jak.catalogue import Catalogue
+        with self._lock:
+            if self._catalogue is None:
+                self._catalogue = Catalogue(self.data_path / f'goal_src/{self.game}')
+            return self._catalogue
 
     def rig(self, key):
         """The ``Rig`` of a model, None when the install has no skeleton for it. Its levels of detail share it."""

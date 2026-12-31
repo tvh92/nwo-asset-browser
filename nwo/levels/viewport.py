@@ -897,6 +897,8 @@ class LevelViewport(ModelViewport):
             from nwo.levels.vertex_lit import rows_texture
             record["rows"] = rows_texture(self, geometry["instance_colours"], geometry.get("colour_mix"))
             record["metal_sphere"], record["light_centre"] = geometry.get("metal_sphere"), geometry.get("light_centre")
+            if geometry.get("mood"):   # every instance has the same colours (nwo.games.jak.scene)
+                record["mood"], record["rows"]["vertices"] = geometry["mood"], 0
         if geometry.get("keep_shape"):   # see-through triangles are sorted by the view (nwo.viewer.hig_effects)
             from nwo.viewer.hig_effects import level_shape
             record["effect_shape"] = level_shape(geometry)

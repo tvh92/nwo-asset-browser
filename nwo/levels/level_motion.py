@@ -121,12 +121,13 @@ class Motion:
         self.at += len(self.blocks[-1])
         return at, len(matrices)
 
-    def clip(self, key, matrices, rate):
-        """Keep a clip: (F, J, 3, 4) joint matrices from the bind pose."""
+    def clip(self, key, matrices, rate, bounded=True):
+        """Keep a clip: (F, J, 3, 4) joint matrices from the bind pose. ``bounded``: its poses count for ``bounds``."""
         if self.joints != matrices.shape[1]:
             raise ValueError(f'a clip of {matrices.shape[1]} joints on a skeleton of {self.joints}')
         self.clips[key] = (*self._put(matrices), rate, matrices)
-        self.boxes.append(self._box(matrices))
+        if bounded:
+            self.boxes.append(self._box(matrices))
 
     def play(self, instance, key, share=0.0):
         """Let an instance play a kept clip, from ``share`` of its length on."""
@@ -140,6 +141,11 @@ class Motion:
         """Move instances along (F, 3, 4) matrices, in the model's own space."""
         self.rows[instances, 1] = (*self._put(matrices), rate, phase)
         self.boxes.append(('track', np.asarray(matrices)))
+
+    def track_all(self, matrices, rate, phases):
+        """Move every instance along the same matrices, each from its own first key."""
+        self.track(slice(None), matrices, rate)
+        self.rows[:, 1, 3] = phases
 
     def _box(self, matrices):
         """Corners around every pose: each joint's vertices stay in a ball around where the joint takes their middle."""

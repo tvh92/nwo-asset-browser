@@ -18,7 +18,7 @@ The level files (FR3) are compressed with zstd, which Python 3.14 has built in. 
 - **Levels:** terrain, scenery and foliage in the level viewer, with the light the game stores in them at noon, its fog, its sky, its sea and its pools of water, dark eco, lava and mud ([Levels](#levels)).
 - **Jak II:** the same for its characters, objects and textures, with the skull gems of the metal heads (`composed.py`), which stand still here. Its level files are read, but the level viewer does not open them yet: their light is in other tables.
 - **Read, not shown yet:** skeletons, animation clips and blend shapes.
-- **Not read yet:** placed objects other than pools and lava falls, cutscene clips.
+- **Not read yet:** cutscene clips.
 - **Not available yet:** model export.
 
 The preview uses the viewer's light, not the game's, and leaves out the alpha of the vertices, which differs from a whole in about 2% of the draws (it does weaken a shine).
@@ -67,12 +67,20 @@ An install without the art groups still shows its models at rest.
   - The sea is that of the level the camera is in, and lies only where the game's map has it; in a level without one there is none, as in the game. Where neither ground nor sea lies, the colour of the fog stands in for the game's black, which no path in it looks down on.
   - From 400 metres on, a level's plants and the enclosed levels (caves, the Lost Precursor City, the lava tube, the citadel) are left out; from inside an enclosed level, all far levels are. Pools stand still from 300 metres on, and particles run only within their reach. A draw smaller than one and a half pixels is left out.
 - **Speed:** `nwo/levels/jak_draw.py` draws the scenery once a level is loaded: the same picture as `vertex_lit.draw_models` from a list made ready beforehand, without the draws that are out of view. While the clock runs, the picture on the sea is made anew at most every 30 ms.
-- **Not drawn in levels:** the shine of environment maps on anything but sea and pools, so metal and glass look flat; other placed objects, with the particles they launch themselves, such as Jak's zoomer. Scenery in the wind stands still.
+- **What a level places:** three zones, `objects`, `characters` and `enemies`, posted as actors, so the viewer's "Actors" switch hides them and a click names one.
+  - `catalogue.py` reads from the GOAL source what each type of actor looks like: its setup names a skeleton group and a first state, that state's code names the clip. Types that decide by more (crates, platforms by level, bridges) and those that are not there at the start of the game have hand-written tables in it.
+  - `objects.py` places them and moves platforms (their `sync` and path), precursor orbs, lava balloons, the citadel's turning discs, fish and drillers. `roamers.py` lets enemies patrol: the game's rules run step by step over the level's nav mesh (in `<level>-vis.go`) until a walker is back at a point it left before, and that stretch repeats. They patrol as if Jak stood close by unnoticed.
+  - They are lit by the mood, not by stored colours (`uMood` in `nwo/levels/vertex_lit.py`), and their shine is a second pass.
+  - The viewer's own choices: the repeat; random numbers from the actor's own number; a fish keeps one speed and one line beside its path. In the one world, a level's actors are left out from 150 m off, and a model whose nearest actor is under 4 pixels.
+  - Not shown: who hides until Jak comes near (sharks, snakes, spiders on threads, the yeti), who comes later in the story, and flocks (seagulls, bats, the pelican). These stand still where the game moves them: puffers, balloon lurkers, wall platforms, cave elevators, windmills in the wind. The reasons are in the log.
+- **Not drawn in levels:** the shine of environment maps on the scenery, and the particles that placed objects launch themselves, such as Jak's zoomer. Scenery in the wind stands still.
 
 Without `goal_src` in the install a level opens with its first palette and no fog, sky or sea, and says so.
 
 ## Values that are easy to get wrong
 
+- **An actor's `scale`:** `process-drawable-from-entity!` sets the size to one, so the `scale` in a level's file does not count, except where a type reads it itself (`SIZED` in `objects.py`).
+- **Joint numbers in the source:** `node-list data` starts with the process itself, so its numbers are one higher than the joints of an art group.
 - 4096 units are a metre. Texture and vertex alpha run to 128, which is opaque or a whole.
 - The picture is texture x vertex colour x light x 2 (`merc2.vert`, `merc2.frag`).
 - A character vertex's matrix `n` is joint `n - 1`.

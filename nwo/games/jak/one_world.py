@@ -6,8 +6,8 @@ Here all are loaded, so the ``Surroundings`` choose: the level whose boxes are n
 camera inside it. From one to the next everything fades as fast as in the game.
 
 The viewer's own choice is that rule for a camera far from any box. The sea lies only where the game's map has it, without what a single level's is filled up with.
-What only counts nearby (particles, changing light, the movement of pools) rests in levels that are far off, and from afar their plants
-and the enclosed levels, which the game never shows from outside, are left out. The drawing is ``nwo.levels.jak_world``.
+What only counts nearby (particles, changing light, the movement of pools) rests in levels that are far off, and from afar their plants, what they
+place and the enclosed levels, which the game never shows from outside, are left out. The drawing is ``nwo.levels.jak_world``.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from nwo.games.jak import ocean, scene
+from nwo.games.jak import objects, ocean, scene
 
 PATH = 'levels/whole-world'
 LEFT_OUT = ('intro', 'demo', 'title')      # scenes for films and menus, which stand in the place of others
@@ -26,6 +26,7 @@ RAMP = 0.0033 * 60                         # of a whole fade in a second
 INSIDE, OUTSIDE = 8.0, 16.0                # metres from its boxes within which a camera enters an enclosed level, and leaves it
 KEEP = 10.0                                # metres that another level must be nearer
 FAR = 400.0                                # metres from its boxes from which an enclosed level, and any level's plants, are left out
+ACTORS = 150.0                             # metres from a level's boxes from which what it places is left out
 NEARBY = 250.0                             # metres from a level's boxes within which its changing light is kept up
 SEAS = {'*ocean-map-village1*': '*ocean-map-village1*', '*ocean-map-village2*': '*ocean-map-village2*', ocean.SUNKEN: '*ocean-map-village2*'}
 
@@ -130,7 +131,10 @@ class Surroundings:
         inside = self.current is not None and self.current.enclosed
         distances = self.distances(eye) if self.places else {}
         far = [place for place in list(self.places) if place is not self.current and distances.get(place.name, 0.0) > FAR]
-        return frozenset((zone, place.name) for place in far for zone in (scene.ZONES if place.enclosed or inside else ('shrubs',)))
+        found = {(zone, place.name) for place in far for zone in (scene.ZONES if place.enclosed or inside else ('shrubs',))}
+        found.update((zone, name) for name, distance in distances.items()
+                     if distance > ACTORS and (self.current is None or name != self.current.name) for zone in objects.ZONES)
+        return frozenset(found)
 
     def parts(self, eye):
         """The particles of the levels of which some group can launch or be seen."""
@@ -175,8 +179,8 @@ def load(source, out, cancel, zone_filter=None):
     """Background loader of the whole world; posts what ``scene.load_level`` posts for a level."""
     from nwo.levels.scene import core_bounds
     started, around, pools, held = time.perf_counter(), Surroundings(), [], {}
-    materials, cache, counts, models, area = set(), {}, Counter(), 0, None
-    names = [name for name in (*scene.ZONES, scene.SEA, scene.POOLS, scene.PARTS) if not zone_filter or name in zone_filter or f'{PATH}/{name}' in zone_filter]
+    materials, cache, counts, count_models, totals, reasons, models, area = set(), {}, Counter(), Counter(), Counter(), Counter(), 0, None
+    names = [name for name in (*scene.ZONES, scene.SEA, scene.POOLS, scene.PARTS, *objects.ZONES) if not zone_filter or name in zone_filter or f'{PATH}/{name}' in zone_filter]
     for stem in stems(source):
         if cancel.is_set():
             return
@@ -219,13 +223,23 @@ def load(source, out, cancel, zone_filter=None):
                         models += 1
             except scene._ERRORS as error:
                 area.error(area.zone(name), error)
+        shown, own = area.actors()
+        for name, (instances, number) in shown.items():
+            counts[name] += instances
+            count_models[name] += number
+            models += number
+        for key, value in (own or {}).items():
+            if key == 'reasons':
+                reasons.update(value)
+            elif isinstance(value, int):
+                totals[key] += value
         if points:      # the camera starts there; it stays where it is while the rest loads
             out.put(('bounds', core_bounds(np.concatenate(points))))
     if area is None:
         raise ValueError('no level of the world could be read')
     counts[scene.SEA] = len(around.seas)
     for name in names:
-        out.put(('zone', dict(zone=f'{PATH}/{name}', instances=counts[name], models=counts[name] if name in scene.ZONES else 0, actors=0)))
+        out.put(('zone', dict(zone=f'{PATH}/{name}', instances=counts[name], models=counts[name] if name in scene.ZONES else count_models[name], actors=0)))
     seconds = time.perf_counter() - started
     out.put(('done', dict(geometry_seconds=seconds, total_seconds=seconds, translation_cache=None, models=models, materials=len(materials),
-                          actors=None, actor_seconds=0.0)))
+                          actors=dict(totals, skipped_skinned=0, reasons=dict(reasons), duplicates=[]) if totals else None, actor_seconds=0.0)))

@@ -65,6 +65,8 @@ uniform int uLights; uniform vec4 uLightAt[8];   // place, radius
 uniform vec4 uLightColour[8];                    // w: the share faces turned away get, negative
 uniform vec4 uLightCentre;                       // the model's middle; w: 0 each vertex by itself, 1 a tie or shrub, 2 a moby
 out vec2 vUV; out vec4 vColour; out float vDepth;
+uniform int uMood; uniform vec3 uMoodAmbient; uniform vec3 uMoodWay[3]; uniform vec3 uMoodColour[3];   // a character of Jak and Daxter: the level's own light
+uniform vec2 uMoodGlow;  // what that light is multiplied with, and what is added
 flat out vec2 vFade;     // an object a running level creates: its own alpha, and whether it adds to the picture
 uniform vec2 uSlide;     // how far the texture has slid
 """ + METAL + level_motion.VERTEX + """
@@ -80,6 +82,11 @@ void main() {
         row = texelFetch(uPalette, ivec2(number % 4096, number / 4096), 0);
     }
     vColour = row * (255.0 / 128.0);
+    if (uMood > 0) {
+        vec3 n = normalize(normal.x * aInst0.xyz + normal.y * aInst1.xyz + normal.z * aInst2.xyz), light = uMoodAmbient;
+        for (int i = 0; i < 3; i++) light += max(dot(n, uMoodWay[i]), 0.0) * uMoodColour[i];
+        vColour.rgb = min(vColour.rgb * (light * uMoodGlow.x + uMoodGlow.y), vec3(255.0 / 128.0));
+    }
     if (uLights > 0) {   // the level code's point lights, over the stored light
         vec3 n = normalize(normal.x * aInst0.xyz + normal.y * aInst1.xyz + normal.z * aInst2.xyz);
         vec3 from = p, way = vec3(0.0), sum = vec3(0.0);
@@ -155,13 +162,19 @@ void main() {
     gl_FragColor = vec4(colour * alpha, add ? 0.0 : alpha);
 }
 """
-SECOND_KINDS = NORMAL, EYE, SPHERE, STORED = 1, 2, 3, 4   # where the coordinates come from (nwo.games.ps2.static)
+SECOND_KINDS = NORMAL, EYE, SPHERE, STORED, MIRROR = 1, 2, 3, 4, 5   # where the coordinates come from (nwo.games.ps2.static)
 SECOND_VERTEX = """
 in vec3 aStaticPackedVector;      // the vertex's unit normal, or its coordinates
 uniform int uSecond;              // SECOND_KINDS, 0 for none
 uniform vec2 uSecondSlide;
 out vec2 vUV2;
-vec2 secondUV() {
+vec2 secondUV(vec3 normal, vec3 view) {
+    if (uSecond == 5) {           // Jak and Daxter's environment maps (nwo.viewer.vertex_tint), of the moved normal
+        vec3 back = normalize(view) * vec3(1.0, -1.0, 1.0);
+        vec3 turned = normalize(mat3(gl_ModelViewMatrix) * (normal.x * aInst0.xyz + normal.y * aInst1.xyz + normal.z * aInst2.xyz)) * vec3(-1.0, 1.0, -1.0)
+                      - vec3(0.0, 0.0, 1.0);
+        return vec2(0.5) - 0.5 * (back + turned * dot(back, turned) / min(turned.z, -1e-6)).xy;
+    }
     if (uSecond == 4) return aStaticPackedVector.xy + uSecondSlide;
     mat3 turn = mat3(gl_ModelViewMatrix);
     if (uSecond == 3) {           // a sphere map in the class's own axes, which are the games'
@@ -181,7 +194,7 @@ vec2 secondUV() {
 """
 SECOND_FRAGMENT = """
 in vec2 vUV2;
-uniform int uSecond; uniform sampler2D uSecondTex; uniform vec3 uSecondColour;
+uniform int uSecond; uniform sampler2D uSecondTex; uniform vec3 uSecondColour; uniform vec3 uMoodShine;
 uniform vec3 uSecondShare;        // keep, amount, 1 where the first pass's alpha scales the amount
 """
 
@@ -196,12 +209,12 @@ def _put(text, pairs):
 
 SCENERY_VERTEX = _put(VERTEX, [("void main() {", SECOND_VERTEX + sway.VERTEX + "void main() {"),
                                ("+ aInst3.xyz;\n", "+ aInst3.xyz;\n    p = swayed(p, aInst3);\n"),
-                               ("+ uSlide;\n", "+ uSlide;\n    vUV2 = uSecond != 0 ? secondUV() : vec2(0.0);\n")])
+                               ("    vDepth = -view.z;\n", "    vDepth = -view.z;\n    vUV2 = uSecond != 0 ? secondUV(normal, view.xyz) : vec2(0.0);\n")])
 SCENERY_FRAGMENT = _put(FRAGMENT, [("void main() {", SECOND_FRAGMENT + "void main() {"), ("""add ? 0.0 : alpha);
 """, """add ? 0.0 : alpha);
     if (uSecond != 0) {
         float share = uSecondShare.y * (uSecondShare.z > 0.5 ? texel.a * vColour.a : 1.0);
-        vec3 more = fogged(min(texture(uSecondTex, vUV2).rgb * uSecondColour, vec3(1.0)), vDepth, false);
+        vec3 more = fogged(min(texture(uSecondTex, vUV2).rgb * uSecondColour * uMoodShine, vec3(1.0)), vDepth, false);
         gl_FragColor.rgb = gl_FragColor.rgb * uSecondShare.x + more * share;
     }
 """)])
@@ -219,8 +232,9 @@ void main() { gl_FragColor = uHasTex != 0 ? texture2D(uTex, vUV) * vColour : vCo
 """
 UNIFORMS = ("uTex", "uRows", "uVertices", "uPalette", "uNumbers", "uHasTex", "uOpaque", "uSoft", "uFogColour", "uFogRange",
             "uFogReciprocal", "uFogPlanes", "uBlend", "uCut", "uSolid", "uLights", "uSlide", "uMetal", "uMetalSphere", "uLightCentre", *level_motion.UNIFORMS,
+            "uMood", "uMoodAmbient", "uMoodGlow", *(f"{name}[{i}]" for name in ("uMoodWay", "uMoodColour") for i in range(3)),
             *(f"{name}[{i}]" for name in ("uLightAt", "uLightColour") for i in range(8)))
-SECOND_UNIFORMS = ("uSecond", "uSecondSlide", "uSecondTex", "uSecondColour", "uSecondShare")
+SECOND_UNIFORMS = ("uMoodShine", "uSecond", "uSecondSlide", "uSecondTex", "uSecondColour", "uSecondShare")
 SECOND_UNIT = 3
 PALETTE_UNIT = 4
 GL_COLOR_ARRAY, GL_RGBA, GL_RGBA8, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_REPEAT = 0x8076, 0x1908, 0x8058, 0x2600, 0x812F, 0x2901
@@ -317,6 +331,20 @@ def _bind_second(view, u, entry, second):
         sh.glActiveTexture(view.GL_TEXTURE0)
 
 
+def set_mood(view, u, mood):
+    """The light on a character of Jak and Daxter, dict(ambient, lights, glow, shine) of nwo.games.jak.scene; None for a model with its own."""
+    sh = view._shading
+    sh.glUniform1i(u["uMood"], 1 if mood else 0)
+    sh.glUniform3f(u["uMoodShine"], *(mood["shine"] if mood else (1.0, 1.0, 1.0)))
+    if mood:
+        sh.glUniform3f(u["uMoodAmbient"], *mood["ambient"])
+        sh.glUniform2f(u["uMoodGlow"], *mood["glow"])
+        for i in range(3):
+            way, colour = mood["lights"][i] if i < len(mood["lights"]) else ((0.0, 1.0, 0.0), (0.0, 0.0, 0.0))
+            sh.glUniform3f(u[f"uMoodWay[{i}]"], *way)
+            sh.glUniform3f(u[f"uMoodColour[{i}]"], *colour)
+
+
 def draw_level(view):
     """Draw the viewport's draw list with the stored light, then outline the selected model."""
     if view.world.get("effects") == "hig":   # materials with their own blend modes, sorted triangles and glow
@@ -347,7 +375,9 @@ def draw_with_water(view):
 
     def scenery(view):
         if prepared:
-            jak_draw.draw(view, *prepared[:2])
+            jak_draw.draw(view, *prepared[:2], last=not prepared[3])
+            if prepared[3]:
+                draw_models(view, prepared[3])
         else:
             draw_models(view, drawn)
     for part, paint in (("sea", jak_ocean.draw), (None, scenery), ("pools", jak_pools.draw),
@@ -389,8 +419,9 @@ def draw_models(view, drawn, last=True):
     gl.glPolygonMode(view.GL_FRONT_AND_BACK, view.GL_FILL)
     gl.glDisable(view.GL_CULL_FACE)   # the console draws both faces
     gl.glEnable(view.GL_BLEND)
-    blend, held = 0, {}
+    blend, held, mood = 0, {}, None
     set_blend(view, blend)
+    set_mood(view, u, None)
 
     def put(function, name, *values):   # a uniform that only this function sets, when it changes
         if held.get(name) != values:
@@ -441,6 +472,9 @@ def draw_models(view, drawn, last=True):
                     if light.get("palette"):
                         sh.glActiveTexture(view.GL_TEXTURE0 + PALETTE_UNIT)
                         gl.glBindTexture(view.GL_TEXTURE_2D, light["palette"])
+                    if mood is not model.get("mood"):
+                        mood = model.get("mood")
+                        set_mood(view, u, mood)
                     level_motion.bind(view, u, model)
                     sh.glUniform4f(u["uLightCentre"], *model.get("light_centre") or (0.0, 0.0, 0.0, 0.0))
                 if flags.get("metal"):
