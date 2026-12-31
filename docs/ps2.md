@@ -358,6 +358,14 @@ Eight levels were compared with the game's own drawing in the emulator, from two
 - Level 16's sheet gets shorter in the game as the camera tilts; here it does not.
 - The game draws it with next to no fog, and here it has none.
 
+### Going Commando's liquids between corners
+
+Levels 14 and 19 have lava that class 4959 draws: 8 x 8 points between four corner objects (class 4400) of its group. `liquids.vats` reads the settings and `effects.Vats` draws it, under `effects` in the zone list. The points wave but at the edges, the texture sways, the colour changes from point to point, and some rise and sink. `emitters.Bubbles` makes what rises from them, under `particles`. In level 14 the points and waves equal those of the running game, for the ones that move at the level's start. Differences:
+
+- The game draws each one only while the player is in an area of its own; here all show.
+- The game starts to raise one when it wakes; here all start with the level's time.
+- No fog is drawn on it. Whether the game does was not checked.
+
 ### Going Commando's weather
 
 `weather.py` computes the rain of levels 1 (Oozla) and 15 and the snow of levels 7 and 19 around the viewer's camera, without a running level. The rules were read from the USA v2.00 programs; the height map, collision, boxes and pictures come from the disc. It is in the zone list under `particles`.
@@ -382,9 +390,8 @@ The game makes a lamp's halo as a particle that lasts one tick. `lamps.py` draws
 - 1134, the Platinum Bolt (17 levels): rays and sparks; the bolt turns and bobs, from a random start.
 - 803, the Swingshot Node (10 levels): lights that go through it. The game turns the node to its camera; here it stays as placed. Nodes that wait for something give nothing.
 - 3260, the Megacorp Hover Tank (levels 9 and 20): five jets. The game thins them while the tank is out of view.
-- 4092 (level 3): smoke. 2198 (7 levels): bursts of sparks.
-
-Not done: the jets of the Megacorp Trooper (class 3343), which come from a torso that the level's code makes and that is not shown, and class 4959 (levels 14 and 19), a liquid surface with bubbles.
+- 4092 (level 3): an orange glow below a hovering robot. 2198 (7 levels): bursts of sparks.
+- 3343, the Megacorp Trooper (levels 9 and 20): the level places its legs only, and the torso (3342) that their code makes stands on them here, in the same zone. It has two jets, which burn while it goes somewhere or fights. Here they burn on the four of level 9 that have a way to go from the start. Those stand still in the viewer and play their first sequence, where the game plays another, so the jets sit 0.1 unit lower.
 
 ## Limits
 

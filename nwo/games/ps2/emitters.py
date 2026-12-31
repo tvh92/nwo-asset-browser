@@ -11,7 +11,7 @@ import types
 
 import numpy as np
 
-from nwo.games.ps2 import ambient, anim, kinds, liquids, moby, moby_motion, particles, spawned
+from nwo.games.ps2 import ambient, anim, effects, kinds, liquids, moby, moby_motion, particles, spawned
 from nwo.games.ps2.effects import TICK
 
 RED, YELLOW, BLUE = (0xCF0000FF, 0x000000CF), (0x6000FFFF, 0x00000080), (0xEFFF7F4F, 0x00FF0000)    # the first and the last colour of a jet
@@ -124,6 +124,70 @@ class Tanks(Jointed):
             particles.trails_of(e, places, speeds, *BLUE, r.integers(10, 16, count), size, -size)
 
 
+# -- the Megacorp Trooper -----------------------------------------------------------------------------------------
+
+LEGS, TORSO = 3343, 3342          # the level places the legs
+PATH, WAITS = 0x2B0, 0x31F        # in their settings: the way they go, and whether they hide until something happens
+
+
+def troopers(level):
+    """[(zone, the legs in it)]: what stands under each Megacorp Trooper, as large as its code makes it."""
+    zones, known = {}, kinds.load(level.game)
+    for o in liquids.later_objects(level):
+        if o['number'] == LEGS:
+            zones.setdefault(kinds.zone(known.get(LEGS, kinds.MOBYS), o['mission']), []).append(dict(o, scale=ambient.SCALES[LEGS]))
+    return sorted(zones.items())
+
+
+class Torsos(spawned.Group):
+    """Class 3342: the torso that each pair of legs makes when it wakes (level 9, 0x3F9170). It goes with their point 0, turned as they are,
+    and plays the same sequence (0x3FA598, 0x3F9F70)."""
+
+    moves = True
+
+    def __init__(self, level, things, zone=None):
+        self.hips, self.zone = spawned.Joints(types.SimpleNamespace(level=level), things, 0), zone
+        super().__init__(TORSO, self.at(0.0, None)[0], things)
+        self.paces = np.ones(len(things))
+
+    def at(self, clock, _eye):
+        found = self.hips.matrices.copy()
+        found[:, 3] = self.hips(clock)
+        return found, np.ones(len(found))
+
+
+class Flying(particles.Emitter):
+    """The two jets on a Megacorp Trooper's back (level 9, 0x3F8CD0). They burn while it goes somewhere or fights: here on those that
+    have a way to go from the start, though the viewer lets them stand."""
+
+    reach = 320.0
+
+    def __init__(self, level, things):
+        super().__init__([o['position'] for o in things])
+        self.torsos, reader = Torsos(level, things), types.SimpleNamespace(level=level)
+        held = [dict(o, number=TORSO) for o in things]
+        self.points = [spawned.Joints(reader, held, point) for point in (5, 6)]
+
+    def tick(self, e, on):
+        r, count = e.random, len(on)
+        stand = self.torsos.at(e.now * TICK, None)[0]
+        speeds = np.outer(r.uniform(1.7, 3.0, count) * TICK, (0, 0, -1))
+        for spots in self.points:
+            spots.matrices = stand
+            places = spots(e.now * TICK)[on]
+            colours, life, size = (RED, (18, 23), 40) if e.now & 1 else (YELLOW, (20, 25), 80)
+            particles.trails_of(e, places, speeds, *colours, r.integers(*life, count), size, -10)
+            size = r.integers(10, 26, count)
+            particles.trails_of(e, places, speeds, *BLUE, r.integers(10, 16, count), size, -size)
+
+
+def torsos(level):
+    """[``Torsos``] of a level of Going Commando, one for each zone of the viewer that has Troopers."""
+    if level.game != 'rac2' or not any(number == TORSO for number, *_rest in level.classes('moby')):
+        return []
+    return [Torsos(level, things, zone) for zone, things in troopers(level)]
+
+
 class Smoking(Jointed):
     """Class 4092 (level 3, 0x41F680): two puffs of smoke a tick, which sink."""
 
@@ -170,6 +234,37 @@ class Sparking(Fixed):
                          [particles.tween(0x80000080, 0x80008080, r.random(count)), particles.tween(0x00000080, 0x00008080, r.random(count))], times, 0x1003C)
 
 
+class Bubbles(particles.Emitter):
+    """What rises from the liquids of class 4959 (level 14, 0x391E18): one at a time, anywhere on them, unless something is close above."""
+
+    KIND, PICTURE, ROOM, LOOKS = 98, 3, 1.0, 4.0
+
+    def __init__(self, level, liquid):
+        self.all = [(k, s) for k, s in enumerate(liquid.all) if s['bubble']]
+        self.liquid = liquid
+        super().__init__([np.append(liquid.places[k].mean(0), s['level']) for k, s in self.all])
+        self.reach = 128.0 + max(np.linalg.norm(liquid.places[k] - liquid.places[k].mean(0), axis=1).max() for k, _s in self.all)
+        self.collision = effects.Collision(level.block(struct.unpack_from('<i', level.index, 0x14)[0]))
+
+    def tick(self, e, on):
+        side = self.liquid.SIDE
+        for i in self.due(on):
+            k, s = self.all[i]
+            size, clear, spin, life, self.wait[i], pull = s['bubble']
+            (x, y), points = e.random.uniform(0, side - 1.01, 2), self.liquid.places[k]
+            corner = int(y) * side + int(x)
+            place = points[corner] + (points[corner + 1] - points[corner]) * (x % 1) + (points[corner + side] - points[corner]) * (y % 1)
+            place = np.array([[*place, self.liquid.heights(k, e.now)[corner]]])
+            way = np.array([[0.0, 0.0, self.LOOKS]])
+            above = self.collision.around(place[0], (place + way)[0])
+            if effects.shares(place, way, above, np.zeros(len(above), int))[0] * self.LOOKS <= self.ROOM:
+                continue
+            p = e.make(self.KIND, 1, colour=0x808080 | clear << 24, life=life, size=size * particles.UNIT, position=place, far=128, blend=particles.ADDED,
+                       texture=e.pictures(self.KIND)[self.PICTURE], spin=e.random.integers(0, 255, 1))
+            p.f[:, 10], p.f[:, 11], p.f[:, 12] = self.liquid.stands(s, e.now)[1], pull, -size * particles.UNIT / life
+            p.b[:, 0x34], p.b[:, 0x35] = -(clear // life) & 255, spin
+
+
 GIVERS = {4551: Crystals, 1134: Bolts, 803: Nodes, 3260: Tanks, 4092: Smoking, 2198: Sparking}
 
 
@@ -178,19 +273,24 @@ def waits(o):
     return o['number'] == 803 and len(o['settings']) >= 0x40 and {*struct.unpack_from('<I', o['settings'], 0x30), *struct.unpack_from('<I', o['settings'], 0x3C)} != {ALWAYS}
 
 
-def made(level):
-    """[the particles that the objects of a level of Going Commando give off], or []. They go with the zones of the viewer that the objects are in."""
+def made(level, liquid=None):
+    """[the particles that the objects of a level of Going Commando give off], or []. They go with the zones of the viewer that the objects are in.
+    ``liquid``: the level's ``effects.Vats``, for their bubbles."""
     if level.game != 'rac2':
         return []
     known, groups = kinds.load(level.game), {}
     for o in liquids.later_objects(level):
         if o['number'] in GIVERS and not waits(o):
             groups.setdefault((o['number'], kinds.zone(known.get(o['number'], kinds.MOBYS), o['mission'])), []).append(o)
-    if not groups:
+    for zone, things in troopers(level):
+        if walking := [o for o in things if struct.unpack_from('<i', o['settings'], PATH)[0] >= 0 and not o['settings'][WAITS]]:
+            groups[LEGS, zone] = walking
+    bubbling = liquid is not None and any(s['bubble'] for s in liquid.all)
+    if not groups and not bubbling:
         return []
     found, lists = [], {}
     for (number, zone), things in sorted(groups.items()):
-        emitter = GIVERS[number](level, things)
+        emitter = (Flying if number == LEGS else GIVERS[number])(level, things)
         emitter.number = number, zone
         found.append(emitter)
 
@@ -198,9 +298,9 @@ def made(level):
         if kind not in lists:
             lists[kind] = liquids.particle_textures(level, kind, 10)
         return lists[kind]
-    out = particles.Particles(found, pictures)
+    out = particles.Particles(found + ([Bubbles(level, liquid)] if bubbling else []), pictures)
     out.belongs = {emitter.number: emitter.number[1] for emitter in found}
     return [out]
 
 
-__all__ = ['GIVERS', 'made']
+__all__ = ['GIVERS', 'made', 'torsos']

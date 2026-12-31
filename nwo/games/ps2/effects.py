@@ -549,6 +549,69 @@ class OpenSea(Ocean):
         return surface(np.concatenate(positions)[order], np.concatenate(uvs)[order], np.concatenate(colours)[order], runs)
 
 
+class Vats:
+    """Going Commando's liquids between four corners, class 4959 (level 14, 0x3907C0): 8 x 8 points that wave but at the edges, with a texture
+    that sways. ``settings``: [dict(corners (4, 2) in the order the game goes round them, level, rise: how far it goes up, ticks: how long
+    that takes, high, low: how long it stays, wave: its height, turns: a point's place in the wave (a column, a row, a tick), shade: what
+    slows the colour's change, tile, sway: of the texture, still: (columns, rows) whether those edges keep still, texture)]."""
+
+    fogged = False
+    SIDE = 8
+
+    def __init__(self, settings, seed=1):
+        random, count = np.random.default_rng(seed), self.SIDE ** 2
+        self.all, self.level_time = settings, 0.0
+        self.paces = np.stack([random.uniform(0.5, 2.0, count), random.uniform(0.002, 0.006, count)])     # one set of waves for all
+        self.column, self.row = np.arange(count) % self.SIDE, np.arange(count) // self.SIDE
+        edge = lambda at: (at == 0) | (at == self.SIDE - 1)
+        u, v = self.column[:, None] / (self.SIDE - 1), self.row[:, None] / (self.SIDE - 1)
+        self.places, self.waves = [], []
+        for s in settings:
+            a, b, c, d = np.asarray(s['corners'], np.float64)
+            near, far = a + (b - a) * u, d + (c - d) * u
+            self.places.append(near + (far - near) * v)
+            self.waves.append(np.where(edge(self.column) & s['still'][0] | edge(self.row) & s['still'][1], 0.0, s['wave']))
+        corner = np.array([y * self.SIDE + x for y in range(self.SIDE - 1) for x in range(self.SIDE - 1)])
+        self.order = (corner[:, None] + (0, 1, self.SIDE, 1, self.SIDE, self.SIDE + 1)).ravel()
+
+    def step(self, _ticks, _eye, _forward):
+        pass
+
+    @staticmethod
+    def stands(s, time):
+        """(how far above its lowest place one stands at a tick, how far it goes in one)."""
+        if not s['rise']:
+            return 0.0, 0.0
+        ticks, at = s['ticks'], time % (2 * s['ticks'] + s['high'] + s['low'])
+        down = at >= ticks + s['high']
+        share = min((at - (ticks + s['high']) if down else at) / ticks, 1.0)
+        gone = 2 * share ** 2 if share < 0.5 else 1 - 2 * (1 - share) ** 2
+        speed = 4 * s['rise'] / ticks * min(share, 1 - share)
+        return (s['rise'] * (1 - gone), -speed) if down else (s['rise'] * gone, speed)
+
+    def heights(self, k, time):
+        """(64,) of the points of one."""
+        s = self.all[k]
+        column, row, tick = s['turns']
+        wave = np.sin(2 * math.pi * np.modf(self.column * column + self.row * row + time * tick)[0])
+        return s['level'] + self.stands(s, time)[0] + wave * self.waves[k]
+
+    def frame(self, _eye, _forward):
+        time, side = self.level_time / TICK, self.SIDE
+        sway = np.concatenate([np.zeros(side), np.sin(2 * math.pi * np.modf(time * self.paces[1])[0])])     # nought before the first
+        near = lambda column, row: sway[side + np.fmod(self.row + row, side) * side + np.fmod(self.column + column, side)]
+        about = lambda c, r: near(c, r) + near(c + 1, r) + near(c - 1, r) + near(c, r + 1) + near(c, r - 1)
+        moved = np.stack([about(0, 0), about(4, 4)], 1)
+        positions, uvs, colours, runs = [], [], [], []
+        for k, s in enumerate(self.all):
+            shade = (48 * np.cos(2 * math.pi * np.modf(time * self.paces[0] / s['shade'])[0]) + 80).astype(np.uint8)
+            positions.append(np.column_stack([self.places[k], self.heights(k, time)])[self.order])
+            uvs.append((np.stack([self.column, self.row], 1) * s['tile'] + moved * s['sway'])[self.order])
+            colours.append(np.stack([np.full(len(shade), 128, np.uint8), shade, shade, np.full(len(shade), 128, np.uint8)], 1)[self.order])
+            runs.append((s['texture'], 0x88, (0, 0), 0, k * len(self.order), len(self.order)))
+        return surface(np.concatenate(positions), np.concatenate(uvs), np.concatenate(colours), runs)
+
+
 # -- the ground ------------------------------------------------------------------------------------------
 
 class Collision:

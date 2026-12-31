@@ -12,7 +12,7 @@ import unittest.mock
 
 import numpy as np
 
-from nwo.games.ps2 import ambient, effects, emitters, lamps, liquids, weather
+from nwo.games.ps2 import ambient, effects, emitters, lamps, liquids, particles, weather
 from nwo.levels import live_effects
 
 ISO, ISO_2 = os.environ.get('RAC1_ISO', ''), os.environ.get('RAC2_ISO', '')
@@ -360,6 +360,41 @@ class LaterWeatherTests(unittest.TestCase):
         self.assertEqual(len(flurry.frame(self.UP, self.AHEAD)['particles']['kind']), 0)
 
 
+class VatTests(unittest.TestCase):
+    def vat(self, **values):
+        return effects.Vats([dict(dict(corners=[(0, 0), (7, 0), (7, 14), (0, 14)], level=10.0, rise=0.0, ticks=100, high=20, low=30, wave=0.5,
+                                       turns=(0.06, 0.05, 0.003), shade=250.0, tile=0.6, sway=0.05, still=(True, True), texture='a', bubble=None), **values)])
+
+    def test_its_points_lie_between_the_corners(self):
+        made = self.vat(wave=0.0)
+        np.testing.assert_allclose(made.places[0][[0, 7, 9, 63]], [(0, 0), (7, 0), (1, 2), (7, 14)], atol=1e-9)
+        frame = made.frame(None, None)
+        self.assertEqual((len(frame['positions']), frame['runs']), (294, [('a', 0x88, (0, 0), 0, 0, 294)]))
+        self.assertTrue(np.allclose(frame['positions'][:, 1], 10.0))
+
+    def test_it_waves_but_at_the_edges(self):
+        made = self.vat()
+        off = made.heights(0, 40).reshape(8, 8) - 10
+        self.assertEqual(np.abs(np.concatenate([off[0], off[7], off[:, 0], off[:, 7]])).max(), 0.0)
+        self.assertGreater(np.abs(off[1:7, 1:7]).max(), 0.3)
+        loose = self.vat(still=(False, False)).heights(0, 40).reshape(8, 8) - 10
+        self.assertNotEqual(loose[0, 1], 0.0)
+
+    def test_it_rises_stays_and_sinks(self):
+        s = self.vat(rise=12.0).all[0]
+        self.assertEqual([effects.Vats.stands(s, t)[0] for t in (0, 50, 100, 119, 170, 220, 249)], [0, 6, 12, 12, 6, 0, 0])
+        for t in (30, 80, 140, 200):                      # the speed is the way a tick goes
+            self.assertAlmostEqual(effects.Vats.stands(s, t)[1], effects.Vats.stands(s, t + 0.5)[0] - effects.Vats.stands(s, t - 0.5)[0], places=6)
+
+    def test_a_bubble_fades_and_shrinks_as_it_rises(self):
+        p = particles.Rows(np.zeros((1, 16), '<u4'))
+        p.colour[:], p.life[:], p.size[:], p.f[:, 11], p.f[:, 12] = 0x40808080, 64, 6400.0, -0.5, -100.0
+        p.b[:, 0x34], p.b[:, 0x35] = 255, 3
+        for _ in range(3):
+            self.assertFalse(particles.UPDATES[98](p, None).any())
+        self.assertEqual((int(p.b[0, 7]), int(p.spin[0]), float(p.size[0]), float(p.position[0, 2])), (61, 9, 6100.0, 1.5))
+
+
 class LampTests(unittest.TestCase):
     def test_a_halo_shows_from_the_front_and_pulses(self):
         turned = np.array([np.eye(3), np.diag([-1.0, -1, 1])])
@@ -445,6 +480,9 @@ class OpenSeaDiscTests(unittest.TestCase):
             if entry.number == 14:
                 turning = [what for what in ambient.movements(own)[0].values() if isinstance(what, ambient.Moves) and what.seconds < 3]
                 self.assertEqual(len(turning), 39)                             # the lamps, two seconds a turn
+                self.vats(own)
+            if entry.number == 9:
+                self.troopers(own)
             if found:
                 heights[entry.number] = [round(sea['level'], 1) for sea in found]
             for sea in found:
@@ -456,12 +494,27 @@ class OpenSeaDiscTests(unittest.TestCase):
         self.assertEqual(len(falling[7].s['boxes']), 4)
         self.assertEqual(halos, {(4, 3325): 4, (6, 3325): 32, (7, 3325): 28, (12, 3325): 7, (13, 3325): 29, (16, 4337): 64})
         for key, count in {(3, 4092, 'characters_missions'): 5, (3, 2198, 'mobys'): 4, (9, 803, 'mobys'): 4, (9, 3260, 'characters_missions'): 3,
+                           (9, 3343, 'characters_missions'): 4,
                            (19, 4551, 'mobys_mission_12'): 68, (20, 1134, 'crates'): 2}.items():
             self.assertEqual(given[key], count)
         rain, eye = falling[1], np.array([288.17, 402.72, 118.99])             # where the level starts
         rain.step(120, eye, np.array([0.54, 0.84, -0.07]))
         self.assertGreater(len(rain.rings['life']), 100)                       # its swamp
         self.assertAlmostEqual(float(np.median(rain.splashes['position'][:, 2])), 115.2, places=1)
+
+    def vats(self, own):
+        settings, pictures = liquids.vats(own)
+        self.assertEqual((len(settings), len(pictures)), (12, 1))
+        np.testing.assert_allclose(settings[0]['corners'], [(247.22, 205.75), (234.55, 222.43), (318.31, 299.48), (327.66, 290.2)], atol=0.01)
+        bubbles = next(one for one in emitters.made(own, effects.Vats(settings))[0].emitters if isinstance(one, emitters.Bubbles))
+        self.assertEqual(len(bubbles.places), 12)
+
+    def troopers(self, own):
+        torsos = emitters.torsos(own)
+        self.assertEqual([(one.zone, len(one.matrices)) for one in torsos], [('characters_missions', 43)])
+        legs = emitters.troopers(own)[0][1]
+        off = np.linalg.norm(torsos[0].at(0.0, None)[0][:, 3] - [o['position'] for o in legs], axis=1)
+        np.testing.assert_allclose(off, 1.566, atol=0.01)                      # as in the running game
 
 
 class DiscTests(unittest.TestCase):

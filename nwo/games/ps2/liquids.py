@@ -462,7 +462,7 @@ def placed(level):
 def later_objects(level):
     """What ``objects`` gives, of a level of Going Commando: also each one's ``index`` in the table and its ``mission``, -1 for none."""
     gameplay = level.gameplay()
-    word, size, number, place, *_rest = world._MOBYS['rac2']
+    word, size, number, place, colour = world._MOBYS['rac2']
     table, data = struct.unpack_from('<2i', gameplay, PVARS_2)
     found = []
     for i, row in enumerate(world._table(gameplay, word, size)):
@@ -473,7 +473,9 @@ def later_objects(level):
             settings = gameplay[data + offset:data + offset + length]
         numbers = struct.unpack_from('<6f', row, place)
         found.append(dict(index=i, number=struct.unpack_from('<i', row, number)[0], mission=struct.unpack_from('<i', row, 4)[0], position=numbers[:3],
-                          rotation=numbers[3:], scale=struct.unpack_from('<f', row, number + 4)[0], settings=settings))
+                          rotation=numbers[3:], scale=struct.unpack_from('<f', row, number + 4)[0], settings=settings,
+                          group=struct.unpack_from('<i', row, GROUP_2)[0], colour=tuple(v & 0xFF for v in struct.unpack_from('<3i', row, colour)),
+                          select=world.moby_select(struct.unpack_from('<i', row, colour + 12)[0])))
     return found
 
 
@@ -507,6 +509,34 @@ def open_seas(level):
                        heights=part_heights(level, struct.unpack_from('<i', own, 0x30)[0]))
             hides, lower = words(0x40, 4), words(0x50, 4)
         found.append(dict(sea, hides=[box(i) for i in hides], lower=[(box(i), float(box(i)[3][2]) + 0.15) for i in lower]))
+    return found, pictures.named
+
+
+VAT, CORNER, GROUP_2 = 4959, 4400, 0x58      # a liquid between corners and one of those; which group an object is in
+
+
+def vats(level):
+    """([``effects.Vats``' settings], {name: RGBA picture}) of a level of Going Commando. The game draws each only while the player is in
+    an area of its own. ``bubble``: (size, alpha, spin, life, how many ticks apart, pull) of what rises from it, or None."""
+    if level.game != 'rac2':
+        return [], {}
+    pictures, objects, found = Pictures(level), later_objects(level), []
+    for o in objects:
+        if o['number'] != VAT:
+            continue
+        words, numbers = struct.unpack_from('<40i', o['settings']), struct.unpack_from('<40f', o['settings'])
+        corners = {}
+        for other in objects:
+            if other['number'] == CORNER and other['group'] == o['group']:
+                at = struct.unpack_from('<i', other['settings'], 0x14)[0]
+                corners[at if 0 <= at < 4 else 0] = other['position']
+        flags = words[19]
+        if len(corners) < 4 or flags & 4:
+            continue
+        found.append(dict(corners=[corners[i][:2] for i in range(4)], level=corners[0][2], rise=numbers[6], ticks=words[7] if words[7] > 0 else 20,
+                          high=words[3], low=words[4], wave=numbers[13], turns=(numbers[14], numbers[15], 1 / numbers[12]), shade=numbers[9],
+                          tile=numbers[10], sway=numbers[11], still=(bool(flags & 1), bool(flags & 2)), texture=pictures(words[18] + 0x3F),
+                          bubble=None if flags & 8 else (numbers[30], words[31], words[29], words[32], words[33], numbers[34])))
     return found, pictures.named
 
 

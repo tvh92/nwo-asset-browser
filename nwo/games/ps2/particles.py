@@ -768,9 +768,20 @@ def running(p, _e):
     return over
 
 
+def bubble(p, _e):
+    """Kind 98 of Going Commando (level 14, 0x34AFC0): fades, shrinks and turns as it goes, faster and faster."""
+    over = timer(p.life)
+    p.b[:, 7] += p.b[:, 0x34]
+    p.position[:] += p.f[:, 8:11]
+    p.spin[:] += p.b[:, 0x35]
+    p.size[:] += p.f[:, 12]
+    p.f[:, 10] -= p.f[:, 11]
+    return over
+
+
 UPDATES = {1: splash, 2: spark, 4: trailing, 5: swelling, 6: driven, 8: puffing_up, 11: blazing, 15: shrinking, 16: debris, 21: flaring, 22: exhaust, 23: smoking, 26: following,
            34: bubbling, 35: spraying, 40: flame, 43: glowing, 41: ageing, 45: rippling, 46: widening, 53: crackling, 56: foaming, 57: pulsing,
-           59: ageing, 60: drifting, 62: orbiting, 64: bursting, 71: seeking, 73: snowflake, 77: blowing, 79: running}
+           59: ageing, 60: drifting, 62: orbiting, 64: bursting, 71: seeking, 73: snowflake, 77: blowing, 79: running, 98: bubble}
 
 
 # -- the engine -----------------------------------------------------------------------------------------------------

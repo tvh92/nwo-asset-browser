@@ -209,6 +209,7 @@ class _Loader:
         self.models, self.materials, self.cache, self.points = 0, set(), {}, []
         self.wraps = {}     # {material path: (S, T)}: what the first class with it says
         self.seas = None    # what ``open_seas`` found
+        self.vats = None    # and ``vats``
         self.weathers = None    # and ``weather``
         self.liquid, self.rain = 0, False   # triangles of the computed liquids; whether it rains
         self.moved = None   # what ``movements`` found
@@ -473,7 +474,7 @@ class _Loader:
         """Of a game whose programs are not run: the zone of what is computed, where the level has any."""
         if live.supported(self.game):
             return [name for name in EFFECT_ZONES if self.wanted(name)]
-        there = dict(effects=self.open_seas()[0], particles=self.falling())
+        there = dict(effects=self.open_seas()[0] or self.liquids()[0], particles=self.falling())
         return [name for name, found in there.items() if found and self.wanted(name)]
 
     def open_seas(self):
@@ -485,24 +486,43 @@ class _Loader:
                 self.error('effects', error)
         return self.seas
 
+    def liquids(self):
+        """([the level's ``effects.Vats``, if it has some], their pictures)."""
+        if self.vats is None:
+            try:
+                settings, pictures = liquids.vats(self.world.level)
+                self.vats = [effects.Vats(settings)] if settings else [], pictures
+            except _ERRORS as error:
+                self.vats = [], {}
+                self.error('effects', error)
+        return self.vats
+
+    def torsos(self):
+        """Post the parts of characters that a level's code makes, whose program is not run."""
+        try:
+            self.show_groups([group for group in emitters.torsos(self.world.level) if self.wanted(group.zone)])
+        except _ERRORS as error:
+            self.error('effects', error)
+
     def falling(self):
         """The rain or snow of a level whose program is not run, the halos of its lamps and what its objects give off."""
         if self.weathers is None:
             try:
-                self.weathers = weather.made(self.world.level) + lamps.made(self.world.level) + emitters.made(self.world.level)
+                self.weathers = weather.made(self.world.level) + lamps.made(self.world.level) + emitters.made(self.world.level, *self.liquids()[0])
             except _ERRORS as error:
                 self.weathers = []
                 self.error('effects', error)
         return self.weathers
 
     def show_seas(self, zones):
-        """Post the sea and the weather of a level whose program is not run."""
+        """Post the sea, the liquids and the weather of a level whose program is not run."""
         settings, pictures = self.open_seas()
+        vats, more = self.liquids() if 'effects' in zones else ([], {})
         made = [effects.OpenSea(own) for own in settings if 'effects' in zones]
         for sea in made:
             sea.first = True      # the game draws it before its mobys, in one level before the shrubs too
-        if made:
-            self.out.put(('zone_text', self.zone('effects'), 'the sea'))
+        if made or vats:
+            self.out.put(('zone_text', self.zone('effects'), ', '.join(['the sea'] * bool(made) + ['liquids'] * bool(vats))))
         falling = self.falling() if 'particles' in zones else []
         for one in falling:
             one.sea = next((sea for sea in made if sea.s['haze']), None)      # the swamp, on which drops make rings
@@ -510,7 +530,7 @@ class _Loader:
             names = ['lamps' if isinstance(one, (lamps.Lamps, lamps.Sweepers)) else 'what objects give off' if isinstance(one, particles.Particles) else
                      'rain' if type(one) is weather.Rain else 'snow' for one in falling]
             self.out.put(('zone_text', self.zone('particles'), ', '.join(dict.fromkeys(names))))
-        self.show_made(made + falling, pictures)
+        self.show_made(made + vats + falling, {**pictures, **more})
 
     def own_effects(self):
         """Post the effects that need no running level; True when their settings could be read from the disc."""
@@ -663,8 +683,10 @@ class _Loader:
             self.level(zones)
             if recorder is not None and not self.cancel.is_set():
                 self.effects(recorder, self.own_effects())
-            elif zones and not self.cancel.is_set():
-                self.show_seas(zones)
+            elif not self.cancel.is_set():
+                if zones:
+                    self.show_seas(zones)
+                self.torsos()
         finally:
             if recorder is not None:
                 recorder.close()
