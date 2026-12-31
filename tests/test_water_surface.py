@@ -129,6 +129,7 @@ class ViewerRuleTests(unittest.TestCase):
         from nwo.levels import viewport as lv
         view = SimpleNamespace(animate_time=False, _time_held=12.5, _time_origin=None, _time_used=False,
                                TIME_PERIOD=lv.LevelViewport.TIME_PERIOD, _schedule_draw=lambda: None)
+        view.clock_free = lambda: lv.LevelViewport.clock_free(view)
         view.clock_runs = lambda: lv.LevelViewport.clock_runs(view)
         clock = lambda: lv.LevelViewport.game_time(view)
         self.assertEqual(clock(), 12.5)                                   # held: static renders are repeatable

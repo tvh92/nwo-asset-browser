@@ -149,7 +149,7 @@ def draw_parts(view):
         return
     levels = parts if isinstance(parts, list) else [parts]      # a list in the one world
     for one in levels:
-        one.advance(native_eye(view), view.game_time(), view_planes(view), still=not view.clock_runs())
+        one.advance(native_eye(view), view.game_time(), view_planes(view), still=not view.clock_free())
     bent = [rows for rows in (one.particles.bends() for one in levels) if len(rows)]
     if bent:
         draw_bends(view, np.concatenate(bent))

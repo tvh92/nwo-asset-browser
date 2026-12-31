@@ -165,7 +165,6 @@ class Sea:
         # Parts drawn flat though the game has no sea there, and parts with some whose other tiles are drawn as well (``uncovered``).
         self.fill = self.edge = np.zeros((CELLS * FINE,) * 2, bool)
         self.name, self.waves = name, read_waves(folder).astype(np.float32)
-        self.fitted = False      # whether ``fill`` and ``edge`` are of some ground
         self.light([(light, 1.0)])
         self.mirrored, self.over = pictures[0].astype(np.float32), pictures[1]
 

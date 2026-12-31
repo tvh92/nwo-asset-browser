@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 
 from nwo.games.jak import art, goal, ocean, one_world, source
-from nwo.levels import jak_pools, jak_world
+from nwo.levels import jak_draw, jak_pools, jak_world
 
 DATA = os.environ.get('JAK1_OPENGOAL')
 VILLAGE = '*ocean-map-village1*'
@@ -58,13 +58,13 @@ class SurroundingsTests(unittest.TestCase):
         self.go(50, 10, 50, seconds=9.0)                         # a clock that stands still
         self.assertEqual(self.around.shares, {'beach': 1.0})
 
-    def test_the_sea_goes_on_beside_a_level_without_one(self):
+    def test_no_sea_in_a_level_without_one(self):
         lit = []
         self.around.seas[VILLAGE] = sea = SimpleNamespace(light=lit.append)
-        for eye, found in (((50, 10, 50), sea), ((150, 10, 50), sea), ((150, -40, 50), None)):
+        for eye, found in (((50, 10, 50), sea), ((150, 10, 50), None), ((150, -40, 50), None)):
             self.go(*eye)
-            self.assertIs(self.around.sea(np.array(eye, float)), found)
-        self.assertEqual(len(lit), 2)
+            self.assertIs(self.around.sea(), found)
+        self.assertEqual(len(lit), 1)
 
     def test_what_is_left_out_from_afar(self):
         self.go(50, 10, 50)
@@ -96,6 +96,11 @@ class SkyTests(unittest.TestCase):
         self.assertEqual(found[4]['stars'](0)['colours'][0, 3], 0.25)
         self.assertEqual(jak_world.mixed([(b, 4, 1.0)])[0]['colours'][0, 3], 1)
 
+    def test_under_the_horizon_is_the_fog(self):
+        shell = self.shell()
+        self.assertEqual(jak_world._under(shell, dict(colour=(0.5, 0.25, 0)))['colours'].tolist(), [[0.5, 0.25, 0, 1]])
+        self.assertIs(jak_world._under(shell, None), shell)
+
     def test_out_of_a_cave_the_sky_comes_over_the_background(self):
         self.assertAlmostEqual(jak_world.mixed([([self.shell(), self.shell()], 0, 0.3)])[0]['colours'][0, 3], 0.3, places=6)
 
@@ -112,6 +117,32 @@ class PoolTests(unittest.TestCase):
             self.assertEqual(len(calls), count)
             jak_pools.surface(view, pool, 1.0, 5)
             self.assertEqual(calls[-1], 5)
+
+
+class DrawTests(unittest.TestCase):
+    def view(self, **flags):
+        light = dict(texture=1, vertices=3, soft=False)
+        models = [dict(path=f'{zone}/beach/0', rows=light, batch_spheres={(0, 2): (x, 0.0, 0.0, 1.0)}) for zone, x in (('ties', 0.0), ('shrubs', 50.0))]
+        drawn = [(('m', 2), model, (0, 2), [(7, 1, False, ())]) for model in models]
+        return SimpleNamespace(_materials=dict(m=dict(vertex_lit=flags))), drawn
+
+    def test_only_what_is_in_the_picture(self):
+        found = jak_draw.Ready(*self.view(soft=True))
+        self.assertEqual([len(which) for _soft, which in found.passes], [2, 2])
+        everywhere, ahead = np.zeros((0, 4)), np.array(((1.0, 0, 0, -10),))
+        self.assertEqual(found.seen(everywhere).tolist(), [True, True])
+        self.assertEqual(found.seen(ahead).tolist(), [False, True])
+        self.assertEqual(found.seen(everywhere, {('shrubs', 'beach')}).tolist(), [True, False])
+        self.assertEqual(found.seen(everywhere, smallest=(np.zeros(3), 0.1)).tolist(), [True, False])
+
+    def test_a_draw_without_a_sphere_is_always_drawn(self):
+        view, drawn = self.view()
+        drawn[0][1]['batch_spheres'] = None
+        self.assertEqual(jak_draw.Ready(view, drawn).seen(np.array(((1.0, 0, 0, -1000),)), smallest=(np.zeros(3), 0.1)).tolist(), [True, False])
+
+    def test_other_models_are_left_to_the_other_way(self):
+        with self.assertRaises(ValueError):
+            jak_draw.Ready(*self.view(metal=True))
 
 
 class BoxTests(unittest.TestCase):

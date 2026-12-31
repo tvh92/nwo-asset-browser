@@ -1,7 +1,8 @@
 """The surroundings of the one world of Jak and Daxter (``nwo.games.jak.one_world``): each picture's fog, sky, sea, particles and changing light.
 
 ``settle`` puts them where the viewer looks for those of a level. While the sky of one level fades into another's, both are drawn: the roofs one
-over the other, and what adds its light by its share.
+over the other, and what adds its light by its share. Where neither ground nor sea lies the game shows its sky's colour under the horizon, black
+in many levels, which no path in it looks down on; here that is the colour of the level's fog.
 """
 from __future__ import annotations
 
@@ -17,8 +18,8 @@ def settle(view):
     if around is None:
         return
     eye = native_eye(view)
-    around.move(eye, view.game_time(), not view.clock_runs())
-    world["fog"], world["background"], world["sea"] = around.fog(), around.background(), around.sea(eye)
+    around.move(eye, view.game_time(), not view.clock_free())
+    world["fog"], world["background"], world["sea"] = around.fog(), around.background(), around.sea()
     world["live_light"], world["parts"] = around.nearby(eye), around.parts(eye)
     world["resting"] = around.resting(eye)
     _sky(view, world, around)
@@ -59,10 +60,19 @@ def _sky(view, world, around):
     for place, _share in shown:
         if place.name not in held:
             record = sky_record(view, place.sky)
-            held[place.name] = record["shells"], len(names)
+            held[place.name] = [*record["shells"][:-1], _under(record["shells"][-1], place.light.fog)], len(names)
             names += record["textures"]
     old = view._world_sky or dict(seen=0.0, laps=0)
     view._world_sky = dict(old, textures=names, shells=mixed([(*held[place.name], share) for place, share in shown]))
+
+
+def _under(shell, fog):
+    """The last shell of a sky, what lies under the horizon, in the colour of the fog."""
+    if not fog:
+        return shell
+    colours = shell["colours"].copy()
+    colours[:, :3] = fog["colour"]
+    return dict(shell, colours=colours)
 
 
 def mixed(skies):

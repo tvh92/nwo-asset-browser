@@ -249,7 +249,7 @@ class Pool:
 
     def distance(self, eye):
         """Metres from the camera to the sphere around it, which the game measures its fades by."""
-        return float(np.linalg.norm(self.centre - eye)) - self.radius
+        return math.dist(self.centre, eye) - self.radius
 
     def hidden(self, eye):
         return eye[1] < self.level - UNDER

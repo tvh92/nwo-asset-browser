@@ -82,6 +82,8 @@ class Parts:
             self.reset()
         if not still:       # of a level that was out of reach: it starts, or goes on, from here
             self.done = now if self.done is None else max(self.done, now - AT_ONCE)
+            if not self.particles.live.any() and not (seen & (np.linalg.norm(self.particles.emitters['place'] - eye, axis=1) < self.reach)).any():
+                self.done, self.running = now, seen
         if self.done is None or now == self.done:
             if not still:
                 return

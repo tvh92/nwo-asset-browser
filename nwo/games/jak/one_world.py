@@ -5,7 +5,7 @@ the boxes that say which level a place belongs to are ``point-in-boxes?`` in eng
 Here all are loaded, so the ``Surroundings`` choose: the level whose boxes are nearest to the camera, and a level without open sky only for a
 camera inside it. From one to the next everything fades as fast as in the game.
 
-The viewer's own choices: that rule for a camera far from any box, and the sea, which goes on beside the levels that have none of their own.
+The viewer's own choice is that rule for a camera far from any box. The sea lies only where the game's map has it, without what a single level's is filled up with.
 What only counts nearby (particles, changing light, the movement of pools) rests in levels that are far off, and from afar their plants
 and the enclosed levels, which the game never shows from outside, are left out. The drawing is ``nwo.levels.jak_world``.
 """
@@ -18,7 +18,6 @@ import time
 import numpy as np
 
 from nwo.games.jak import ocean, scene
-from nwo.games.jak.fr3 import METRE
 
 PATH = 'levels/whole-world'
 LEFT_OUT = ('intro', 'demo', 'title')      # scenes for films and menus, which stand in the place of others
@@ -46,22 +45,32 @@ class Place:
     def __post_init__(self):
         self.enclosed = not self.light.sky or self.light.ocean == ocean.SUNKEN
 
-    def distance(self, eye):
-        outside = np.maximum(np.maximum(self.boxes[:, 0] - eye, eye - self.boxes[:, 1]), 0)
-        return float(np.sqrt((outside ** 2).sum(1).min()))
-
 
 class Surroundings:
     """Which levels' light, fog and sky the camera is in. ``places`` and ``seas`` {map's name: ``ocean.Sea``} may grow while it is shown."""
 
     def __init__(self):
         self.places, self.seas, self.current, self.shares, self.seen = [], {}, None, {}, None
+        self._boxes, self._far = None, (None, {})
+
+    def distances(self, eye):
+        """{level's name: metres from its boxes}, kept for a camera that stays."""
+        places, key = list(self.places), (len(self.places), *map(float, eye))
+        if self._far[0] != key:
+            if self._boxes is None or self._boxes[0] != len(places):
+                counts = [len(place.boxes) for place in places]
+                self._boxes = len(places), np.concatenate([place.boxes for place in places]), np.cumsum([0, *counts[:-1]])
+            _count, boxes, starts = self._boxes
+            outside = np.maximum(np.maximum(boxes[:, 0] - eye, eye - boxes[:, 1]), 0)
+            found = np.sqrt(np.minimum.reduceat((outside ** 2).sum(1), starts))
+            self._far = key, dict(zip((place.name for place in places), found.tolist()))
+        return self._far[1]
 
     def nearest(self, eye):
         """The ``Place`` for a camera at ``eye``; the current one while no other is ``KEEP`` nearer."""
-        rows = []
-        for place in list(self.places):
-            distance = place.distance(eye)
+        rows, far = [], self.distances(eye) if self.places else {}
+        for place in [place for place in list(self.places) if place.name in far]:
+            distance = far[place.name]
             if not place.enclosed or distance < (OUTSIDE if place is self.current else INSIDE):
                 rows.append((distance, place))
         if not rows:
@@ -102,27 +111,25 @@ class Surroundings:
     def background(self):
         return tuple(sum(place.background[i] * share for place, share in self.shown()) for i in range(3))
 
-    def sea(self, eye):
-        """The ``ocean.Sea`` for a camera at ``eye`` in the light of now; None in an enclosed level without one."""
+    def sea(self):
+        """The ``ocean.Sea`` of the level the camera is in, in the light of now; None in a level without one, as in the game (``update-ocean``)."""
         if self.current is None:
             return None
-        name = SEAS.get(self.current.light.ocean)
-        if name is None and not self.current.enclosed:
-            near = [(place.distance(eye), SEAS[place.light.ocean]) for place in list(self.places) if place.light.ocean in SEAS and not place.enclosed]
-            name = min(near)[1] if near else None
-        sea = self.seas.get(name)
+        sea = self.seas.get(SEAS.get(self.current.light.ocean))
         if sea is not None:
             sea.light([(place.light, share) for place, share in self.shown()])
         return sea
 
     def nearby(self, eye):
         """The changing lights of the levels about the camera."""
-        return [place.live for place in list(self.places) if place.live and place.distance(eye) < NEARBY]
+        distances = self.distances(eye) if self.places else {}
+        return [place.live for place in list(self.places) if place.live and distances.get(place.name, NEARBY) < NEARBY]
 
     def resting(self, eye):
         """{(zone, level's name)} of what is left out from afar: from inside an enclosed level all of the others."""
         inside = self.current is not None and self.current.enclosed
-        far = [place for place in list(self.places) if place is not self.current and place.distance(eye) > FAR]
+        distances = self.distances(eye) if self.places else {}
+        far = [place for place in list(self.places) if place is not self.current and distances.get(place.name, 0.0) > FAR]
         return frozenset((zone, place.name) for place in far for zone in (scene.ZONES if place.enclosed or inside else ('shrubs',)))
 
     def parts(self, eye):
@@ -164,18 +171,6 @@ def _load_seas(source, around):
         around.seas[name] = sea
 
 
-def _fit_seas(around, area):
-    """Keep the seas off the ground of a level."""
-    corners = [tree.vertices().position[tree.triangles(draw)[0]] for tree in area.level.tfrag[0] if tree.kind not in scene.FAR_TERRAIN for draw in tree.draws]
-    if not corners:
-        return
-    corners = np.concatenate(corners) / METRE
-    for name, sea in around.seas.items():
-        fill, edge = ocean.uncovered(sea.maps[name], corners)
-        sea.fill, sea.edge = (fill, edge) if not sea.fitted else (sea.fill & fill, sea.edge & edge)
-        sea.fitted = True
-
-
 def load(source, out, cancel, zone_filter=None):
     """Background loader of the whole world; posts what ``scene.load_level`` posts for a level."""
     from nwo.levels.scene import core_bounds
@@ -206,7 +201,6 @@ def load(source, out, cancel, zone_filter=None):
                     area.error(scene.SEA, error)
             out.put(('world', dict(background=place.background, fog=light.fog, sky=None, sea=None, pools=pools, parts=None, live_light=None, around=around)))
             out.put(('zones', [f'{PATH}/{name}' for name in names]))
-        _fit_seas(around, area)
         counts[scene.POOLS] += len(water)
         counts[scene.PARTS] += launchers
         points = []

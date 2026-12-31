@@ -96,6 +96,16 @@ def face_normals(positions, tris):
     return np.stack([np.bincount(tris.reshape(-1), np.repeat(face[:, i], 3), len(positions)) for i in range(3)], 1)
 
 
+def spheres(shape):
+    """{(first triangle, number): (x, y, z, radius)} around the triangles of each batch of a ``geometry``."""
+    positions, indices, out = np.asarray(shape['positions']).reshape(-1, 3), np.asarray(shape['indices']), {}
+    for _slot, first, count, _uvs in shape['batches']:
+        used = positions[indices[first * 3:(first + count) * 3]]
+        middle = (used.min(0).astype(np.float64) + used.max(0)) / 2
+        out[first, count] = *middle.tolist(), float(np.sqrt(((used - middle) ** 2).sum(1).max()))
+    return out
+
+
 class _Pictures:
     """A level file's textures for the shared texture code: its own copies, without a search through other files."""
 
@@ -299,6 +309,7 @@ class _Loader:
         def name(slot):
             return dict(path=slot, name=slot.split('/')[-2] if slot != COLLISION else 'collision')
         shape = geometry([dict(positions=positions, normals=normals, uvs=uvs, faces=faces)], name)
+        shape['batch_spheres'] = spheres(shape)
         if isinstance(colours, live_light.Mix):
             shape['colour_mix'], colours = colours, colours.colours(self.light.weights)[colours.index]
         shape['instance_colours'] = colours[None]

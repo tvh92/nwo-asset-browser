@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import ctypes
+import time
 
 import numpy as np
 
@@ -19,6 +20,7 @@ from nwo.games.jak import ocean
 from nwo.levels.vertex_lit import FOG, FOG_UNIFORMS, GL_COLOR_ARRAY, GL_REPEAT, _pixels, _program, delete_textures, set_fog
 
 ZONE = "sea"
+PICTURE_SECONDS = 0.03       # that a picture on the surface is kept while the clock runs, about two frames of the game
 SHINE_REACH = 192.0          # metres to a block of 8 x 8 cells, nearer than which it shines
 GL_LINEAR_MIPMAP_LINEAR, GL_GENERATE_MIPMAP = 0x2703, 0x8191
 VERTEX = """
@@ -70,7 +72,7 @@ def replace_pixels(view, data):
 @contextmanager
 def client_arrays(view, normals=False):
     """The state for drawing both sides of shapes in this program's memory: (array -> pointer, the type of their triangles)."""
-    gl, sh, pointer = view._gl, view._shading, lambda a: a.ctypes.data_as(ctypes.c_void_p)
+    gl, sh, pointer = view._gl, view._shading, lambda a: ctypes.c_void_p(a.__array_interface__["data"][0])      # the caller keeps the array
     view._ext["glBindVertexArray"](0)
     for target in (view.GL_ARRAY_BUFFER, view.GL_ELEMENT_ARRAY_BUFFER):
         view._ext["glBindBuffer"](target, 0)
@@ -102,7 +104,7 @@ class Drawn:
     """What of a sea is in the graphics memory, and this frame's shapes."""
 
     def __init__(self, view, sea):
-        self.sea, self.shown, self.grids, self.near = sea, None, {}, None
+        self.sea, self.shown, self.grids, self.near, self.painted = sea, None, {}, None, 0.0
         blank = np.zeros((ocean.PICTURE, ocean.PICTURE, 4), np.uint8)
         self.picture = _pixels(view, ocean.PICTURE, ocean.PICTURE, blank.tobytes())
         height, width = sea.over.shape[:2]
@@ -139,8 +141,11 @@ class Drawn:
         found, level, flat, near, edge = self.sea.shown(eye)
         heights = self.sea.heights(view.game_time())
         gl = view._gl
-        gl.glBindTexture(view.GL_TEXTURE_2D, self.picture)
-        replace_pixels(view, self.sea.picture(heights, forward))
+        now = time.perf_counter()
+        if not view.clock_runs() or now - self.painted >= PICTURE_SECONDS:
+            self.painted = now
+            gl.glBindTexture(view.GL_TEXTURE_2D, self.picture)
+            replace_pixels(view, self.sea.picture(heights, forward))
         shining = np.repeat(np.repeat(ocean.block_distances(found, eye) < SHINE_REACH, ocean.CELLS // 6 * ocean.FINE, 0),
                             ocean.CELLS // 6 * ocean.FINE, 1)
         close = np.repeat(np.repeat(ocean.close_cells(found, eye, level), ocean.FINE, 0), ocean.FINE, 1)

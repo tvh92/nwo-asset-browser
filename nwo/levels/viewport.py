@@ -892,7 +892,7 @@ class LevelViewport(ModelViewport):
                       tbo=self._buffer(self.GL_ARRAY_BUFFER, geometry["uvs"]),
                       ibo=self._buffer(self.GL_ELEMENT_ARRAY_BUFFER, geometry["indices"]),
                       zones=[], static_vector_zone_eligibility={}, actor_zones=[], actors=[], spawn_zones=[], spawns=[], groups=[], groups_for=None,
-                      sphere=model_sphere(geometry))
+                      sphere=model_sphere(geometry), batch_spheres=geometry.get("batch_spheres"))
         if geometry.get("instance_colours") is not None:
             from nwo.levels.vertex_lit import rows_texture
             record["rows"] = rows_texture(self, geometry["instance_colours"], geometry.get("colour_mix"))
@@ -1500,7 +1500,11 @@ class LevelViewport(ModelViewport):
 
     def clock_runs(self):
         """Whether the level clock goes on by itself: two frames at one time are then only close together."""
-        return bool(self.animate_time and self.__dict__.get("_loading_done", True))
+        return self.clock_free() and bool(self.__dict__.get("_loading_done", True))
+
+    def clock_free(self):
+        """Whether nobody holds the level clock. It still waits for the end of a load."""
+        return bool(self.animate_time)
 
     def game_time(self):
         """CB0[99] for the frame being drawn; marks the frame as time-driven so the clock keeps redrawing."""

@@ -340,10 +340,17 @@ def draw_level(view):
 def draw_with_water(view):
     """A level of Jak and Daxter: the flat sea, the level, its pools, the sea's waves near the camera, and its particles (nwo.levels.jak_ocean,
     jak_pools, jak_sparks). Its stored light may change with the clock (jak_light)."""
-    from nwo.levels import jak_light, jak_ocean, jak_pools, jak_sparks, jak_world
-    drawn = jak_world.rows(view)
+    from nwo.levels import jak_draw, jak_light, jak_ocean, jak_pools, jak_sparks, jak_world
+    prepared = jak_draw.prepare(view)
+    drawn = prepared[2] if prepared else jak_world.rows(view)
     jak_light.refresh(view, drawn)
-    for part, paint in (("sea", jak_ocean.draw), (None, lambda view: draw_models(view, drawn)), ("pools", jak_pools.draw),
+
+    def scenery(view):
+        if prepared:
+            jak_draw.draw(view, *prepared[:2])
+        else:
+            draw_models(view, drawn)
+    for part, paint in (("sea", jak_ocean.draw), (None, scenery), ("pools", jak_pools.draw),
                         ("sea", lambda view: jak_ocean.draw(view, near=True)), ("parts", jak_sparks.draw_parts)):
         try:
             paint(view)

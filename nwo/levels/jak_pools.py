@@ -92,16 +92,16 @@ def surface(view, pool, eye, seconds):
 
 def in_view(view, pools, eye, seconds):
     """The pools of which something can be in the picture. One that is not is left alone, and its sparks catch up when it is again."""
-    planes, held, out = jak_sparks.view_planes(view), view.world.setdefault("pools_reach", {}), []
+    planes, held = jak_sparks.view_planes(view), view.world.setdefault("pools_reach", {})
+    pools = list(pools)
     for pool in pools:
         if id(pool) not in held:
             places = pool.surface(eye, seconds)[0]
             middle = (places.min(0) + places.max(0)) / 2
             held[id(pool)] = middle, float(np.linalg.norm(places - middle, axis=1).max()) + ROOM
-        middle, reach = held[id(pool)]
-        if (planes[:, :3] @ middle + planes[:, 3] >= -reach).all():
-            out.append(pool)
-    return out
+    middles, reaches = (np.array([held[id(pool)][part] for pool in pools]) for part in (0, 1))
+    inside = (middles @ planes[:, :3].T + planes[:, 3] >= -reaches[:, None]).all(axis=1)
+    return [pool for pool, shown in zip(pools, inside.tolist()) if shown]
 
 
 def draw(view):
@@ -122,7 +122,7 @@ def draw(view):
         for pool, names in zip(shown, textures):
             positions, normals, colours = surface(view, pool, eye, seconds)
             if pool.sparks and not rests(view, pool, eye):
-                pool.sparks.advance(pool, eye, seconds, positions, still=not view.clock_runs())
+                pool.sparks.advance(pool, eye, seconds, positions, still=not view.clock_free())
                 sparkling.append(pool.sparks)
             uvs, tris = np.ascontiguousarray(pool.uvs(seconds), np.float32), np.ascontiguousarray(pool.tris, np.uint32)
             for unit, name in ((1, names[1]), (0, names[0])):
