@@ -513,8 +513,12 @@ class OpenSeaDiscTests(unittest.TestCase):
         torsos = emitters.torsos(own)
         self.assertEqual((torsos[0].zone, sum(len(one.matrices) for one in torsos)), ('characters_missions', 43))
         legs = emitters.troopers(own)[0][1]
-        off = np.linalg.norm(torsos[0].at(0.0, None)[0][:, 3] - [o['position'] for o in legs], axis=1)
-        np.testing.assert_allclose(off, 1.566, atol=0.01)                      # as in the running game
+        off = np.linalg.norm(torsos[0].at(0.0, None)[0][:, 3] - torsos[0].hips.where(0)[0], axis=1)
+        plays = [getattr(torsos[0].hips.found.get(o['index']), 'plays', None) for o in legs]
+        upright = np.array([slots is None or slots[0] in (0, 1) for slots in plays])
+        self.assertEqual(upright.sum(), 18)
+        np.testing.assert_allclose(off[upright], 1.566, atol=0.01)             # as in the running game, where the others are lower:
+        self.assertTrue(((off[~upright] > 1.3) & (off[~upright] < 1.57)).all(), off)      # 1.32 in sequence 14, 1.41 to 1.52 as they walk
 
 
 class DiscTests(unittest.TestCase):

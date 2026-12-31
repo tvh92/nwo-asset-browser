@@ -636,6 +636,21 @@ def trailing(p, _e):
     return timer(p.life)
 
 
+def carried(p, e):
+    """Kind 74 of Going Commando (level 25, 0x349DB0): as ``trailing``, but it moves in the axes of the object that gave it, ``e.carrier``'s."""
+    first, last, growth, size, whole = (np.array(values)[p.i[:, 15]] for values in zip(*e.carrier.jets))
+    left = p.life.astype(np.int64)
+    p.size[:] = (growth * (whole - left) // whole + size) * 1000.0
+    p.f[:, 8:11] *= np.float32(0.98)
+    p.f[:, 12:15] += p.f[:, 8:11]
+    places, axes = e.carrier.at(e.now)
+    own = p.i[:, 11]
+    p.position[:] = places[own] + np.einsum('nk,nkj->nj', p.f[:, 12:15], axes[own])
+    p.spin[:] += 1
+    p.colour[:] = tween(last, first, (left / whole).astype(np.float32))
+    return timer(p.life)
+
+
 def trails_of(e, places, speeds, first, last, life, size, growth, blend=ADDED):
     """spawn_effect"""
     count = len(places)
@@ -781,7 +796,7 @@ def bubble(p, _e):
 
 UPDATES = {1: splash, 2: spark, 4: trailing, 5: swelling, 6: driven, 8: puffing_up, 11: blazing, 15: shrinking, 16: debris, 21: flaring, 22: exhaust, 23: smoking, 26: following,
            34: bubbling, 35: spraying, 40: flame, 43: glowing, 41: ageing, 45: rippling, 46: widening, 53: crackling, 56: foaming, 57: pulsing,
-           59: ageing, 60: drifting, 62: orbiting, 64: bursting, 71: seeking, 73: snowflake, 77: blowing, 79: running, 98: bubble}
+           59: ageing, 60: drifting, 62: orbiting, 64: bursting, 71: seeking, 73: snowflake, 74: carried, 77: blowing, 79: running, 98: bubble}
 
 
 # -- the engine -----------------------------------------------------------------------------------------------------

@@ -20,7 +20,7 @@ import time
 import numpy as np
 
 from nwo.games.ps2 import (ambient, effects, emitters, fog_zones, glows, hidden, hooks, kinds, lamps, later, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
-                           scenery, spawned, static, world, walkers, weather)
+                           scenery, spawned, static, trails, world, walkers, weather)
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
 
@@ -511,7 +511,7 @@ class _Loader:
         """The rain or snow of a level whose program is not run, the halos of its lamps and what its objects give off."""
         if self.weathers is None:
             try:
-                self.weathers = weather.made(self.world.level) + lamps.made(self.world.level) + emitters.made(self.world.level, *self.liquids()[0])
+                self.weathers = weather.made(self.world.level) + lamps.made(self.world.level) + emitters.made(self.world.level, *self.liquids()[0]) + trails.halos(self.world.level)
             except _ERRORS as error:
                 self.weathers = []
                 self.error('effects', error)
@@ -522,18 +522,19 @@ class _Loader:
         settings, pictures = self.open_seas()
         vats, more = self.liquids() if 'effects' in zones else ([], {})
         made = [effects.OpenSea(own) for own in settings if 'effects' in zones]
+        bands, shown = trails.bands(self.world.level) if 'effects' in zones else ([], {})
         for sea in made:
             sea.first = True      # the game draws it before its mobys, in one level before the shrubs too
-        if made or vats:
-            self.out.put(('zone_text', self.zone('effects'), ', '.join(['the sea'] * bool(made) + ['liquids'] * bool(vats))))
+        if made or vats or bands:
+            self.out.put(('zone_text', self.zone('effects'), ', '.join(['the sea'] * bool(made) + ['liquids'] * bool(vats) + ["the ships' trails"] * bool(bands))))
         falling = self.falling() if 'particles' in zones else []
         for one in falling:
             one.sea = next((sea for sea in made if sea.s['haze']), None)      # the swamp, on which drops make rings
         if falling:
-            names = ['lamps' if isinstance(one, (lamps.Lamps, lamps.Sweepers)) else 'what objects give off' if isinstance(one, particles.Particles) else
+            names = ['lamps' if isinstance(one, (lamps.Lamps, lamps.Sweepers)) else 'what objects give off' if isinstance(one, (particles.Particles, trails.Halos)) else
                      'rain' if type(one) is weather.Rain else 'snow' for one in falling]
             self.out.put(('zone_text', self.zone('particles'), ', '.join(dict.fromkeys(names))))
-        self.show_made(made + vats + falling, {**pictures, **more})
+        self.show_made(made + vats + bands + falling, {**pictures, **more, **shown})
 
     def own_effects(self):
         """Post the effects that need no running level; True when their settings could be read from the disc."""

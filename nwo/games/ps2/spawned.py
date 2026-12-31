@@ -121,13 +121,16 @@ class Joints:
 
 class Moving:
     """Where points of placed objects of one class are as ``ambient.movements`` has the objects move and ``walkers.Playing`` says what
-    they play; one that says nothing plays its first sequence. ``rows``: which of the level's objects."""
+    they play; one that says nothing plays its first sequence. ``rows``: which of the level's objects, ``things``: these themselves."""
 
-    def __init__(self, level, number, rows, points):
+    def __init__(self, level, number, rows, points, things=None):
         from nwo.games.ps2 import ambient
         blob = level.block(next(row[1] for row in level.classes('moby') if row[0] == number))
-        objects, self.found = liquids.objects(level.gameplay()), ambient.movements(level)[0]
-        self.rows, self.where = rows, ambient.Where([dict(objects[i], index=i) for i in rows], self.found)
+        self.found = ambient.movements(level)[0]
+        if things is None:
+            objects = liquids.objects(level.gameplay())
+            things = [dict(objects[i], index=i) for i in rows]
+        self.rows, self.where = rows, ambient.Where(things, self.found)
         self.blob, self.game, self.skeleton = blob, level.game, moby.skeleton(blob, level.game)
         self.joints, self.offsets, self.kept = [point_joint(blob, point) for point in points], dict(anim.sequence_offsets(blob)), {}
 

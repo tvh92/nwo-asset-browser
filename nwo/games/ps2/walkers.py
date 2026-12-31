@@ -45,9 +45,10 @@ def _sequences(room, number):
         start = next((start for n, start, *_more in room.level.classes('moby') if n == number), 0)
         if start > 0:
             blob = room.level.block(start)
-            skeleton = moby.skeleton(blob, 'rac1')
+            game = room.level.game
+            skeleton = moby.skeleton(blob, game)
             for own, at in anim.sequence_offsets(blob):
-                read = anim.read(blob, at, len(skeleton['joints']), 'rac1', skeleton['inherits'])
+                read = anim.read(blob, at, len(skeleton['joints']), game, skeleton['inherits'])
                 lengths[own] = max(read.ticks, 1.0), len(read.steps)
     return room.kept['sequences', number]
 
@@ -175,26 +176,32 @@ def recurrence(parts, first, low, high):
     return int(at[np.argmin(cost + 1e-3 * (at - at[0]) / TICK)])
 
 
-def closed(rows, first, last, over=240):
-    """Rows ``first`` .. ``last`` with what is missing at the end to be back at the start spread over the last ``over`` ticks."""
+def closed(rows, first, last, over=240, walks=False):
+    """Rows ``first`` .. ``last`` with what is missing at the end to be back at the start spread over the last ``over`` ticks. ``walks``: over
+    twice as many, and in them over the way it goes, so that it does not slide while it stands."""
     out = np.array(rows[first:last + 1], np.float64)
     out[:, 3:] = np.unwrap(out[:, 3:], axis=0)
     over = min(over, (last - first) // 3)
     left = out[0] - out[-1]
     left[3:] = np.mod(left[3:] + math.pi, TURN) - math.pi
     share = np.clip((np.arange(len(out)) - (len(out) - 1 - over)) / over, 0, 1)
+    if walks:
+        steps = np.linalg.norm(np.diff(out[:, :2], axis=0, prepend=out[:1, :2]), axis=1)
+        steps[:max(0, len(out) - 2 * over)] = 0
+        if steps.sum() > 2 * np.linalg.norm(left[:2]):
+            share = np.cumsum(steps) / steps.sum()
     out += left * (share * share * (3 - 2 * share))[:, None]
     return out
 
 
-def repeats(rows, track=None, scale=1.0, first=0, last=None, low=900, high=2400, ground=None):
+def repeats(rows, track=None, scale=1.0, first=0, last=None, low=900, high=2400, ground=None, walks=False):
     """The ``Walks`` of simulated ``rows`` (x, y, z and the turns about X, Y and Z, a row a tick). It repeats ticks ``first`` to
     ``last``; without ``last``, the best of ``low`` .. ``high`` ticks later. ``ground``: (``Floor``, height over it) for one that walks
-    on the ground: found anew where the repeat moved it."""
+    on the ground: found anew where the repeat moved it. ``walks``: as ``closed`` has it."""
     rows = np.asarray(rows, np.float64)
     if last is None:
         last = recurrence([(rows, track)], first, low, high)
-    out = closed(rows, first, last)
+    out = closed(rows, first, last, walks=walks)
     if ground:
         floor, lift = ground
         at = np.append(np.arange(0, len(out) - 1, CHECK), len(out) - 1)

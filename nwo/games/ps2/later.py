@@ -45,11 +45,12 @@ def table_code(gameplay):
 
 
 class Starts:
-    """A level's part of ``data/rac2.starts``: ``hidden`` rows; ``places`` {row: (offset, rotation or None)}; ``sizes`` {row: factor};
+    """A level's part of ``data/rac2.starts``: ``hidden`` rows; ``roams``: the rows that go by themselves (``roamers``); ``places`` {row: (offset, rotation or None)}; ``sizes`` {row: factor};
     ``colours`` {row: (r, g, b)}; ``plays`` {row: slot}; ``idles`` {class: (slot, whether it runs)}."""
 
     def __init__(self, level):
         self.hidden, self.places, self.sizes, self.colours, self.plays, self.idles, self.known = frozenset(), {}, {}, {}, {}, {}, False
+        self.roams = frozenset()
         if level.game != 'rac2':
             return
         lines, own = (DATA / 'rac2.starts').read_text(encoding='utf-8').splitlines(), False
@@ -65,6 +66,8 @@ class Starts:
     def _take(self, what, rest):
         if what == 'hidden':
             self.hidden = frozenset(rows_of(rest))
+        elif what == 'roams':
+            self.roams = frozenset(rows_of(rest))
         elif what == 'idle':
             number, slot, runs = rest.split()
             self.idles[int(number)] = int(slot), runs == 'runs'
@@ -105,6 +108,22 @@ class Room(ambient.Room):
             offset, rotation = self.starts.places.get(o['index'], ((0.0, 0.0, 0.0), None))
             o.update(placed=o['position'], position=tuple(np.add(o['position'], offset).tolist()), rotation=rotation or o['rotation'],
                      scale=o['scale'] * self.starts.sizes.get(o['index'], 1.0))
+
+    def movement(self, index):
+        """What the object at a row of the table does, or None; its rule may say it of others too."""
+        from nwo.games.ps2 import roamers     # which needs ``ambient`` first
+        o, known = self.objects[index], self.starts
+        rule = RULES.get(o['number']) or roamers.RULES.get(o['number'])
+        if index in self.done or index in self.found or rule is None or index in known.hidden and o['number'] not in SHIPS:
+            return self.found.get(index)
+        self.done.add(index)
+        try:
+            made = rule(self, o)
+        except (ValueError, struct.error, IndexError, ZeroDivisionError) as error:
+            self.notes.append(f'class {o["number"]} stands still: {error}')
+            return None
+        self.found.update(made if isinstance(made, dict) else {} if made is None else {index: made})
+        return self.found.get(index)
 
     def chained(self, numbers, link):
         """{the first object of a chain: [the ones behind it, in order]} for the classes whose settings name the one ahead at ``link``."""
@@ -155,6 +174,56 @@ def swings(*parts, turns=(), rock=None, off=(0, 0, 0)):
             return rows[:, :3], rows[:, 3:], o['scale']
         return ambient.Moves(seconds, place)
     return rule
+
+
+def drifts(limits, waits, moves, bob, *rocks):
+    """The debris of level 17 (classes 2223 and 2225, 0x3C5610 and 0x3C5B20): beside bobbing and rocking it turns, and rises and sinks: it waits
+    below, goes up, waits, comes down. Its settings hold at ``limits`` the least and most it rises, at ``waits`` the seconds it waits, and at
+    ``moves`` how many it takes to go up and to come down. The game draws each wait anew; here five rounds of them repeat, with waits that make
+    them as long as the swings need to come round."""
+    swing, rounds = swings(bob, rock=rocks), 5
+
+    def rule(room, o):
+        still, random = swing(room, o), room.random(o)
+        rise, (up, down) = random.uniform(*_floats(o, limits)), _floats(o, moves)
+        low, high = _floats(o, waits)
+        over = still.seconds - rounds * (up + down)
+        drawn = random.uniform(low, high, 2 * rounds)
+        drawn = drawn + (over / len(drawn) - drawn.mean())
+        turn = math.copysign(max(1, round(random.uniform(0.00436332, 0.01309) * TICK * still.seconds / TURN)) * TURN / still.seconds, random.uniform(-1, 1))
+        ends = np.cumsum(np.stack([drawn[::2], np.full(rounds, up), drawn[1::2], np.full(rounds, down)], 1).ravel())
+        first = random.integers(2) * ends[1]              # below or above at first
+
+        def place(times):
+            positions, rotations, scale = still.place(times)
+            at = np.mod(times + first, still.seconds)
+            share = np.zeros(len(times))
+            for k in range(rounds):
+                rising, falling = (at - ends[k * 4]) / up, (at - ends[k * 4 + 2]) / down
+                share += 0.5 * (np.cos(np.pi * np.clip(falling, 0, 1)) - np.cos(np.pi * np.clip(rising, 0, 1)))
+            positions[:, 2] += rise * share
+            rotations[:, 2] += turn * times
+            return positions, rotations, scale
+        return ambient.Moves(still.seconds, place)
+    return rule
+
+
+def hoverer(room, o):
+    """Class 2225 (level 17, 0x3C5B20): ``drifts``, but one that carries something (0x10) stays over the last point of its path, bobs less and turns,
+    and one that names an object (0x58) stands above that."""
+    held, carried = _int(o, 0x58), _int(o, 0x10)
+    if held >= 0:
+        return ambient.Still(tuple(np.add(room.objects[held]['position'], (0, 0, 15.0)).tolist()), tuple(o['rotation']), o['scale'])
+    if carried < 0:
+        return HOVERS_2225(room, o)
+    index, random = _int(o, 0x20), room.random(o)
+    lift = room.path(index)[-1, 2] + 17.5 - o['position'][2] if index >= 0 else 0.0
+    rate = random.uniform(0.00436332, 0.01309) * TICK * random.choice((-1, 1))
+    return swings((UP, 1.5, 0.7853982, 0.0), rock=(0.07, 1.2566371, SPUN), turns=((5, rate),), off=(0, 0, lift))(room, o)
+
+
+def _floats(o, at):
+    return struct.unpack_from('<2f', o['settings'], at)
 
 
 def turns_at(axis, low, high, either=True):
@@ -254,7 +323,7 @@ def _fleet(room, o):
 def ship(room, o):
     """The ships in the background, ten classes with one update function (level 9, 0x3C69E0, 0x3C6CB8 and 0x3C7950): a group is spread evenly
     over its path. Each drifts a little to and fro between its neighbours, bobs, and leans into the turns. The game shows some groups only while
-    Ratchet is in a box; here all show. Their trails are not shown."""
+    Ratchet is in a box; here all show. ``trails`` draws what they trail."""
     index = _int(o, 0)
     if index < 0:                   # one of a group whose others name the path
         index = next((_int(t, 0) for t in room.objects if t['group'] == o['group'] and t['number'] in SHIPS and _int(t, 0) >= 0), index)
@@ -471,6 +540,7 @@ UP, HOVERS = 2, dict(rock=(0.0785398, 1.7453293, 1.2217305))       # how taxis r
 SPUN = 1.0471976
 BOX = swings((3, 0.05, math.pi, 0.0), (4, 0.05, math.pi, math.pi / 2), turns=((5, 1.8),))
 
+HOVERS_2225 = drifts(0x40, 0x48, 0x28, (UP, 5.0, 0.7853982, 0.0), 0.07, 1.2566371, SPUN)
 RULES = {
     **dict.fromkeys(SHIPS, ship), **dict.fromkeys(SWIMMERS, swimmer), 1564: bird, 2264: convoy, 2221: convoy, 3420: train, 4556: train,
     2408: wheel, 4678: lift, 4870: belt, 3072: orbiting, 3148: star, 1577: circling, 2783: pacing, 4729: floating,
@@ -478,8 +548,8 @@ RULES = {
     816: swings((UP, 0.2, 2.0943951, 0.0), **HOVERS), 3716: swings((UP, 0.1, 2.0943951, 0.0), **HOVERS),
     2779: swings((UP, 1.5, 1.7453293), rock=(0.1570796, 0.8726646, 0.1745329)),
     2556: swings((UP, 0.1, SPUN), rock=(0.0349066, 3.0, 0.6)), 2643: swings((UP, 0.1, SPUN), rock=(0.02, 0.6981317, 0.5235988)),
-    2359: swings((UP, 0.1, math.pi), rock=(0.03, 1.2566371, SPUN)), 2225: swings((UP, 5.0, 0.7853982, 0.0), rock=(0.07, 1.2566371, SPUN)),
-    2363: swings((UP, 1.5, 0.7853982)), 2223: swings((UP, 5.0, 0.7853982, 0.0), rock=(0.07, 1.2566371, SPUN)),
+    2359: swings((UP, 0.1, math.pi), rock=(0.03, 1.2566371, SPUN)), 2225: hoverer,
+    2363: swings((UP, 1.5, 0.7853982)), 2223: drifts(0x20, 0x28, 0x30, (UP, 5.0, 0.7853982, 0.0), 0.07, 1.2566371, SPUN),
     2493: swings((UP, 0.1, SPUN), (3, 0.0349066, 1.7453293), (4, 0.0349066, 1.2217305)),
     3260: swings((UP, 0.2, 0.5235988), (4, 0.0436, 0.977), (4, 0.0423, 0.107)),
     2486: swings((UP, 0.05, 0.7853982)), 3202: swings((UP, 0.5, 3.4906585)), 3690: swings((UP, 0.3, 0.7853982)), 4626: swings((UP, 0.1, 5.248)),
@@ -507,18 +577,10 @@ RULES = {
 def movements(level):
     """({row: ``ambient.Still`` or ``ambient.Moves``}, notes) of a level of Going Commando."""
     from nwo.games.ps2 import walkers     # which needs ``ambient`` first
-    room, found = Room(level), {}
-    known = room.starts
+    room = Room(level)
+    known, found = room.starts, room.found
     for o in room.objects:
-        rule = RULES.get(o['number'])
-        if rule is None or o['index'] in found or o['index'] in known.hidden and o['number'] not in SHIPS:
-            continue
-        try:
-            made = rule(room, o)
-        except (ValueError, struct.error, IndexError, ZeroDivisionError) as error:
-            room.notes.append(f'class {o["number"]} stands still: {error}')
-            continue
-        found.update(made if isinstance(made, dict) else {} if made is None else {o['index']: made})
+        room.movement(o['index'])
     for o in room.objects:
         row = o['index']
         if row in found:

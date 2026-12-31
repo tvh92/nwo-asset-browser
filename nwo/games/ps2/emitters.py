@@ -11,7 +11,7 @@ import types
 
 import numpy as np
 
-from nwo.games.ps2 import ambient, anim, effects, kinds, later, liquids, moby, moby_motion, particles, spawned
+from nwo.games.ps2 import ambient, anim, effects, kinds, later, liquids, moby, moby_motion, particles, spawned, trails
 from nwo.games.ps2.effects import TICK
 
 RED, YELLOW, BLUE = (0xCF0000FF, 0x000000CF), (0x6000FFFF, 0x00000080), (0xEFFF7F4F, 0x00FF0000)    # the first and the last colour of a jet
@@ -146,19 +146,18 @@ class Torsos(spawned.Group):
     moves = True
 
     def __init__(self, level, things, zone=None):
-        self.hips, self.zone = spawned.Joints(types.SimpleNamespace(level=level), things, 0), zone
+        self.hips, self.zone = spawned.Moving(level, LEGS, [o['index'] for o in things], [0], things), zone
         super().__init__(TORSO, self.at(0.0, None)[0], things)
         self.paces = np.ones(len(things))
 
     def at(self, clock, _eye):
-        found = self.hips.matrices.copy()
-        found[:, 3] = self.hips(clock)
-        return found, np.ones(len(found))
+        axes = self.hips.where(clock * ambient.TICK)[1]
+        return np.concatenate([axes, self.hips(clock)], 1), np.ones(len(axes))
 
 
 class Flying(particles.Emitter):
     """The two jets on a Megacorp Trooper's back (level 9, 0x3F8CD0). They burn while it goes somewhere or fights: here on those that
-    have a way to go from the start, though the viewer lets them stand."""
+    have a way to go from the start, and go it."""
 
     reach = 320.0
 
@@ -171,6 +170,7 @@ class Flying(particles.Emitter):
     def tick(self, e, on):
         r, count = e.random, len(on)
         stand = self.torsos.at(e.now * TICK, None)[0]
+        self.places = stand[:, 3]
         speeds = np.outer(r.uniform(1.7, 3.0, count) * TICK, (0, 0, -1))
         for spots in self.points:
             spots.matrices = stand
@@ -282,6 +282,8 @@ def made(level, liquid=None):
     for o in liquids.later_objects(level):
         if o['number'] in GIVERS and not waits(o):
             groups.setdefault((o['number'], later.zone(level, o, known)), []).append(o)
+    if fighters := [o for o in liquids.later_objects(level) if o['number'] == trails.FIGHTER]:
+        groups[trails.FIGHTER, later.zone(level, fighters[0], known)] = fighters
     for zone, things in troopers(level):
         if walking := [o for o in things if struct.unpack_from('<i', o['settings'], PATH)[0] >= 0 and not o['settings'][WAITS]]:
             groups[LEGS, zone] = walking
@@ -290,7 +292,7 @@ def made(level, liquid=None):
         return []
     found, lists = [], {}
     for (number, zone), things in sorted(groups.items()):
-        emitter = (Flying if number == LEGS else GIVERS[number])(level, things)
+        emitter = {LEGS: Flying, trails.FIGHTER: trails.Exhaust, **GIVERS}[number](level, things)
         emitter.number = number, zone
         found.append(emitter)
 

@@ -676,7 +676,12 @@ class Collision:
     def around(self, low, high):
         """The triangles (n, 3, 3) of the cells a box reaches into."""
         (x, y, z), (u, v, w) = (np.floor(np.asarray(corner) / 4).astype(int).tolist() for corner in (low, high))
-        found = [self.cell(i, j, k) for k in range(z, w + 1) for j in range(y, v + 1) for i in range(x, u + 1)]
+        found = []
+        for k in range(z, w + 1):
+            layer = self._node(self.base, k, '<H') * 4
+            for j in range(y, v + 1) if layer else ():
+                if self._node(self.base + layer, j, '<I'):
+                    found.extend(self.cell(i, j, k) for i in range(x, u + 1))
         return np.concatenate([np.zeros((0, 3, 3)), *(tris for tris in found if tris is not None)])
 
 

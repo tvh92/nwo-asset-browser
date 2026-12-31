@@ -385,21 +385,26 @@ All four were compared with the running game in the emulator, for the same camer
 
 ### Going Commando's placed objects
 
-`later.py` does for Going Commando what `hidden.py`, `ambient.py` and `walkers.py` do for Ratchet & Clank. It has two sources:
+`later.py` does for Going Commando what `hidden.py`, `ambient.py` and `walkers.py` do for Ratchet & Clank, with two modules beside it:
 
-- **`data/rac2.starts`**, measured: every placed object of the 27 levels ran its code in the emulator, wherever it stands. For each level the file lists the rows of its own table of objects that the game hides, that stand elsewhere, that have another size or colour, and the sequence each class plays or holds. It belongs to the USA disc (v2.00). A level whose table differs, as on the PAL review disc, gets none of it and shows every object as placed; only the movements below still apply.
+- **`data/rac2.starts`**, measured: every placed object of the 27 levels ran its code in the emulator, wherever it stands. For each level the file lists the rows of its own table of objects that the game hides, that stand elsewhere, that have another size or colour, that go about by themselves, and the sequence each class plays or holds. It belongs to the USA disc (v2.00). A level whose table differs, as on the PAL review disc, gets none of it and shows every object as placed; only the movements below still apply.
 - **`RULES`**, movements: ships, swimmers and birds that follow a path, the convoys and trains of levels 17 and 18, wheels, lifts, belts, taxis that bob, and what turns on the spot. Paths, speeds, heights and times come from the level's data where the objects have them there. The swings and turns are fitted to the running objects, to about a thousandth of a unit.
+- **`roamers.py`**, enemies and animals: about 30 classes that go about while Ratchet is away. They wander near their place, go to a spot near it and wait, go to and fro on a path or round it, swim, or flutter. The rules, speeds, turns, waits and sequences are read from the level programs, which share one mover for nearly all of them. Each object's walk is computed 60 times a second from a fixed seed on the level's own ground, and repeats [as in Ratchet & Clank](#enemies-and-characters). Which objects go by themselves is measured; the rest of these classes wait for something. Measured too, because the code that gives them was not found: the five stops of class 2492 (level 2), the acceleration of 3007 (level 12), which of the 2466 (level 1) have the other walk, how far away the 4095 (level 8) choose their goals, how seldom the guards on a path (3343, 3889 and some 3776 and 3809) stop, and the water level around 4070 (level 6).
+- **The fighters of level 25** (2391, 2428) fly to one random place in the level's ball of space after another and lean into their turns. Those that go for Ratchet leave that in the game; here none does.
+- **The debris of level 17** (2223, 2225) turns, bobs, and rises 10 to 40 units and sinks again after waits of 5 to 10 seconds. It keeps its own time and does not heed the convoys.
+
+`trails.py` draws what the ships trail: eight of the ten classes of background ships have a band of light behind each engine, seven have halos on them (3372 has neither), and the fighters of level 25 have an exhaust. The bands are in the zone `effects`, the halos and the exhaust in `particles`; they hide with the ships' own zone. Each shows from as far as the ship's settings say.
 
 What the game hides is in the zone `hidden_at_start`, with the [same rule](#hidden-at-the-start) as in Ratchet & Clank: out of reach is not hidden. Groups that show only while Ratchet is in some box, and parts of a level that load later, are in their usual zones.
 
 What differs from the game, or is left out:
 
-- Enemies and animals that roam at random stand where they set out and play their sequence. About 30 classes do, such as the Gadgetron Hounds, Mutant Test-Squirrels and Grulches.
-- The fliers of level 25, which chase each other, stand where they start.
-- The floating things of level 17 (2223, 2225) bob, but do not rise out of the way of the convoys.
+- No enemy notices Ratchet. What only moves because he is near stands: 4005 (level 12), four of the 4357 (level 11) that fly off, and the six 2921 (level 18) without a path, which chase something. The 4357 that walks (row 684) and the 2842 of level 1 (row 507) that hops onto its companion stand because their code is not read.
+- Roamers do not push each other aside. The fluttering 2633 (level 1) and 4095 (level 8) keep their height, where the game's rise and sink by a unit or two, and never rest. A place behind a wall is not chosen, where the game's walk into the wall and turn.
+- Class 3822 (level 25) is an unseen thing that follows Ratchet's own ship, and stands.
 - Swingshot Nodes (803) turn to the game's camera and stand as placed here. Crates get a random quarter turn, as in the game, but not the same one.
 - Random starts and speeds are within the measured range, but the same every time a level is opened. Two ships of a group keep an even distance.
-- The ships' trails are not shown.
+- A ship's lights do not blink. The dust of the 2466 that lie under the ground and the light of each 2633 (level 1) are not shown.
 
 ### Going Commando's lamps
 
@@ -414,7 +419,7 @@ The game makes a lamp's halo as a particle that lasts one tick. `lamps.py` draws
 - 803, the Swingshot Node (10 levels): lights that go through it. The game turns the node to its camera; here it stays as placed. Nodes that wait for something give nothing.
 - 3260, the Megacorp Hover Tank (levels 9 and 20): five jets. The game thins them while the tank is out of view.
 - 4092 (level 3): an orange glow below a hovering robot. 2198 (7 levels): bursts of sparks.
-- 3343, the Megacorp Trooper (levels 9 and 20): the level places its legs only, and the torso (3342) that their code makes stands on them here, in the same zone. It has two jets, which burn while it goes somewhere or fights. Here they burn on the four of level 9 that have a way to go from the start. Those stand still in the viewer and play their first sequence, where the game plays another, so the jets sit 0.1 unit lower.
+- 3343, the Megacorp Trooper (levels 9 and 20): the level places its legs only, and the torso (3342) that their code makes stands on them here, in the same zone. It has two jets, which burn while it goes somewhere or fights. Here they burn on those of level 9 that have a way to go from the start. The torso goes with the legs, but keeps its first sequence where the game's plays the same one as the legs.
 
 ## Limits
 
