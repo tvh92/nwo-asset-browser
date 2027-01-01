@@ -63,7 +63,7 @@ class FileTests(unittest.TestCase):
             self.assertFalse(other.known or other.hidden or other.places)
 
     def test_other_games_have_none(self):
-        self.assertFalse(later.Starts(SimpleNamespace(game='rac3', number=1)).known)
+        self.assertFalse(later.Starts(SimpleNamespace(game='rac4', number=1)).known)
 
 
 class RuleTests(unittest.TestCase):

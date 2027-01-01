@@ -1,9 +1,10 @@
-"""What the placed objects of a Going Commando level do while nobody plays: which ones the game hides at first, where the others stand, what
+"""What the placed objects of a Going Commando or Up Your Arsenal level do while nobody plays: which ones the game hides at first, where the others stand, what
 they play, and how the ones that go by themselves move.
 
-Two sources. ``data/rac2.starts`` says for each level what its running program makes of the placed objects: rows of the level's own table that
-are hidden, that stand elsewhere, that have another size, colour or sequence. It was measured with every object's code run once, on the USA disc
-(v2.00); a level whose table is another (``Starts.known``) gets none of it. The movements are rules (``RULES``), read as disassembly from the
+Two sources. ``data/<game>.starts`` says for each level what its running program makes of the placed objects: rows of the level's own table that
+are hidden, that stand elsewhere, that have another size, colour or sequence. It was measured with every object's code run once, on the USA discs
+(Going Commando's v2.00); a level whose table is another (``Starts.known``) gets none of it. The movements are rules (``RULES`` for Going Commando,
+``arsenal`` for Up Your Arsenal), read as disassembly from the
 level programs of that disc or, for swings and turns on the spot, fitted to the running objects: those come out to a thousandth of a unit.
 
 What the browser adds is said where it is added: random starts are drawn from a fixed seed, and what never comes round is made to.
@@ -24,7 +25,10 @@ from nwo.games.ps2.source import DATA
 TICK, TURN = ambient.TICK, ambient.TURN
 PATHS_2 = 0x78                      # the gameplay file's word that points to its paths
 SHIPS = (2480, 2487, 2835, 2837, 3372, 4733, 4747, 4752, 4928, 4939)
+SHIPS_3 = (6776, 7238, 7241, 7245, 7246, 7303, 7572)      # Up Your Arsenal's
 SWIMMERS = 2155, 2157
+FLEET = frozenset((*SHIPS, *SHIPS_3))
+GAMES = ('rac2', 'rac3')
 
 
 # -- what the running levels showed ------------------------------------------------------------------------
@@ -45,15 +49,16 @@ def table_code(gameplay):
 
 
 class Starts:
-    """A level's part of ``data/rac2.starts``: ``hidden`` rows; ``roams``: the rows that go by themselves (``roamers``); ``places`` {row: (offset, rotation or None)}; ``sizes`` {row: factor};
-    ``colours`` {row: (r, g, b)}; ``plays`` {row: slot}; ``idles`` {class: (slot, whether it runs)}."""
+    """A level's part of ``data/<game>.starts``: ``hidden`` rows; ``roams``: the rows that go by themselves (``roamers``); ``places`` {row: (offset, rotation or None)}; ``sizes`` {row: factor};
+    ``colours`` {row: (r, g, b)}; ``plays`` {row: slot}; ``idles`` {class: (slot, whether it runs)}; ``makes`` {(class, slot): [(size, place and turns)]}:
+    what the level's code makes that stays where it is (``attached``)."""
 
     def __init__(self, level):
         self.hidden, self.places, self.sizes, self.colours, self.plays, self.idles, self.known = frozenset(), {}, {}, {}, {}, {}, False
-        self.roams = frozenset()
-        if level.game != 'rac2':
+        self.roams, self.makes = frozenset(), {}
+        if level.game not in GAMES:
             return
-        lines, own = (DATA / 'rac2.starts').read_text(encoding='utf-8').splitlines(), False
+        lines, own = (DATA / f'{level.game}.starts').read_text(encoding='utf-8').splitlines(), False
         for line in lines:
             what, _space, rest = line.partition(' ')
             if what == 'level':
@@ -71,6 +76,9 @@ class Starts:
         elif what == 'idle':
             number, slot, runs = rest.split()
             self.idles[int(number)] = int(slot), runs == 'runs'
+        elif what == 'makes':
+            number, slot, *numbers = rest.split()
+            self.makes.setdefault((int(number), int(slot)), []).append([float(v) for v in numbers])
         elif what == 'place':
             row, *numbers = rest.split()
             numbers = [float(v) for v in numbers]
@@ -96,7 +104,7 @@ def zone(level, o, known):
 # -- the level ---------------------------------------------------------------------------------------------
 
 class Room(ambient.Room):
-    """``ambient.Room`` of a level of Going Commando, its objects where ``Starts`` has them."""
+    """``ambient.Room`` of a level of these two games, its objects where ``Starts`` has them."""
     paths = PATHS_2
 
     def __init__(self, level):
@@ -111,10 +119,9 @@ class Room(ambient.Room):
 
     def movement(self, index):
         """What the object at a row of the table does, or None; its rule may say it of others too."""
-        from nwo.games.ps2 import roamers     # which needs ``ambient`` first
         o, known = self.objects[index], self.starts
-        rule = RULES.get(o['number']) or roamers.RULES.get(o['number'])
-        if index in self.done or index in self.found or rule is None or index in known.hidden and o['number'] not in SHIPS:
+        rule = rules(getattr(self, 'level', None)).get(o['number'])
+        if index in self.done or index in self.found or rule is None or index in known.hidden and o['number'] not in FLEET:
             return self.found.get(index)
         self.done.add(index)
         try:
@@ -137,6 +144,12 @@ class Room(ambient.Room):
                 chain.append(at)
             chains[row] = chain
         return chains
+
+
+def rules(level):
+    """{class: what it does} of the level's game."""
+    from nwo.games.ps2 import arsenal, patrols, roamers     # which need ``ambient`` and this module first
+    return {**patrols.RULES, **arsenal.RULES} if level is not None and level.game == 'rac3' else {**roamers.RULES, **RULES}
 
 
 def _int(o, at):
@@ -313,7 +326,7 @@ def _fleet(room, o):
     """(which of its group's ships it is, how many): in any order, as the game shuffles them."""
     key = 'fleet', o['group'] if o['group'] not in (-1, 255) else ('row', o['index'])
     if key not in room.kept:
-        kin = SWIMMERS if o['number'] in SWIMMERS else SHIPS
+        kin = SWIMMERS if o['number'] in SWIMMERS else FLEET
         members = [t['index'] for t in room.objects if t['group'] == o['group'] and t['number'] in kin] if key[1] == o['group'] else [o['index']]
         room.kept[key] = np.random.default_rng(o['index']).permutation(members).tolist()
     order = room.kept[key]
@@ -323,10 +336,12 @@ def _fleet(room, o):
 def ship(room, o):
     """The ships in the background, ten classes with one update function (level 9, 0x3C69E0, 0x3C6CB8 and 0x3C7950): a group is spread evenly
     over its path. Each drifts a little to and fro between its neighbours, bobs, and leans into the turns. The game shows some groups only while
-    Ratchet is in a box; here all show. ``trails`` draws what they trail."""
+    Ratchet is in a box; here all show. ``trails`` draws what they trail. Up Your Arsenal's seven have the same settings and do not lean."""
     index = _int(o, 0)
-    if index < 0:                   # one of a group whose others name the path
-        index = next((_int(t, 0) for t in room.objects if t['group'] == o['group'] and t['number'] in SHIPS and _int(t, 0) >= 0), index)
+    if index < 0 or o['number'] in SHIPS_3 and o['group'] not in (-1, 255):       # one of a group whose others, or whose first, names the path
+        index = next((_int(t, 0) for t in room.objects if t['group'] == o['group'] and t['number'] in FLEET and _int(t, 0) >= 0), index)
+    if index < 0 and o['number'] in SHIPS_3:       # it waits for the battle to name one
+        return None
     points = room.path(index)
     count, closed = len(points), np.linalg.norm(points[0, :3] - points[-1, :3]) < CLOSES
     pace = _float(o, 8) / TICK / np.linalg.norm(points[1, :3] - points[0, :3])      # points a tick
@@ -340,7 +355,7 @@ def ship(room, o):
     positions, rotations, _lean = ambient.camera_path(points, along, closed)
     positions[:, 2] += BOB * np.sin(second + bob * ticks)
     turning = np.diff(np.unwrap(rotations[:, 2]), prepend=rotations[0, 2])
-    rotations[:, 0] = _leaning(np.clip(-BANK * turning, -MOST_BANK, MOST_BANK), math.radians(BANK_RATE) / TICK)
+    rotations[:, 0] = 0.0 if o['number'] in SHIPS_3 else _leaning(np.clip(-BANK * turning, -MOST_BANK, MOST_BANK), math.radians(BANK_RATE) / TICK)
     movement = ambient.along_ticks(positions, rotations, 0, lap, o['scale'])
     if not closed:
         seam = np.flatnonzero(np.diff(along) < -count / 2)
@@ -575,7 +590,7 @@ RULES = {
 # -- all of it ---------------------------------------------------------------------------------------------
 
 def movements(level):
-    """({row: ``ambient.Still`` or ``ambient.Moves``}, notes) of a level of Going Commando."""
+    """({row: ``ambient.Still`` or ``ambient.Moves``}, notes) of a level of these two games."""
     from nwo.games.ps2 import walkers     # which needs ``ambient`` first
     room = Room(level)
     known, found = room.starts, room.found
@@ -604,4 +619,4 @@ def recoloured(placed, level):
     return replace(placed, colours=own)
 
 
-__all__ = ['RULES', 'SHIPS', 'Room', 'Starts', 'movements', 'recoloured', 'starts', 'zone']
+__all__ = ['GAMES', 'RULES', 'SHIPS', 'SHIPS_3', 'Room', 'Starts', 'movements', 'recoloured', 'starts', 'zone']

@@ -115,7 +115,7 @@ Each instance has its own phase, from the memory address of its matrix. The orde
 
 Not shown:
 
-- What level code changes on the objects a level places: colours, and any animation past the one they start in. Positions and visibility follow the code in Ratchet & Clank ([below](#objects-that-move-by-themselves)) and Going Commando ([below](#going-commandos-placed-objects)) only. Every mission's mobys are in the list at once.
+- What level code changes on the objects a level places: colours, and any animation past the one they start in. Positions and visibility follow the code in Ratchet & Clank ([below](#objects-that-move-by-themselves)), Going Commando ([below](#going-commandos-placed-objects)) and Up Your Arsenal ([below](#up-your-arsenals-placed-objects)) only. Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
 - Particles, point lights, created objects and most water of Going Commando, and all of these of Up Your Arsenal and Deadlocked. Going Commando's open seas ([below](#going-commandos-open-seas)), weather ([below](#going-commandos-weather)) and some lamps ([below](#going-commandos-lamps)) are shown.
 - The star sprites of one Going Commando level (2) and of some Deadlocked levels.
@@ -182,7 +182,7 @@ The places were compared with all 19 levels running in the emulator, at their st
 - That the rings of Eudora's floating platforms turn about their own upright axis is inferred. Three of that level's bolt cranks spin in the emulator, for which its code gives no reason, so they stand still here.
 - Some classes set a colour of their own when a level starts, which the light then goes over instead of the stored one: Versa-targets (758, 803) and a few more (`world.RECOLOURED`). Colours that change later are not followed.
 - The swinging Versa-targets (803), which turn to Ratchet, stand as placed. So do Orxon's gates, which open by what the player has done, and one of Drek's fleet's doors.
-- Going Commando has [rules of its own](#going-commandos-placed-objects). Everything of Up Your Arsenal and Deadlocked stands where it is placed.
+- Going Commando has [rules of its own](#going-commandos-placed-objects). So has [Up Your Arsenal](#up-your-arsenals-placed-objects). Everything of Deadlocked stands where it is placed.
 
 ### Enemies and characters
 
@@ -422,6 +422,21 @@ The game makes a lamp's halo as a particle that lasts one tick. `lamps.py` draws
 - 4092 (level 3): an orange glow below a hovering robot. 2198 (7 levels): bursts of sparks.
 - 3343, the Megacorp Trooper (levels 9 and 20): the level places its legs only, and the torso (3342) that their code makes stands on them here, in the same zone. It has two jets, which burn while it goes somewhere or fights. Here they burn on those of level 9 that have a way to go from the start. The torso goes with the legs, but keeps its first sequence where the game's plays the same one as the legs.
 
+### Up Your Arsenal's placed objects
+
+Up Your Arsenal's single-player levels (1 to 36) go by the same rules as [Going Commando's](#going-commandos-placed-objects), with data of their own, measured on `SCUS_973.53` with every placed object's code run:
+
+- **`data/rac3.starts`** is its counterpart of `rac2.starts`. It also lists what the code of a level makes and leaves where it is (`makes`): cage doors, refractor parts, spinning blades, pieces of the Vid-Comics.
+- **`arsenal.py`** has the movements: ships on their paths, birds, the cars of level 23, platforms, pistons and lifts, Titanium Bolts and trophies, and what bobs or turns on the spot. Paths, heights and times are the level's own; swings and turns are fitted to the running objects.
+- **`patrols.py`** has the enemies and animals that go about while Ratchet is away, 12 classes: Tyhrranoids, Scoutbots, Soldier Bots, Amoeboids, fireflies and others. Their speeds, turns, rests and reach are measured, not read from the code. Those on a path keep to the one their settings name; the others stray at random, so their walks are like the game's but not the same.
+- **`attached.py`** adds what an object's code puts on a point of its model, with its place and turn: the upper halves of Soldier Bots, Galactic Rangers and Megabots, and what the three-eyed and four-eyed Tyhrranoids hold. It hides with the zone of what it is on. The upper half keeps one sequence, where the game's changes with the legs.
+
+What differs from the game, or is left out: no enemy notices Ratchet; the Ninjabots of level 6, which vanish and run again and again, stand; Scoutbots on lifts the level's collision leaves out stay on their spot; the multiplayer levels show everything as placed. Light, particles and the trails of ships are not shown.
+
+### Scenery that turns
+
+In Going Commando and Up Your Arsenal an unseen object (class 3174) turns, bobs or rocks whole groups of ties, shrubs and mobys: fans, cogs, rings, the asteroids of Obani. `movers.py` reads its settings and the groups from the level. The places equal those of the running game to 0.0003 units. Two kinds of movement are not followed: 21 ties of Up Your Arsenal's level 5 that something else carries, and a fast spinner on its level 10.
+
 ## Limits
 
 - The shading is a labelled preview: the texture under the viewer's light. The games' vertex lighting is drawn in the [level viewer](#levels) only.
@@ -438,7 +453,7 @@ The game makes a lamp's halo as a particle that lasts one tick. `lamps.py` draws
 python -m nwo.games.ps2.inspect --game <disc image> --output-root <folder> --summary --verify
 ```
 
-This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_sky.py`, `tests/test_ps2_live.py`, `tests/test_ps2_effects.py`, `tests/test_ps2_later.py`, `tests/test_ps2_glows.py` and `tests/test_ps2_particles.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
+This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_sky.py`, `tests/test_ps2_live.py`, `tests/test_ps2_effects.py`, `tests/test_ps2_later.py`, `tests/test_ps2_arsenal.py`, `tests/test_ps2_glows.py` and `tests/test_ps2_particles.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
 
 ## Credits
 

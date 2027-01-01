@@ -216,7 +216,7 @@ class DiscTests(unittest.TestCase):
 
     def test_other_games_have_no_rules_yet(self):
         class Other:
-            game = 'rac3'
+            game = 'rac4'
         self.assertEqual(ambient.movements(Other), ({}, []))
 
 

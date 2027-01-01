@@ -288,13 +288,13 @@ def _path(room, o, at):
     return points
 
 
-def paces(walk, idles, path, most, gain, turn, spin, over=10, near=0.5, first=None, about=None, starts=True, rests=0, rise=(0.6, 0.6)):
-    """One that goes along a path to its end, waits for a round of one of ``idles`` and goes back. ``about``: (the sequence of a turn, its gain, turn
+def paces(walk, idles, path, most, gain, turn, spin, over=10, near=0.5, first=None, about=None, starts=True, rests=0, rise=(0.6, 0.6), flies=False):
+    """One that goes along a path to its end, waits for a round of one of ``idles``, or not at all without any, and goes back. ``about``: (the sequence of a turn, its gain, turn
     and spin): after the wait it turns about with that, already on its way. ``rests``: it stops only at the first end it comes to after so many
     ticks: the running ones stood for a round when the level started and then went to and fro without a stop for the twenty seconds measured."""
     def rule(room, o):
         points = _path(room, o, path)
-        mover = Mover(room, points[0] if starts else o['position'], _yaw(o), gain, most, turn, spin, near=near, step=rise, trail=True)
+        mover = Mover(room, points[0] if starts else o['position'], _yaw(o), gain, most, turn, spin, near=near, step=rise, trail=not flies, flies=flies)
         if starts:
             mover.yaw = heading(*(points[1] - points[0])[:2])
         me, last = Roamer(room, o, mover, walk, 0.0), len(points) - 1
@@ -317,6 +317,8 @@ def paces(walk, idles, path, most, gain, turn, spin, over=10, near=0.5, first=No
                     continue
                 rested, side = len(me.rows), way
                 me.mark()
+                if not idles:
+                    continue
                 me.track.blend(me.any(*idles), over)
                 yield from me.round()
                 if about:
@@ -662,35 +664,35 @@ def _nearest(spot, points):
     return tuple(found[np.linalg.norm(found - spot, axis=1).argmin()].tolist())
 
 
-def flutter(area, bounds):
+def flutter(area, bounds, slot=3, reach=None, most=8.0, gain=30.0, spin=120.0):
     """Classes 2633 (level 1, 0x3BFE10 and 0x3BF460) and 4095 (level 8, 0x424F78 and 0x424618): to one place after another about their
     own, never at rest: a new one every half to one and a half seconds, as far away as the area that their settings name at ``area`` reaches, and two units
     (``None``: as measured). One outside the path they name at ``bounds`` becomes the point of that path that is nearest to their place. They speed up to four to nine units a second, another speed every one to two
     seconds, and turn by at most 120 degrees a second, so that they mostly sweep past. The game also lifts them a little over what is below and lets them push each other aside; here
     they keep their height."""
     def rule(room, o):
-        random, (hx, hy, z), reach = room.random(o), o['position'], REACH_4095
+        random, (hx, hy, z), far = room.random(o), o['position'], reach or REACH_4095
         if area is not None and _set(o, area) >= 0:
             start = struct.unpack_from('<i', room.gameplay, AREAS)[0] + _set(o, area) * 48
-            reach = int(struct.unpack_from('<f', room.gameplay, start + 0x30)[0] + 2)
-        outline = room.path(_set(o, bounds)) if _set(o, bounds) >= 0 else None
+            far = int(struct.unpack_from('<f', room.gameplay, start + 0x30)[0] + 2)
+        outline = room.path(_set(o, bounds)) if bounds is not None and _set(o, bounds) >= 0 else None
         edge = _nearest((hx, hy), outline) if outline is not None else None
-        walls = Walls(room, (hx, hy, z), min(reach * 1.5, 30) + 4)
-        x, y, yaw, v, turning, left, goal, rows, most, lasts = hx, hy, _yaw(o), 0.0, 0.0, 0, (hx, hy), [], 8 * STEP, 0
-        track = Track(room, o['number'], 3, random.uniform(0, walkers.lasts(room, o['number'], 3)))
+        walls = Walls(room, (hx, hy, z), min(far * 1.5, 30) + 4)
+        x, y, yaw, v, turning, left, goal, rows, top, lasts = hx, hy, _yaw(o), 0.0, 0.0, 0, (hx, hy), [], most * STEP, 0
+        track = Track(room, o['number'], slot, random.uniform(0, walkers.lasts(room, o['number'], slot)))
         for tick in range(3600):
             rows.append((x, y, z, 0.0, 0.0, yaw))
             track.step()
             if left <= 0:
-                goal, left = (hx + math.cos(random.uniform(-math.pi, math.pi)) * reach, hy + math.sin(random.uniform(-math.pi, math.pi)) * reach), random.integers(30, 91)
+                goal, left = (hx + math.cos(random.uniform(-math.pi, math.pi)) * far, hy + math.sin(random.uniform(-math.pi, math.pi)) * far), random.integers(30, 91)
                 if outline is not None and not walkers._within(*goal, outline):
                     goal = edge
             if lasts <= 0:
-                most, lasts = 8 * STEP * random.uniform(0.5, 1.1), random.integers(60, 111)
+                top, lasts = most * STEP * random.uniform(0.5, 1.1), random.integers(60, 111)
             left, lasts = left - 1, lasts - 1
             to = heading(goal[0] - x, goal[1] - y)
-            v = min(most, v + 30 * STEP2 * min(1.0, math.hypot(goal[0] - x, goal[1] - y)))
-            turning, yaw = spring_turn(turning, yaw, to, 120 * 4.84814e-06, 360 * 4.84814e-06, 120 * SPIN)
+            v = min(top, v + gain * STEP2 * min(1.0, math.hypot(goal[0] - x, goal[1] - y)))
+            turning, yaw = spring_turn(turning, yaw, to, spin * 4.84814e-06, 3 * spin * 4.84814e-06, spin * SPIN)
             ax, ay = math.cos(yaw), math.sin(yaw)
             if tick % CHECK == 0 and not walls.clear((x, y, z), (x + ax * (v * CHECK + 0.8), y + ay * (v * CHECK + 0.8), z)):
                 v, goal, left = 0.0, (hx, hy), 30

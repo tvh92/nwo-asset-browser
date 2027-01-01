@@ -1503,14 +1503,14 @@ class Tilted(Still):
         return found
 
 
-def bolt(o):
+def bolt(o, lift=BOLT_LIFT, swing=BOLT_SWING, pace=BOLT_BOB):
     """A Platinum Bolt, which turns about its three axes and bobs, from a random start."""
     r = np.random.default_rng(o['index'])
     turns, bob = r.uniform(-math.pi, math.pi, 3), r.uniform(-math.pi, math.pi)
 
     def place(times):
         position = np.repeat(np.array([o['position']], np.float64), len(times), 0)
-        position[:, 2] += BOLT_LIFT + BOLT_SWING * np.sin(bob + math.radians(BOLT_BOB) * times)
+        position[:, 2] += lift + swing * np.sin(bob + math.radians(pace) * times)
         return position, turns + np.radians(BOLT_TURNS) * times[:, None], 1.0
     return Moves(BOLT_SECONDS, place)
 
@@ -1527,13 +1527,21 @@ def grounded(o, collision):
 
 
 def later(level):
-    """``movements`` of a level of Going Commando: what ``later`` has of it, and the classes below."""
-    from nwo.games.ps2 import later as more     # which needs this module first
+    """``movements`` of a level of Going Commando or Up Your Arsenal: what ``later`` has of it, what ``movers`` turns, and the classes below."""
+    from nwo.games.ps2 import later as more, movers     # which need this module first
     found, notes, room = *more.movements(level), more.Room(level)
     collision, known = None, room.starts.known
+    turned = movers.made(level)['mobys']
+    found.update(turned)
     for o in room.objects:
         number = o['number']
-        if number == LAMP:
+        if o['index'] in turned:
+            continue
+        if number in CRATES and o['index'] not in room.starts.places and (stands := crate(room, o)) is not None:
+            found[o['index']] = stands
+        elif level.game == 'rac3':
+            continue
+        elif number == LAMP:
             found[o['index']] = spins(o, LAMP_TURN * TICK, 1)
         elif number == BOLT:
             found[o['index']] = bolt(o)
@@ -1542,18 +1550,16 @@ def later(level):
             found[o['index']] = grounded(o, collision)
         elif number in SCALES and not known:
             found[o['index']] = Still(o['position'], o['rotation'], o['scale'] * SCALES[number])
-        elif number in CRATES and o['index'] not in room.starts.places and (stands := crate(room, o)) is not None:
-            found[o['index']] = stands
     return found, notes
 
 
 def movements(level):
     """({a placed object's row in the table: its ``Still`` or ``Moves``}, notes), worked out once."""
-    if not supported(level) and level.game != 'rac2':
+    if not supported(level) and level.game not in ('rac2', 'rac3'):
         return {}, []
 
     def make():
-        if level.game == 'rac2':
+        if level.game != 'rac1':
             return later(level)
         room = Room(level)
         for o in room.objects:

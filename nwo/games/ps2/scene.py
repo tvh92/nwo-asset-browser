@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import (ambient, effects, emitters, fog_zones, glows, hidden, hooks, kinds, lamps, later, level as level_mod, lights, liquids, live, moby, moby_motion, particles,
+from nwo.games.ps2 import (ambient, attached, effects, emitters, fog_zones, glows, hidden, hooks, kinds, lamps, later, level as level_mod, lights, liquids, live, moby, moby_motion, movers, particles,
                            scenery, spawned, static, trails, world, walkers, weather)
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
@@ -214,6 +214,7 @@ class _Loader:
         self.liquid, self.rain = 0, False   # triangles of the computed liquids; whether it rains
         self.moved = None   # what ``movements`` found
         self.hidden = None  # and ``waiting``
+        self.turns = None   # and ``turned``
         self.own_objects, self.own_classes = 0, set()   # the created objects that ``spawned`` places
         self.entries = {}   # (kind, class table row) -> (model entry, the reference of this level's copy)
         self.by_number = {}
@@ -340,7 +341,10 @@ class _Loader:
                     low, high = (np.array(corner) for corner in shape['bounds'])
                     room = LEAN * shape['radius']   # its lowest point may lie below its origin, so not its height
                     shape.update(radius=shape['radius'] + room, bounds=((low - room).tolist(), (high + room).tolist()))
-                instances = groups(matrices)
+                instances, turning = groups(matrices), self.turned()[name]
+                if tracks := {at: turning[i].track(instances[0][at], shape['radius'] * float(np.linalg.norm(placed.columns[i][0, :3])))
+                              for at, i in enumerate(own.tolist()) if i in turning}:
+                    shape.update(moving(moby_motion.Pose(parts), len(own), tracks=tracks))
             except _ERRORS as error:
                 self.error(row['path'], error)
                 continue
@@ -436,11 +440,21 @@ class _Loader:
         """The rows of the placed objects that the game hides until something happens."""
         if self.hidden is None:
             level = self.source.level(self.number)
-            if self.game == 'rac2':
+            if self.game in later.GAMES:
                 self.hidden = later.starts(level).hidden
             else:
                 self.hidden = hidden.placed(ambient.Room(level)) if ambient.supported(level) else frozenset()
         return self.hidden
+
+    def turned(self):
+        """{'ties' or 'shrubs': {its row: how it moves}}: what ``movers`` has of the level's scenery."""
+        if self.turns is None:
+            try:
+                self.turns = movers.made(self.source.level(self.number))
+            except _ERRORS as error:
+                self.turns = dict(ties={}, shrubs={})
+                self.error('moving scenery', error)
+        return self.turns
 
     def movements(self):
         """What the placed objects do by themselves: ``ambient.movements`` of the level, worked out once."""
@@ -503,7 +517,7 @@ class _Loader:
     def torsos(self):
         """Post the parts of characters that a level's code makes, whose program is not run."""
         try:
-            self.show_groups([group for group in emitters.torsos(self.world.level) if self.wanted(group.zone)])
+            self.show_groups([group for group in emitters.torsos(self.world.level) + attached.made(self.world.level) if self.wanted(group.zone)])
         except _ERRORS as error:
             self.error('effects', error)
 
@@ -647,7 +661,7 @@ class _Loader:
             try:
                 asset = self.source.asset(row['key'], reference)
                 paces = getattr(group, 'paces', None)
-                look, _notes = moby_look(asset, self.game, number=number, moving=paces is not None)
+                look, _notes = moby_look(asset, self.game, number=number, moving=paces is not None, idle=getattr(group, 'slot', None))
                 shape, normals = geometry(look.parts, hooks._namer(self.source, asset.textures)), unit_normals(look.parts)
                 shape['metal_sphere'], metal, glow = look.sphere, metal_mask(look.parts), glowing(look.parts)
                 shape['light_centre'] = (*look.sphere[:3], 2.0) if look.sphere else None
