@@ -437,7 +437,7 @@ What differs from the game, or is left out: no enemy notices Ratchet; the Ninjab
 
 `pools.py` computes the game's three liquids from the settings of the objects that draw them, in the **effects** zone:
 
-- **Pools** (class 6576, 15 levels): a strip between the points of a path, such as the sewers' slime, lava and streams. Some bob, turn their texture or fade at their ends.
+- **Pools** (class 6576, 16 levels): a strip between the points of a path, such as the sewers' slime, lava and streams. Some bob, turn their texture or fade at their ends. In level 35 the code makes the path: slime that rises after Ratchet. It is shown as the running level has it while he stands at the start: it rises 0.8 units a second, reaches him after nine seconds, and the level starts again. Its shape and pace were measured.
 - **The sea without an end** (class 2366, levels 7, 10, 24, 28 and 48): a flat colour ahead of the camera and waves around it that fade with the camera's height. Level 5 places one, which its code does not draw.
 
 - **The rolling sea** (class 2871, 12 levels: 2, 4, 5, 9, 12, 14, 17 to 20, 22 and 29): a program of the console's vector unit moves a grid of points that fills the view by eight waves. The short ones die down over the first 50 units and the long ones over the next 100. A picture of the sky is placed by the reflection of the view, and a flat texture, lit by the slope of the waves, is laid over it. The sea has a fog of its own.
@@ -446,11 +446,9 @@ The first two lay two pairs of texture layers over the flat colour: the first of
 
 The rolling sea was compared with the vector program itself, run on what the game's code gives it in all 12 levels: heights, normals, light and texture places are equal to 0.0001. Here a row has up to 129 points where the game has 33, because the viewer shows a wider picture. Blending, fog and the order of the two layers were read from the code.
 
-Not shown: the pool of level 35, whose path its code makes.
-
 ### Scenery that turns
 
-In Going Commando and Up Your Arsenal an unseen object (class 3174) turns, bobs or rocks whole groups of ties, shrubs and mobys: fans, cogs, rings, the asteroids of Obani. `movers.py` reads its settings and the groups from the level. The places equal those of the running game to 0.0003 units. Two kinds of movement are not followed: 21 ties of Up Your Arsenal's level 5 that something else carries, and a fast spinner on its level 10.
+In Going Commando and Up Your Arsenal an unseen object (class 3174) turns, bobs or rocks whole groups of ties, shrubs and mobys: fans, cogs, rings, the asteroids of Obani. `movers.py` reads its settings and the groups from the level. The places equal those of the running game to 0.0003 units. A mover names the part of the level it belongs to and runs in the game while Ratchet is in that part; here all run. 21 ties of Up Your Arsenal's level 5 ride on a floating object (class 5653); they equal the game's to 0.001.
 
 ## Limits
 

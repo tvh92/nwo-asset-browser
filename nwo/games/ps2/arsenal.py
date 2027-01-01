@@ -212,7 +212,7 @@ RULES = {
     **dict.fromkeys((5559, 5957, 6583, 6585, 6895, 6934), platform), 6336: shock_field, 6798: emitter, 7416: bridge, 5570: piston, 5705: leaper,
     # up and down
     5639: swings((UP, 0.05, 0.7853982, 0.0), off=(0, 0, 2.0)), 6342: swings((UP, 0.057, 0.7853982, 0.0)),
-    5653: swings((UP, 0.025, 0.7853982, 0.0), (ROLL, 0.025, 0.5235988, math.pi), (NOD, 0.025, 1.0471976, math.pi)),
+    5653: swings((UP, 0.025, 0.7853982, -2.3164), (ROLL, 0.025, 0.5235988, -0.7018), (NOD, 0.025, 1.0471976, 2.1259)),
     5745: swings((UP, 0.1, 3.0, 0.0), (ROLL, 0.025, 2.4, -math.pi / 2), (NOD, 0.025, 2.4, 0.0)),
     6598: swings((UP, 0.15, 3.4906585, math.pi)), 6834: swings((UP, 0.25, math.pi, math.pi)), 6956: swings((UP, 0.25, 2.6179939, math.pi)),
     7270: swings((UP, 0.3, 1.8849556, 0.0)), 7315: swings((UP, 0.75, 1.0471976, 0.0)), 7788: swings((UP, 0.2, 2.0943951, math.pi)), 6971: glass,

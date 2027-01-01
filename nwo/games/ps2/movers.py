@@ -3,7 +3,8 @@ settings name. Fans, cogs, rings and the asteroids of Obani go round by it.
 
 Read as disassembly from Up Your Arsenal's level 11 (SCUS_973.53, 0x31CB38, 0x4238B8, 0x423978 and 0x424228); Going Commando's settings are laid out the
 same. The settings hold the groups, the degrees a second about the three axes and whether each member turns about its own axes instead of all
-together about the mover's; then a bob and a rocking.
+together about the mover's; then a bob and a rocking. The fourth number is the part of the level it belongs to: the game runs it only while Ratchet is
+there, and here all of them run.
 """
 from __future__ import annotations
 

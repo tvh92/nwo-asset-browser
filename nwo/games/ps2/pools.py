@@ -35,7 +35,9 @@ COLUMNS = 33, 129                               # its points a row: the game's, 
 BARE = 16                                       # a texture of less than this share is left out
 ROWS = 5                                       # the sea's waves: ROWS x ROWS cells around the camera
 NOT_DRAWN = (5,)                               # the levels in which the sea's function returns at once
-MADE_UP = (35,)                                # those whose code writes the points of its pool's path itself
+RISING = 35                                    # the level whose code writes the points of its pool's path itself: slime that rises after Ratchet
+CLIMB, DROWNED = 0.8 * TICK, 545               # how far it does a tick, and the tick he drowns at where he stands still; the level then starts again
+MIDDLE, FLOOR, LEAST = 50.456, 56.0133, 54.549 # where it is across, its height at first, and the most its lower end rises to
 
 
 def layers(count):
@@ -83,6 +85,17 @@ class Pools:
             drift.step(ticks)
 
     @staticmethod
+    def points(s, time):
+        """The points of one's path at a tick."""
+        if not s.get('climbs'):
+            return s['points']
+        rise, points = time % DROWNED * CLIMB, s['points'].copy()
+        points[:, 2] += rise
+        top, low = points[-7, 2], min(points[-1, 2], LEAST)      # the fall at its edge gets longer
+        points[-8:, 2] = top + (low - top) * np.repeat(np.arange(4), 2) / 3
+        return points
+
+    @staticmethod
     def rises(s, time):
         """How far above its path one stands at a tick."""
         return s['bob'] * (1 + math.sin(s['phase'] + s['rate'] * time)) if s['bob'] else 0.0
@@ -102,7 +115,7 @@ class Pools:
         time, positions, uvs, colours, runs, first = self.level_time / TICK, [], [], [], [], 0
         for s, drift in zip(self.all, self.drifts):
             order, spots = effects.strips([len(s['points'])]), self.spots(s, time)
-            points = (s['points'] + (0, 0, self.rises(s, time)))[order]
+            points = (self.points(s, time) + (0, 0, self.rises(s, time)))[order]
             tiles, count = TILES[s['paired'] and s['count'] >= 3], len(order)
             place = lambda k: spots * (tiles[k] / POOL_TILE) + drift.places[k]
             parts = [(s['flat'], FLAT, effects.NO_DEPTH if s['solid'] is None else s['solid'], np.zeros((len(spots), 4)), s['base'])]
@@ -281,9 +294,18 @@ def faded(colour, count, ends):
     return effects.tween((*colour[:3], 0), colour, share)
 
 
+def slime():
+    """(32, 3): the path of level 35's pool as its code has it at first: level from the back to an edge, a quarter round, and a fall. Measured."""
+    turn = np.arange(9) * math.pi / 16
+    along = np.concatenate([108 - np.arange(4) / 2, 96 - np.arange(9) * 0.5625, np.full(3, 91.5)])
+    height = FLOOR - np.concatenate([np.zeros(4), 4.5 * (1 - np.cos(turn)), 4.5 + np.arange(1, 4) * 0.9611])
+    half = np.where(np.arange(16) < 4, 17.091, 12.091)
+    return np.stack([np.stack([MIDDLE + side * half, along, height], 1) for side in (-1, 1)], 1).reshape(-1, 3)
+
+
 def pools(level):
     """([``Pools``' settings], {name: RGBA picture}) of a level of Up Your Arsenal."""
-    if level.game != 'rac3' or level.number in MADE_UP:
+    if level.game != 'rac3':
         return [], {}
     from nwo.games.ps2 import later      # which needs this package's effects first
     room, pictures, found = later.Room(level), liquids.Pictures(level), []
@@ -292,12 +314,12 @@ def pools(level):
             continue
         own = o['settings']
         words, numbers = struct.unpack_from('<40i', own), struct.unpack_from('<40f', own)
-        points = room.path(words[15])[:, :3]
+        points = slime() if level.number == RISING else room.path(words[15])[:, :3]
         if len(points) < 3:
             continue
         base, tint, count = tuple(own[:4]), tuple(own[8:12]), layers(words[5])
         middle = (points[:, :2].min(0) + points[:, :2].max(0)) / 2
-        found.append(dict(index=o['index'], points=points, middle=middle, paired=bool(words[4]), count=count, speed=numbers[9], wander=numbers[10],
+        found.append(dict(index=o['index'], points=points, climbs=level.number == RISING, middle=middle, paired=bool(words[4]), count=count, speed=numbers[9], wander=numbers[10],
                           veer=numbers[11], angle=numbers[12], flow=np.array(numbers[21:23]) * TICK, spin=numbers[16],
                           ticks=360 / abs(numbers[16]) / TICK if numbers[16] else 0.0, centre=np.array(o['position'][:2]) if words[17] else middle,
                           stretch=1 / np.array(numbers[18:20]) if numbers[16] else np.ones(2), base=faded(base, len(points), words[23]),

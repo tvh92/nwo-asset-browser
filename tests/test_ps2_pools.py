@@ -53,6 +53,16 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(pools.faded((0, 0, 0, 100), 12, 2)[:, 3].tolist(), [0, 0, 50, 50, 100, 100, 100, 100, 50, 50, 0, 0])
 
 
+class SlimeTests(unittest.TestCase):
+    def test_it_rises_until_ratchet_drowns_and_starts_again(self):
+        one = dict(points=pools.slime(), climbs=True)
+        heights = [pools.Pools.points(one, tick)[:, 2] for tick in (0, 300, pools.DROWNED)]
+        self.assertEqual(len(heights[0]), 32)
+        np.testing.assert_allclose(heights[1][:24] - heights[0][:24], 4.0)
+        np.testing.assert_allclose(heights[2], heights[0])
+        self.assertEqual(pools.Pools.points(one, 500)[-1, 2], pools.LEAST)       # its fall ends where it did
+
+
 class SeaTests(unittest.TestCase):
     def test_the_waves_go_by_the_height_of_the_camera(self):
         one = pools.Sea(sea())
