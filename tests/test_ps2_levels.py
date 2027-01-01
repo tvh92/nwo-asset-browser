@@ -13,7 +13,7 @@ from unittest import mock
 import numpy as np
 
 from nwo import games
-from nwo.games.ps2 import disc, level, scene, scenery, static, world
+from nwo.games.ps2 import disc, level, moby, scene, scenery, static, world
 from nwo.levels import level_motion, sway, vertex_lit
 
 ISOS = {game: os.environ.get(f'{game.upper()}_ISO', '') for game in ('rac1', 'rac2', 'rac3', 'rac4')}
@@ -43,6 +43,19 @@ class LightTests(unittest.TestCase):
     def test_what_glows_has_its_own_colour_in_any_light(self):
         out = world.lit_moby(np.tile([0, 0, 1.0], (2, 1)), np.eye(4), 0, (10, 10, 10), one_light(), None, (np.array([False, True]), (67, 230, 132)))
         self.assertEqual(out.tolist(), [[138, 138, 138, 128], [67, 230, 132, 128]])
+
+    def test_the_vertices_that_glow_come_in_runs(self):
+        state = moby._List()
+        for _ in range(6):
+            state.positions.append((0, 0, 0))
+            state.angles.append((0, 0))
+            state.uvs.append((0, 0))
+            state.skins.append(((0, 256),))
+        state.glows = [slice(1, 3), slice(5, None)]
+        self.assertNotIn('glow', state.part('body', 'body', 1.0))      # the class names no colour
+        state.glow = (1, 2, 3)
+        mask, colour = state.part('body', 'body', 1.0)['glow']
+        self.assertEqual((mask.tolist(), colour), ([False, True, True, False, False, True], (1, 2, 3)))
 
     def test_the_middle_of_a_class_is_in_units_of_its_scale(self):
         for kind, at, scale in (('tie', 0x30, 0x40), ('shrub', 0, 0x20)):

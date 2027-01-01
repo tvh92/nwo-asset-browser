@@ -27,6 +27,7 @@ NO_PARENT = 0x7F
 SCRATCHPAD = 0x70000000
 SPHERE = 0x30   # in the class header: the bounding sphere in packed units
 GLOW, GLOW_COLOUR = 0x0A, 0x40   # and, in Ratchet & Clank, the first packet that glows and in which colour (0: none does)
+GLOW_TAILS = ('rac2',)           # where each packet counts its last vertices as glowing ones instead (OpenRAC's ``moby_glow_tail``)
 
 
 def header(data):
@@ -84,7 +85,7 @@ class _List:
     def __init__(self):
         self.cache, self.slots, self.texture = {}, {}, None
         self.positions, self.angles, self.uvs, self.skins, self.faces = [], [], [], [], {}
-        self.glows, self.glow = None, None   # the first vertex that glows, and its colour
+        self.glows, self.glow = [], None   # the runs of vertices that glow, and their colour
 
     def joint(self, address):
         skin = self.slots.get(address)
@@ -149,7 +150,12 @@ class _List:
             for k, (joint, weight) in enumerate(skin):
                 joints[v, k], weights[v, k] = joint, weight
         angles = np.array(self.angles, np.float64).reshape(-1, 2)
-        glow = {} if self.glows is None else dict(glow=(np.arange(len(angles)) >= self.glows, self.glow))
+        glow = {}
+        if self.glow is not None and self.glows:
+            glows = np.zeros(len(angles), bool)
+            for run in self.glows:
+                glows[run] = True
+            glow = dict(glow=(glows, self.glow))
         return dict(glow, name=name, role=role, positions=to_y_up(self.positions) * (scale / UNITS),
                     normals=to_y_up(angle_normals(angles[:, 0], angles[:, 1])),
                     uvs=np.array(self.uvs, np.float64).reshape(-1, 2) / 4096.0, joints=joints, weights=weights,
@@ -174,7 +180,7 @@ def _packet(data, at, state, compact):
     if [c[0] for c in commands[:2]] != [ST, INDICES] or [c[0] for c in commands[2:]] not in ([], [SETUPS]):
         raise ValueError('unexpected VIF program')
     st, stream = commands[0][2], commands[1][2]
-    transfers, two, three, single, copies, total, vertices_at, multipliers = struct.unpack_from(
+    transfers, two, three, single, copies, total, vertices_at, multipliers = struct.unpack_from(   # compact: the last counts glows
         '<8H' if compact else '<8I', data, table)
     stored = two + three + single
     if total != stored + copies or total != transfer:
@@ -212,6 +218,8 @@ def _packet(data, at, state, compact):
         state.positions.append(position)
         state.angles.append(angles)
         state.skins.append(skin)
+    if compact and 0 < multipliers <= total:
+        state.glows.append(slice(len(state.positions) - multipliers, len(state.positions)))
     extra, textures = _setups(commands[2:], stream)
     state.indices(stream, extra, textures, len(rows))
 
@@ -274,10 +282,12 @@ def parts(data, game, packet_file=None):
             continue
         state = _List()
         glowing = role == 'body' and packet_file is None and game == 'rac1' and any(data[GLOW_COLOUR:GLOW_COLOUR + 4])
+        if glowing or game in GLOW_TAILS and compact and packet_file is None and any(data[GLOW_COLOUR:GLOW_COLOUR + 3]):
+            state.glow = tuple(data[GLOW_COLOUR:GLOW_COLOUR + 3])
         try:
             for i in range(first, first + count):
                 if glowing and i == first + data[GLOW]:
-                    state.glows, state.glow = len(state.positions), tuple(data[GLOW_COLOUR:GLOW_COLOUR + 3])
+                    state.glows.append(slice(len(state.positions), None))
                 if table + i * 16 + 16 > len(source):
                     raise ValueError('packet table runs past the class')
                 if role == 'metal':

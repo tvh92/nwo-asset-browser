@@ -233,7 +233,7 @@ Bangles stay off on a class with a body. Going Commando and Up Your Arsenal keep
 
 **Fog that changes by place** (`fog_zones.py`): Novalis, Rilgar, Nebula G34, Gaspar, Orxon and Quartu have gateways, boxes with a fog for each end. Inside one the fog runs from one to the other along the box, and beyond it stays as it was last, as in the game. After a jump of the camera the nearest gateway in sight within 70 units says which side holds, or else the level's own fog does; that part is this browser's.
 
-**Glowing parts** (lamps, eyes): a class's header names the first packet that glows (byte 0x0A) and its colour (0x40). From there on the body has that colour whatever the light. Read for Ratchet & Clank only; the later games' are lit like the rest. Colours that a class's code changes while the level runs, such as a pulse, stay as the file has them.
+**Glowing parts** (lamps, eyes): a class's header names the first packet that glows (byte 0x0A) and its colour (0x40). From there on the body has that colour whatever the light. In Going Commando each packet instead counts its last vertices as the glowing ones (the last number of its vertex table's header, OpenRAC's `moby_glow_tail`), with the colour in the same place. Up Your Arsenal's and Deadlocked's are lit like the rest. Colours that a class's code changes while the level runs, such as a pulse, stay as the file has them.
 
 ### What a running level makes
 

@@ -193,6 +193,18 @@ class DiscTests(unittest.TestCase):
     def test_going_commando(self):
         self.check('rac2')
 
+    def test_the_glass_of_the_maktar_resorts_pads_glows(self):
+        if not Path(ISOS['rac2'] or '\0').is_file():
+            self.skipTest('RAC2_ISO is not set')
+        opened = disc.Disc(ISOS['rac2'])
+        self.addCleanup(opened.close)
+        core = level.Level(opened, 2)
+        starts = {number: start for number, start, _w, _s in core.classes('moby') if start > 0}
+        glass, marker = ([part for part in moby.parts(core.block(starts[number]), 'rac2')[0] if part['role'] == 'body'][0] for number in (3093, 2735))
+        self.assertTrue(glass['glow'][0].any())
+        self.assertTrue(any(glass['glow'][1]))
+        self.assertNotIn('glow', marker)
+
     def test_up_your_arsenal(self):
         self.check('rac3')
 
