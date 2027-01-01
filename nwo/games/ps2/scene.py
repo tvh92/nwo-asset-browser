@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import (ambient, attached, effects, emitters, fog_zones, glows, hidden, hooks, kinds, lamps, later, level as level_mod, lights, liquids, live, moby, moby_motion, movers, particles,
+from nwo.games.ps2 import (ambient, attached, effects, emitters, fog_zones, glows, hidden, hooks, kinds, lamps, later, level as level_mod, lights, liquids, live, moby, moby_motion, movers, particles, pools,
                            scenery, spawned, static, trails, world, walkers, weather)
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
@@ -209,6 +209,7 @@ class _Loader:
         self.models, self.materials, self.cache, self.points = 0, set(), {}, []
         self.wraps = {}     # {material path: (S, T)}: what the first class with it says
         self.seas = None    # what ``open_seas`` found
+        self.basins = None  # and ``pools``
         self.vats = None    # and ``vats``
         self.weathers = None    # and ``weather``
         self.liquid, self.rain = 0, False   # triangles of the computed liquids; whether it rains
@@ -491,7 +492,7 @@ class _Loader:
         """Of a game whose programs are not run: the zone of what is computed, where the level has any."""
         if live.supported(self.game):
             return [name for name in EFFECT_ZONES if self.wanted(name)]
-        there = dict(effects=self.open_seas()[0] or self.liquids()[0], particles=self.falling())
+        there = dict(effects=self.open_seas()[0] or self.liquids()[0] or self.pools()[0], particles=self.falling())
         return [name for name, found in there.items() if found and self.wanted(name)]
 
     def open_seas(self):
@@ -513,6 +514,16 @@ class _Loader:
                 self.vats = [], {}
                 self.error('effects', error)
         return self.vats
+
+    def pools(self):
+        """([Up Your Arsenal's ``pools.Sea`` and ``pools.Pools`` of the level], their pictures)."""
+        if self.basins is None:
+            try:
+                self.basins = pools.made(self.world.level)
+            except _ERRORS as error:
+                self.basins = [], {}
+                self.error('effects', error)
+        return self.basins
 
     def torsos(self):
         """Post the parts of characters that a level's code makes, whose program is not run."""
@@ -536,11 +547,12 @@ class _Loader:
         settings, pictures = self.open_seas()
         vats, more = self.liquids() if 'effects' in zones else ([], {})
         made = [effects.OpenSea(own) for own in settings if 'effects' in zones]
+        basins, filled = self.pools() if 'effects' in zones else ([], {})
         bands, shown = trails.bands(self.world.level) if 'effects' in zones else ([], {})
         for sea in made:
             sea.first = True      # the game draws it before its mobys, in one level before the shrubs too
-        if made or vats or bands:
-            self.out.put(('zone_text', self.zone('effects'), ', '.join(['the sea'] * bool(made) + ['liquids'] * bool(vats) + ["the ships' trails"] * bool(bands))))
+        if made or vats or basins or bands:
+            self.out.put(('zone_text', self.zone('effects'), ', '.join(['the sea'] * (bool(made) or any(isinstance(one, pools.Sea) for one in basins)) + ['liquids'] * (bool(vats) or any(isinstance(one, pools.Pools) for one in basins)) + ["the ships' trails"] * bool(bands))))
         falling = self.falling() if 'particles' in zones else []
         for one in falling:
             one.sea = next((sea for sea in made if sea.s['haze']), None)      # the swamp, on which drops make rings
@@ -548,7 +560,7 @@ class _Loader:
             names = ['lamps' if isinstance(one, (lamps.Lamps, lamps.Sweepers)) else 'what objects give off' if isinstance(one, (particles.Particles, trails.Halos)) else
                      'rain' if type(one) is weather.Rain else 'snow' for one in falling]
             self.out.put(('zone_text', self.zone('particles'), ', '.join(dict.fromkeys(names))))
-        self.show_made(made + vats + bands + falling, {**pictures, **more, **shown})
+        self.show_made(made + basins + vats + bands + falling, {**pictures, **more, **filled, **shown})
 
     def own_effects(self):
         """Post the effects that need no running level; True when their settings could be read from the disc."""

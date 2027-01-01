@@ -29,25 +29,25 @@ CELL, ATLAS = 32, 16      # particle textures lie in one picture, ATLAS x ATLAS 
 SPRITE_HEIGHT = 1.0625    # a sprite is this much taller than wide
 VERTEX = """
 #version 120
-varying vec2 vUV; varying vec4 vColour; varying float vDepth;
+varying vec2 vUV; varying vec2 vMask; varying vec4 vColour; varying float vDepth;
 void main() {
-    vUV = gl_MultiTexCoord0.xy; vColour = gl_Color; vDepth = -(gl_ModelViewMatrix * gl_Vertex).z;
+    vUV = gl_MultiTexCoord0.xy; vMask = gl_MultiTexCoord0.zw; vColour = gl_Color; vDepth = -(gl_ModelViewMatrix * gl_Vertex).z;
     gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
 }
 """
 FRAGMENT = """
 #version 120
-varying vec2 vUV; varying vec4 vColour; varying float vDepth;
+varying vec2 vUV; varying vec2 vMask; varying vec4 vColour; varying float vDepth;
 uniform sampler2D uTex; uniform int uHasTex;
 uniform vec4 uShares;     // the source's share: x + y * C; the picture's: z + w * C
-uniform float uFixed;     // C, or below 0 the source's alpha
+uniform float uFixed;     // C, below 0 the source's alpha, or below -1 the alpha of the layer drawn before it, whose places are in vMask
 uniform vec2 uKeep;       // x: the alpha that writes depth; y: 0 draw all, 1 only what writes it, 2 only the rest
 """ + FOG + """
 void main() {
     vec4 texel = uHasTex != 0 ? texture2D(uTex, vUV) : vec4(128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0);
     vec4 colour = texel * vColour * (255.0 / 128.0);
     if (uKeep.y > 0.5 && (colour.a >= uKeep.x) != (uKeep.y < 1.5)) discard;
-    float c = uFixed < 0.0 ? colour.a : uFixed;
+    float c = uFixed < -1.5 ? min(texture2D(uTex, vMask).a * vColour.a * (255.0 / 128.0), 255.0 / 128.0) : uFixed < 0.0 ? colour.a : uFixed;
     gl_FragColor = vec4(fogged(min(colour.rgb, vec3(1.0)), vDepth, false) * abs(uShares.x + uShares.y * c), clamp(uShares.z + uShares.w * c, 0.0, 1.0));
 }
 """
@@ -355,7 +355,7 @@ class Effects:
     def _arrays(view, positions, uvs, colours):
         pointer = lambda a: a.ctypes.data_as(ctypes.c_void_p)
         view._gl.glVertexPointer(3, view.GL_FLOAT, 0, pointer(positions))
-        view._gl.glTexCoordPointer(2, view.GL_FLOAT, 0, pointer(uvs))
+        view._gl.glTexCoordPointer(uvs.shape[1], view.GL_FLOAT, 0, pointer(uvs))
         view._gl.glColorPointer(4, view.GL_UNSIGNED_BYTE, 0, pointer(colours))
 
     def _picture(self, view, key):
@@ -379,7 +379,7 @@ class Effects:
         sh.glUniform1i(u["uTex"], 0)
         set_fog(view, u, frame.get("fogged", False))
         self._arrays(view, frame["positions"], frame["uvs"], frame["colours"])
-        bound = state = None
+        bound, state, layered = None, None, frame["uvs"].shape[1] == 4
         for key, register, clamp, keep, first, count in frame["runs"]:
             if (key, clamp) != bound:
                 bound = key, clamp
@@ -390,6 +390,8 @@ class Effects:
             if register != state:
                 state = register
                 shares, factor, away = blend(register)
+                if layered and register >> 4 & 3 == 1:
+                    factor = -2.0
                 sh.glUniform4f(u["uShares"], *shares)
                 sh.glUniform1f(u["uFixed"], factor)
                 self._equation(view, GL_REVERSE_SUBTRACT if away else GL_ADD)

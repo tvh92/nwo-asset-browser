@@ -117,7 +117,7 @@ Not shown:
 
 - What level code changes on the objects a level places: colours, and any animation past the one they start in. Positions and visibility follow the code in Ratchet & Clank ([below](#objects-that-move-by-themselves)), Going Commando ([below](#going-commandos-placed-objects)) and Up Your Arsenal ([below](#up-your-arsenals-placed-objects)) only. Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
-- Particles, point lights, created objects and most water of Going Commando, and all of these of Up Your Arsenal and Deadlocked. Going Commando's open seas ([below](#going-commandos-open-seas)), weather ([below](#going-commandos-weather)) and some lamps ([below](#going-commandos-lamps)) are shown.
+- Particles, point lights, created objects and most water of Going Commando, and all of these of Deadlocked. Of Up Your Arsenal, particles, point lights and its rolling sea; [its other liquids](#up-your-arsenals-liquids) are shown. Going Commando's open seas ([below](#going-commandos-open-seas)), weather ([below](#going-commandos-weather)) and some lamps ([below](#going-commandos-lamps)) are shown.
 - The star sprites of one Going Commando level (2) and of some Deadlocked levels.
 - The fades between two light sets that level code gives a moby. The placed record has room for one, but none of the four discs uses it, so the set a moby is placed with is the one it starts in.
 
@@ -433,6 +433,17 @@ Up Your Arsenal's single-player levels (1 to 36) go by the same rules as [Going 
 
 What differs from the game, or is left out: no enemy notices Ratchet; the Ninjabots of level 6, which vanish and run again and again, stand; Scoutbots on lifts the level's collision leaves out stay on their spot; the multiplayer levels show everything as placed. Light, particles and the trails of ships are not shown.
 
+### Up Your Arsenal's liquids
+
+`pools.py` computes two of the game's three liquids from the settings of the objects that draw them, in the **effects** zone:
+
+- **Pools** (class 6576, 15 levels): a strip between the points of a path, such as the sewers' slime, lava and streams. Some bob, turn their texture or fade at their ends.
+- **The sea without an end** (class 2366, levels 7, 10, 24, 28 and 48): a flat colour ahead of the camera and waves around it that fade with the camera's height. Level 5 places one, which its code does not draw.
+
+Both lay two pairs of texture layers over the flat colour: the first of a pair masks the second. The places, colours and texture places were compared with the draw calls of eight levels running in the emulator, and are equal to 0.0001 but for how far the clock had run. Where the sea's textures start is random, as in the game.
+
+Not shown: the rolling sea (class 2871, 12 levels: 2, 4, 5, 9, 12, 14, 17 to 20, 22 and 29), which a program of the console's vector unit draws, and the pool of level 35, whose path its code makes.
+
 ### Scenery that turns
 
 In Going Commando and Up Your Arsenal an unseen object (class 3174) turns, bobs or rocks whole groups of ties, shrubs and mobys: fans, cogs, rings, the asteroids of Obani. `movers.py` reads its settings and the groups from the level. The places equal those of the running game to 0.0003 units. Two kinds of movement are not followed: 21 ties of Up Your Arsenal's level 5 that something else carries, and a fast spinner on its level 10.
@@ -453,7 +464,7 @@ In Going Commando and Up Your Arsenal an unseen object (class 3174) turns, bobs 
 python -m nwo.games.ps2.inspect --game <disc image> --output-root <folder> --summary --verify
 ```
 
-This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_sky.py`, `tests/test_ps2_live.py`, `tests/test_ps2_effects.py`, `tests/test_ps2_later.py`, `tests/test_ps2_arsenal.py`, `tests/test_ps2_glows.py` and `tests/test_ps2_particles.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
+This decodes every model and texture and poses every clip. `tests/test_ps2_game.py`, `tests/test_ps2_anim.py`, `tests/test_ps2_levels.py`, `tests/test_ps2_sky.py`, `tests/test_ps2_live.py`, `tests/test_ps2_effects.py`, `tests/test_ps2_later.py`, `tests/test_ps2_arsenal.py`, `tests/test_ps2_pools.py`, `tests/test_ps2_glows.py` and `tests/test_ps2_particles.py` read one level of each disc named by `RAC1_ISO`, `RAC2_ISO`, `RAC3_ISO` and `RAC4_ISO`.
 
 ## Credits
 
