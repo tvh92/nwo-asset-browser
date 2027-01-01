@@ -154,8 +154,8 @@ class DiscTests(unittest.TestCase):
 
     def test_going_commando(self):
         _found, turns = self.moving('rac2', 1)
-        speeds = [turns[i].speed[2] for i in (1, 2, 3)]   # the European review disc's, or the American ones'
-        self.assertTrue(any(np.allclose(speeds, known, rtol=0, atol=1e-9) for known in ([0.0009, 0.0007, 0.0005], [0.0008, 0.00045, 0.0003])), speeds)
+        speeds = [turns[i].speed[2] for i in (1, 2, 3)]
+        np.testing.assert_allclose(speeds, [0.0008, 0.00045, 0.0003], rtol=0, atol=1e-9)
         _found, turns = self.moving('rac2', 0)
         self.assertEqual([(i, type(turn)) for i, turn in turns.items()], [(i, sky.Headed) for i in (2, 3, 5)])
 

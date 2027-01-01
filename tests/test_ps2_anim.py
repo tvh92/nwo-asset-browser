@@ -190,7 +190,9 @@ class DiscTests(unittest.TestCase):
             ratchet = next(core.block(start) for number, start, _w, _s in core.classes('moby') if number == 0 and start > 0)
             for _slot, at in core.hero_sequences():
                 forms.add(anim.read(core.block(at), 0, ratchet[8], game).form)
-            for _number, data in level.menu_sequences(opened):
+            menu = level.menu_sequences(opened)
+            self.assertEqual(len(menu), 28)
+            for _number, data in menu:
                 anim.read(data, 0, ratchet[8], game)
         self.assertEqual(forms, self.FORMS[game])
 

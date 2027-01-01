@@ -253,12 +253,11 @@ def _global_table(disc, sizes):
 
 def armor_packs(disc):
     """(number, mesh file or class, pictures) of Ratchet's packs: his armours and skins, then his wrenches. Going Commando
-    and Up Your Arsenal store packets only, drawn on his class's skeleton; Deadlocked stores whole classes.
-    0xC8 is the Going Commando PAL review disc's table (12 packs, where the retail games' has 15)."""
-    table = _global_table(disc, (0xC8, 0xF8, 0x398, 0x228, 0x248))
+    and Up Your Arsenal store packets only, drawn on his class's skeleton; Deadlocked stores whole classes."""
+    table = _global_table(disc, (0xF8, 0x398, 0x228, 0x248))
     if table is None:
         return
-    count = {0xC8: 12, 0xF8: 15, 0x398: 56, 0x228: 20, 0x248: 22}[len(table)]
+    count = {0xF8: 15, 0x398: 56, 0x228: 20, 0x248: 22}[len(table)]
     for number, (mesh, mesh_count, pictures, picture_count) in enumerate(disc.ranges(table, 8, count, 4)):
         if mesh_count > 0:
             data = wad.unpack(disc.image.sectors(mesh, mesh_count))
@@ -287,7 +286,7 @@ def gadget_banks(disc):
 # Classes whose sequences other classes with the same skeleton play: {game: {joint count: class number}}. 5916 is Up Your
 # Arsenal's multiplayer Ratchet, 9207 a class without a mesh that holds Deadlocked's Ratchet's.
 SHARED_CLASS = {'rac3': {86: 5916}, 'rac4': {107: 9207}}
-MENU_SEQUENCES = {0x1848: 0x38, 0x2AB0: 0x258}   # HUD table size: where its 28 Ratchet sequences are listed
+MENU_SEQUENCES = {0x1870: 0x38, 0x2AB0: 0x258}   # HUD table size: where its 28 Ratchet sequences are listed
 
 
 def menu_sequences(disc):
@@ -306,7 +305,7 @@ SPACE = {0xBA8: (0xAB8, 3, 0xAD0, 18), 0xC30: (0xAE0, 3, 0xAF8, 32)}   # header 
 
 def ship_files(disc):
     """([hull class], [paint]) of Ratchet's ship in Going Commando and Up Your Arsenal, ([], []) where the table's place
-    is not known (the Going Commando review disc)."""
+    is not known."""
     table = _global_table(disc, SPACE)
     if table is None:
         return [], []
