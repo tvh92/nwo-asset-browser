@@ -3,7 +3,7 @@ camera, so it is computed while the level is shown.
 
 Read as disassembly from the level programs of the USA disc (v2.00); the comments give the level and the address of each function. Class
 1400 makes rain or, in some levels, snow by the rules of Ratchet & Clank's (``effects.Rain``). Class 4844 is Siberius' own. The game
-makes fewer drops while its frames take long, which is left out.
+makes fewer drops while its frames take long, which is left out. Up Your Arsenal's level 19 has the snow of class 1400 too, over no height map.
 """
 from __future__ import annotations
 
@@ -40,6 +40,15 @@ class Heights:
         inside = (x >= 0) & (x < self.SIZE) & (y >= 0) & (y < self.SIZE) & (not self.off)
         found = self.map[np.where(inside, y, 0).astype(np.int64), np.where(inside, x, 0).astype(np.int64)]
         return np.where(inside & (found != 255), self.z + found * self.step, NOWHERE)
+
+
+class Nowhere:
+    """The heights of a level that keeps none: flakes fall until they are well below the camera."""
+
+    step, off = 0.0, False
+
+    def __call__(self, points):
+        return np.full(len(points), -NOWHERE)
 
 
 def heights(level):
@@ -240,7 +249,12 @@ def area_boxes(gameplay, index):
 
 
 def made(level):
-    """The weather of a level of Going Commando: [] or one of the classes above."""
+    """The weather of a level of Going Commando or Up Your Arsenal: [] or one of the classes above."""
+    if level.game == 'rac3':
+        if not any(kind == RAIN for kind, _own in liquids.placed(level)):
+            return []
+        none = dict(splashes=[0], ring=0, parts=(), open=False)
+        return [Snow(dict(none, ground=Nowhere(), streaks=liquids.particle_textures(level, FLAKE, 2)))]
     if level.game != 'rac2':
         return []
     for kind, own in liquids.placed(level):

@@ -358,7 +358,7 @@ class Effects:
     def _arrays(view, positions, uvs, colours):
         pointer = lambda a: a.ctypes.data_as(ctypes.c_void_p)
         view._gl.glVertexPointer(3, view.GL_FLOAT, 0, pointer(positions))
-        view._gl.glTexCoordPointer(uvs.shape[1], view.GL_FLOAT, 0, pointer(uvs))
+        view._gl.glTexCoordPointer(uvs.shape[-1], view.GL_FLOAT, 0, pointer(uvs))
         view._gl.glColorPointer(4, view.GL_UNSIGNED_BYTE, 0, pointer(colours))
 
     def _picture(self, view, key):

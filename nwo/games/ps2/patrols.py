@@ -2,7 +2,8 @@
 
 Here the numbers are measured, not read from the code: speeds, turns, how long a walk and a rest last and how far they stray come from half a
 minute of every level running (USA disc, SCUS_973.53), and the word of their settings that names their path is the one whose path they keep to.
-Which of them go by themselves is measured too: the ``roams`` lines of ``data/rac3.starts``.
+Scoutbots (7132), Tyhrranoids (5821) and fireflies (6619) keep to no path, also where their settings name one (next to a distance, so
+probably an area to notice Ratchet in). Which of them go by themselves is measured too: the ``roams`` lines of ``data/rac3.starts``.
 """
 from __future__ import annotations
 

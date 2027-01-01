@@ -54,13 +54,13 @@ class Crystals(Fixed):
         sparkle(e, self.places[now], (0x50804040, 0x40804040), (1.0, 0.6))
 
 
-def sparkle(e, places, colours, sizes):
+def sparkle(e, places, colours, sizes, life=60):
     """A bright spark and three that stray from it."""
     speed = particles.strays(e, len(places), TICK, 2 * TICK)
-    particles.glints(e, places, speed, colours[0], 60, sizes[0])
+    particles.glints(e, places, speed, colours[0], life, sizes[0])
     for _ in range(3):
         speed = speed + particles.strays(e, len(places), 0, 0.333 * TICK)
-        particles.glints(e, places, speed, colours[1], 60, sizes[1])
+        particles.glints(e, places, speed, colours[1], life, sizes[1])
 
 
 class Bolts(particles.Rays):

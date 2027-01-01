@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from nwo.games.ps2 import (ambient, attached, effects, emitters, fog_zones, glows, hidden, hooks, kinds, lamps, later, level as level_mod, lights, liquids, live, moby, moby_motion, movers, particles, pools,
+from nwo.games.ps2 import (ambient, arsenal_effects, attached, effects, emitters, fog_zones, glows, hidden, hooks, kinds, lamps, later, level as level_mod, lights, liquids, live, moby, moby_motion, movers, particles, pools,
                            scenery, spawned, static, trails, world, walkers, weather)
 from nwo.games.ps2.mesh import AXES, oriented
 from nwo.levels.level_motion import Motion
@@ -212,6 +212,8 @@ class _Loader:
         self.basins = None  # and ``pools``
         self.vats = None    # and ``vats``
         self.weathers = None    # and ``weather``
+        self.bands = None       # and ``trails.bands``
+        self.beams = None       # and ``arsenal_effects.point_lights``
         self.liquid, self.rain = 0, False   # triangles of the computed liquids; whether it rains
         self.moved = None   # what ``movements`` found
         self.hidden = None  # and ``waiting``
@@ -492,7 +494,7 @@ class _Loader:
         """Of a game whose programs are not run: the zone of what is computed, where the level has any."""
         if live.supported(self.game):
             return [name for name in EFFECT_ZONES if self.wanted(name)]
-        there = dict(effects=self.open_seas()[0] or self.liquids()[0] or self.pools()[0], particles=self.falling())
+        there = dict(effects=self.open_seas()[0] or self.liquids()[0] or self.pools()[0] or self.trailing()[0], particles=self.falling(), point_lights=self.shining())
         return [name for name, found in there.items() if found and self.wanted(name)]
 
     def open_seas(self):
@@ -536,11 +538,31 @@ class _Loader:
         """The rain or snow of a level whose program is not run, the halos of its lamps and what its objects give off."""
         if self.weathers is None:
             try:
-                self.weathers = weather.made(self.world.level) + lamps.made(self.world.level) + emitters.made(self.world.level, *self.liquids()[0]) + trails.halos(self.world.level)
+                self.weathers = weather.made(self.world.level) + lamps.made(self.world.level) + emitters.made(self.world.level, *self.liquids()[0]) + arsenal_effects.made(self.world.level) + trails.halos(self.world.level)
             except _ERRORS as error:
                 self.weathers = []
                 self.error('effects', error)
         return self.weathers
+
+    def trailing(self):
+        """([the bands behind the level's ships], their pictures)."""
+        if self.bands is None:
+            try:
+                self.bands = trails.bands(self.world.level)
+            except _ERRORS as error:
+                self.bands = [], {}
+                self.error('effects', error)
+        return self.bands
+
+    def shining(self):
+        """The point lights of a level whose program is not run."""
+        if self.beams is None:
+            try:
+                self.beams = arsenal_effects.point_lights(self.world.level)
+            except _ERRORS as error:
+                self.beams = []
+                self.error('effects', error)
+        return self.beams
 
     def show_seas(self, zones):
         """Post the sea, the liquids and the weather of a level whose program is not run."""
@@ -548,7 +570,8 @@ class _Loader:
         vats, more = self.liquids() if 'effects' in zones else ([], {})
         made = [effects.OpenSea(own) for own in settings if 'effects' in zones]
         basins, filled = self.pools() if 'effects' in zones else ([], {})
-        bands, shown = trails.bands(self.world.level) if 'effects' in zones else ([], {})
+        bands, shown = self.trailing() if 'effects' in zones else ([], {})
+        beams = self.shining() if 'point_lights' in zones else []
         for sea in made:
             sea.first = True      # the game draws it before its mobys, in one level before the shrubs too
         if made or vats or basins or bands:
@@ -560,7 +583,9 @@ class _Loader:
             names = ['lamps' if isinstance(one, (lamps.Lamps, lamps.Sweepers)) else 'what objects give off' if isinstance(one, (particles.Particles, trails.Halos)) else
                      'rain' if type(one) is weather.Rain else 'snow' for one in falling]
             self.out.put(('zone_text', self.zone('particles'), ', '.join(dict.fromkeys(names))))
-        self.show_made(made + basins + vats + bands + falling, {**pictures, **more, **filled, **shown})
+        if beams:
+            self.out.put(('zone_text', self.zone('point_lights'), f'{len(beams[0].sources)}'))
+        self.show_made(made + basins + vats + bands + falling + beams, {**pictures, **more, **filled, **shown})
 
     def own_effects(self):
         """Post the effects that need no running level; True when their settings could be read from the disc."""

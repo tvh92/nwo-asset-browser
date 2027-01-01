@@ -1,9 +1,10 @@
-"""What Going Commando's ships trail: a band of light and halos behind each engine of the ships in the background, and the exhaust of the fighters
+"""What the ships of Going Commando and Up Your Arsenal trail: a band of light and halos behind each engine of the ships in the background, and the exhaust of the fighters
 of level 25.
 
 Read as disassembly from the level programs of the USA disc (v2.00); the comments give the level and the address of each function. The numbers of
 the first are those of level 9: the band 0x3C89B8 and 0x2E9E78, the halos 0x3C7DA0, 0x33C290 and their update. All stay with the ship
-as it moves, so nothing is left behind in the air.
+as it moves, so nothing is left behind in the air. Up Your Arsenal has the same functions: level 1 (SCUS_973.53), the bands 0x3B9A98 and 0x408090,
+the halos 0x3B8B10; the points were read from its running ships.
 """
 from __future__ import annotations
 
@@ -14,9 +15,9 @@ import numpy as np
 from nwo.games.ps2 import ambient, effects, glows, kinds, later, liquids, particles, weather
 
 BAND, HALO, JET = 23, 89, 74        # the bands' texture; the kinds of particle of a halo and of a fighter's exhaust
-NEAR, FAR, SEEN = 0x90, 0x94, 0x98  # in a ship's settings: from how far the first halo, the second and the band are drawn
+REACHES = dict(rac2=0x90, rac3=0xA0)   # in a ship's settings: from how far the first halo, the second and the band are drawn
 SCROLL = -0.1                       # what a tick adds to a band's place in its texture
-WHITE_BLUE, BLUE, ORANGE = (0x60804040, 0x00204090), (0x605696FF, 0x000000C0), (0x60804020, 0x00C00000)    # a band's colours, at the ship and at its end
+WHITE_BLUE, BLUE, ORANGE, GREEN = (0x60804040, 0x00204090), (0x605696FF, 0x000000C0), (0x60804020, 0x00C00000), (0x6096FF56, 0x0000C000)    # a band's colours, at the ship and at its end
 
 
 def pair(x, y, z):
@@ -29,7 +30,11 @@ BANDS = {2480: (((-1.76, 0.724, 0.87), (-1.76, -0.724, 0.87), (-2.7, 0.0, -0.634
          2837: (((-2.425, 3.3643, 0.93), (-2.425, -3.005, 0.93)), ((1.0, 7.0),) * 2, BLUE),
          4939: (pair(-0.293, 0.222, -0.149), ((0.3, 2.1),) * 2, WHITE_BLUE), 4733: (pair(-0.165, 0.7, -0.161), ((0.4, 4.0),) * 2, BLUE),
          4747: (pair(-0.003, 0.843, -0.303), ((0.4, 3.0),) * 2, BLUE), 4928: (pair(-0.215, 2.132, -0.319), ((1.0, 7.0),) * 2, BLUE),
-         4752: ((*pair(-0.823, 0.698, -0.219), (-1.376, 0.0, 0.208)), ((0.4, 3.0),) * 2 + ((0.6, 4.5),), ORANGE)}
+         4752: ((*pair(-0.823, 0.698, -0.219), (-1.376, 0.0, 0.208)), ((0.4, 3.0),) * 2 + ((0.6, 4.5),), ORANGE),
+         # Up Your Arsenal's
+         6776: (pair(-3.75, 2.6, 2.0), ((1.0, 7.0),) * 2, GREEN), 7303: (pair(-3.7, -1.7, 4.0), ((1.0, 7.0),) * 2, BLUE),
+         7572: ((*pair(-5.0, 5.5, 4.5), *pair(-5.0, 5.5, 2.0)), ((2.4, 10.0),) * 4, BLUE), 7238: (((-1.6, 0.0, -0.15),), ((0.3, 2.1),), WHITE_BLUE),
+         7245: (pair(-1.9, 0.84, -0.2), ((0.4, 3.0),) * 2, BLUE)}
 # {class: (where its halos are; the size and colour of the first and of the second)} (0x3C6CB8 and 0x3C7DA0)
 UNIT = particles.UNIT
 HALOS = {2480: ((*pair(-2.1, 0.75, 0.86), (-3.0, 0.0, -0.67)), (756000 / UNIT, 0x40804040), (777000 / UNIT, 0x20804040)),
@@ -38,7 +43,11 @@ HALOS = {2480: ((*pair(-2.1, 0.75, 0.86), (-3.0, 0.0, -0.67)), (756000 / UNIT, 0
          4939: (pair(-0.293, 0.222, -0.149), (340200 / UNIT, 0x40804040), (194250 / UNIT, 0x20804040)),
          2835: (pair(0.0, 0.808, 0.0), (756000 / UNIT, 0x40804040), (777000 / UNIT, 0x20804040)),
          4733: (pair(-0.165, 0.7, -0.161), (294000 / UNIT, 0x40202080), (231000 / UNIT, 0x205696FF)),
-         4752: ((*pair(-0.823, 0.698, -0.219), (-1.376, 0.0, 0.208)), (1.0, 0x40804020), (1.0, 0x20905010))}
+         4752: ((*pair(-0.823, 0.698, -0.219), (-1.376, 0.0, 0.208)), (1.0, 0x40804020), (1.0, 0x20905010)),
+         6776: (pair(-3.75, 2.6, 2.0), (756000 / UNIT, 0x4096FF56), (777000 / UNIT, 0x2096FF56)),
+         7303: (pair(-3.7, -1.7, 4.0), (756000 / UNIT, 0x405696FF), (777000 / UNIT, 0x205696FF)),
+         7572: ((*pair(-5.0, 5.5, 4.5), *pair(-5.0, 5.5, 2.0)), (5.4, 0x40202080), (5.55, 0x205696FF)),
+         7238: (((-1.6, 0.0, -0.15),), (340200 / UNIT, 0x40804040), (194250 / UNIT, 0x20804040))}
 
 
 class Fleet:
@@ -67,7 +76,7 @@ class Bands:
         rows = [(things[k], number) for k, number in self.fleet.ships]
         self.sizes = np.array([np.multiply(BANDS[o['number']][1][number], o['scale']) for o, number in rows])
         self.colours = np.array([[glows.rgba(colour) for colour in BANDS[o['number']][2] for _side in range(2)] for o, _number in rows])
-        self.far = np.array([struct.unpack_from('<i', o['settings'], SEEN)[0] for o, _number in rows], np.float64)
+        self.far = np.array([struct.unpack_from('<i', o['settings'], REACHES[level.game] + 8)[0] for o, _number in rows], np.float64)
 
     def step(self, ticks, _eye, _forward):
         self.time += ticks
@@ -96,7 +105,7 @@ class Halos:
         rows = [things[k] for k, _number in self.fleet.ships]
         self.sizes = np.array([[HALOS[o['number']][1 + k][0] * o['scale'] for k in range(2)] for o in rows])
         self.colours = np.array([[glows.rgba(HALOS[o['number']][1 + k][1]) for k in range(2)] for o in rows])
-        self.far = np.array([struct.unpack_from('<2i', o['settings'], NEAR) for o in rows], np.float64)
+        self.far = np.array([struct.unpack_from('<2i', o['settings'], REACHES[level.game]) for o in rows], np.float64)
         self.random, self.spins = np.random.default_rng(seed), np.zeros(len(rows))
 
     def step(self, ticks, _eye, _forward):
@@ -122,14 +131,14 @@ def fleets(level, table):
     """[(zone, the ships of ``table``'s classes in it)]."""
     zones, known, starts = {}, kinds.load(level.game), later.starts(level)
     for o in liquids.later_objects(level):
-        if o['number'] in table and len(o['settings']) >= SEEN + 4:
+        if o['number'] in table and len(o['settings']) >= REACHES[level.game] + 12:
             zones.setdefault(later.zone(level, o, known), []).append(dict(o, scale=o['scale'] * starts.sizes.get(o['index'], 1.0)))
     return sorted(zones.items())
 
 
 def bands(level):
     """([``Bands`` of a level, one for each zone of the viewer with such ships], {name: RGBA picture})."""
-    found = fleets(level, BANDS) if level.game == 'rac2' else []
+    found = fleets(level, BANDS) if level.game in REACHES else []
     if not found:
         return [], {}
     pictures = liquids.Pictures(level)
@@ -139,7 +148,7 @@ def bands(level):
 
 def halos(level):
     """[``Halos``] of a level, as ``bands``."""
-    found = fleets(level, HALOS) if level.game == 'rac2' else []
+    found = fleets(level, HALOS) if level.game in REACHES else []
     textures = liquids.particle_textures(level, HALO, 2) if found else None
     return [Halos(level, things, textures, zone) for zone, things in found]
 

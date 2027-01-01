@@ -804,9 +804,46 @@ def bubble(p, _e):
     return over
 
 
+def darting(p, _e):
+    """Kind 86 of Up Your Arsenal: a streak of a jet, which grows while its colour goes."""
+    p.position[:] += p.f[:, 8:11]
+    p.size[:] += p.f[:, 12]
+    p.colour[:] -= p.w[:, 13]
+    p.spin[:] -= 1
+    return timer(p.life)
+
+
+def fading(p, _e):
+    """Kind 117 of Up Your Arsenal: fades evenly, and may shrink as evenly."""
+    over = timer(p.life)
+    share = p.life / np.maximum(p.h[:, 30], 1)
+    p.position[:] += p.f[:, 8:11]
+    p.size[:] = p.f[:, 14] + (p.f[:, 13] - p.f[:, 14]) * share
+    p.colour[:] = alpha(p.colour, p.h[:, 31] * share)
+    p.f[:, 12] += p.f[:, 11]
+    p.spin[:] = p.f[:, 12].astype(np.int64) & 255
+    return over
+
+
+def draining(p, e):
+    """Kind 120 of Up Your Arsenal: a streak from a ring to its middle, ``e.drain``'s. Its inner end leaves first; both are coloured by
+    how far they have come."""
+    over, drain = timer(p.life), e.drain
+    left, own = p.life.astype(np.float64), p.i[:, 12]
+    outer = np.minimum(drain.RADIUS, p.f[:, 14] * left)
+    inner = np.maximum(drain.RADIUS - p.f[:, 14] * (p.i[:, 15] - left), 0.0)
+    way = np.einsum('nk,nkj->nj', np.column_stack([np.sin(p.f[:, 13]), np.cos(p.f[:, 13])]), drain.turned[own, :2])
+    p.position[:] = drain.rings[own] + way * outer[:, None]
+    p.f[:, 8:11] = drain.rings[own] + way * inner[:, None]
+    p.f[:, 7], p.f[:, 11] = drain.WIDE * left / p.i[:, 15], drain.WIDE * 2
+    p.colour[:], p.w[:, 3] = (tween(*drain.colours, 1 - far / drain.RADIUS) for far in (outer, inner))
+    return over
+
+
 UPDATES = {1: splash, 2: spark, 4: trailing, 5: swelling, 6: driven, 8: puffing_up, 11: blazing, 15: shrinking, 16: debris, 21: flaring, 22: exhaust, 23: smoking, 26: following,
            34: bubbling, 35: spraying, 40: flame, 43: glowing, 41: ageing, 45: rippling, 46: widening, 53: crackling, 56: foaming, 57: pulsing,
-           59: ageing, 60: drifting, 62: orbiting, 64: bursting, 69: dancing, 71: seeking, 73: snowflake, 74: carried, 77: blowing, 79: running, 98: bubble}
+           59: ageing, 60: drifting, 62: orbiting, 64: bursting, 69: dancing, 71: seeking, 73: snowflake, 74: carried, 77: blowing, 79: running, 86: darting, 98: bubble,
+           117: fading, 120: draining}
 
 
 # -- the engine -----------------------------------------------------------------------------------------------------

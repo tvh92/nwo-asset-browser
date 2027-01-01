@@ -81,8 +81,8 @@ The Level type lists the disc's levels and loads one as a scene (`scene.py`, `wo
 | `mobys`, `mobys_mission_<nn>` | Placed objects that are part of the level: doors, machines, lamps, traffic, [moving](#what-placed-mobys-play). The later games tie some to a mission |
 | `characters`, `crates` | The other two [kinds](#kinds-of-mobys) of placed objects. They start switched off |
 | `characters_missions`, `crates_missions` | Those that belong to missions, of all missions together. They start switched off |
-| `hidden_at_start` | Ratchet & Clank only: placed objects that the game [hides at first](#hidden-at-the-start). It starts switched off |
-| `effects`, `particles`, `point_lights`, `mobys_spawned` | Ratchet & Clank only: what the running level makes ([below](#what-a-running-level-makes)) |
+| `hidden_at_start` | Not in Deadlocked: placed objects that the game [hides at first](#hidden-at-the-start). It starts switched off |
+| `effects`, `particles`, `point_lights`, `mobys_spawned` | What the running level makes: all of it in Ratchet & Clank ([below](#what-a-running-level-makes)), part of the first two in Going Commando and of the first three in Up Your Arsenal |
 
 A picked model opens in the Model tab, except terrain, which has no entry there.
 
@@ -117,7 +117,7 @@ Not shown:
 
 - What level code changes on the objects a level places: colours, and any animation past the one they start in. Positions and visibility follow the code in Ratchet & Clank ([below](#objects-that-move-by-themselves)), Going Commando ([below](#going-commandos-placed-objects)) and Up Your Arsenal ([below](#up-your-arsenals-placed-objects)) only. Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
-- Particles, point lights, created objects and most water of Going Commando, and all of these of Deadlocked. Of Up Your Arsenal, particles and point lights; [its liquids](#up-your-arsenals-liquids) are shown. Going Commando's open seas ([below](#going-commandos-open-seas)), weather ([below](#going-commandos-weather)) and some lamps ([below](#going-commandos-lamps)) are shown.
+- Particles, point lights, created objects and most water of Going Commando, and all of these of Deadlocked. Of Up Your Arsenal, what only happens now and then ([below](#what-up-your-arsenals-objects-give-off)). Going Commando's open seas ([below](#going-commandos-open-seas)), weather ([below](#going-commandos-weather)) and some lamps ([below](#going-commandos-lamps)) are shown.
 - The star sprites of one Going Commando level (2) and of some Deadlocked levels.
 - The fades between two light sets that level code gives a moby. The placed record has room for one, but none of the four discs uses it, so the set a moby is placed with is the one it starts in.
 
@@ -431,7 +431,7 @@ Up Your Arsenal's single-player levels (1 to 36) go by the same rules as [Going 
 - **`patrols.py`** has the enemies and animals that go about while Ratchet is away, 12 classes: Tyhrranoids, Scoutbots, Soldier Bots, Amoeboids, fireflies and others. Their speeds, turns, rests and reach are measured, not read from the code. Those on a path keep to the one their settings name; the others stray at random, so their walks are like the game's but not the same.
 - **`attached.py`** adds what an object's code puts on a point of its model, with its place and turn: the upper halves of Soldier Bots, Galactic Rangers and Megabots, and what the three-eyed and four-eyed Tyhrranoids hold. It hides with the zone of what it is on. The upper half keeps one sequence, where the game's changes with the legs.
 
-What differs from the game, or is left out: no enemy notices Ratchet; the Ninjabots of level 6, which vanish and run again and again, stand; Scoutbots on lifts the level's collision leaves out stay on their spot; the multiplayer levels show everything as placed. Light, particles and the trails of ships are not shown.
+What differs from the game, or is left out: no enemy notices Ratchet; the Ninjabots of level 6, which vanish and run again and again, stand; Scoutbots on lifts the level's collision leaves out stay on their spot; the multiplayer levels show everything as placed. Scoutbots, Tyhrranoids and fireflies keep to no path in the running game, also where their settings name one, so they stray here too.
 
 ### Up Your Arsenal's liquids
 
@@ -445,6 +445,24 @@ What differs from the game, or is left out: no enemy notices Ratchet; the Ninjab
 The first two lay two pairs of texture layers over the flat colour: the first of a pair masks the second. The places, colours and texture places were compared with the draw calls of eight levels running in the emulator, and are equal to 0.0001 but for how far the clock had run. Where the sea's textures start is random, as in the game.
 
 The rolling sea was compared with the vector program itself, run on what the game's code gives it in all 12 levels: heights, normals, light and texture places are equal to 0.0001. Here a row has up to 129 points where the game has 33, because the viewer shows a wider picture. Blending, fog and the order of the two layers were read from the code.
+
+### What Up Your Arsenal's objects give off
+
+`arsenal_effects.py` makes these while the level is shown, in the **particles** and **point_lights** zones, and `trails.py` the ships' trails in **effects**. What belongs to an object hides with the object's zone.
+
+| What | Classes |
+| --- | --- |
+| Sparks and rays around what is to be picked up | 1134 (Titanium Bolt), 7507 (the plumber's trophy), 8057 (Charge Boots) |
+| Jets | 7132 (Scoutbots), 6969 (green four-eyed Tyhrranoids), 6598 (Hover Bots) |
+| A band of light and two halos behind each engine | 6776, 7303, 7572, 7238; 7245 has bands only |
+| Flames, and drains that pull streaks in | 5705, 5589 and 7292, in the Vid-Comics |
+| Lights that rise from a jump pad; flashes around a satellite; specks in a force field; signal lights | 2489; 7080; 6775 in level 8 and 7415 in level 11; 7583 and 7588 in level 19 |
+| Snow | 1400, level 19, by Going Commando's rule |
+| Point lights | 5700 and the three highest leaping 5705, in levels 31 and 36 |
+
+The particles were followed through their lives in the running levels, and the rules were fitted to them: the number alive, sizes, colours and places have the same spread, and each uses the game's picture. Widths, lengths and colours of the ships' trails were read from the code of level 1, their places from the running ships. The point lights are fitted: on average they are within 0.07 of the game's in place, radius and colour. Random numbers are drawn anew, so single sparks differ.
+
+Left out: what bursts only now and then (the Mecha-Tyhrranoids, the splashes of level 10's class 5988, the blobs of class 5587, the ship platform of level 6) and the second light below each 7588. Force fields of other levels were not seen giving anything off. The survey looked at one object of each class for a third of a second, so a class that seldom gives something off can be missing.
 
 ### Scenery that turns
 
