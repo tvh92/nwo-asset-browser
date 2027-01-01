@@ -516,7 +516,7 @@ class _Loader:
         return self.vats
 
     def pools(self):
-        """([Up Your Arsenal's ``pools.Sea`` and ``pools.Pools`` of the level], their pictures)."""
+        """([Up Your Arsenal's ``pools.Sea``, ``pools.RollingSea`` and ``pools.Pools`` of the level], their pictures)."""
         if self.basins is None:
             try:
                 self.basins = pools.made(self.world.level)
@@ -552,7 +552,7 @@ class _Loader:
         for sea in made:
             sea.first = True      # the game draws it before its mobys, in one level before the shrubs too
         if made or vats or basins or bands:
-            self.out.put(('zone_text', self.zone('effects'), ', '.join(['the sea'] * (bool(made) or any(isinstance(one, pools.Sea) for one in basins)) + ['liquids'] * (bool(vats) or any(isinstance(one, pools.Pools) for one in basins)) + ["the ships' trails"] * bool(bands))))
+            self.out.put(('zone_text', self.zone('effects'), ', '.join(['the sea'] * (bool(made) or any(isinstance(one, (pools.Sea, pools.RollingSea)) for one in basins)) + ['liquids'] * (bool(vats) or any(isinstance(one, pools.Pools) for one in basins)) + ["the ships' trails"] * bool(bands))))
         falling = self.falling() if 'particles' in zones else []
         for one in falling:
             one.sea = next((sea for sea in made if sea.s['haze']), None)      # the swamp, on which drops make rings

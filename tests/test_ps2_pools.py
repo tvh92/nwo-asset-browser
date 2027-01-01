@@ -73,6 +73,48 @@ class SeaTests(unittest.TestCase):
         np.testing.assert_allclose((one.drift.places[1] - before) % 1.0, [3 * rate, 0], atol=1e-9)
 
 
+def rolling(**more):
+    own = dict(index=0, texture='flat', mirror='sky', pace=3.0, steep=0.005, lengths=(3.0, 12.0), way=250.0, spread=0.75, mix=0.25, tile=8.0, flow=0.0, speed=0.0,
+               colour=(100, 60, 20), blend=0x4064, shine=(128, 128, 128), cover=0x8064, fog=dict(colour=(0, 0, 0), near=10.0, far=400.0, near_keep=1.0, far_keep=0.0),
+               contrast=1.0, level=50.0, heights=(), hides=[])
+    return dict(own, **more)
+
+
+class RollingSeaTests(unittest.TestCase):
+    def test_the_normals_are_those_of_the_waves(self):
+        one, spots, full, step = pools.RollingSea(rolling()), np.random.default_rng(1).random((50, 2)) * 40, np.ones((50, 2)), 1e-5
+        one.step(77, None, None)
+        height, normals = one.waves(spots, full)
+        for axis in (0, 1):
+            np.testing.assert_allclose(-(one.waves(spots + step * np.eye(2)[axis], full)[0] - height) / step, normals[:, axis], atol=1e-4)
+        self.assertLessEqual(np.abs(height).max(), one.most)
+
+    def test_still_water_mirrors_the_view(self):
+        one = pools.RollingSea(rolling())
+        _flat, light, place = one.look(np.array([[0.0, 0], [10, 0]]), np.zeros((2, 2)), np.array([0.0, 0, 60]), np.array([1.0, 0]))
+        self.assertEqual(light.tolist(), [1, 1])
+        np.testing.assert_allclose(place, [[0, 0], [10 / (2 * 10 + 2 * math.sqrt(200)), 0]])
+
+    def test_the_points_fill_the_view(self):
+        one, eye = pools.RollingSea(rolling()), np.array([5.0, 6, 62])
+        for down in (0.1, 0.5, 1.2):
+            (spots, ahead), forward = one.grid(eye, (math.cos(down), 0, -math.sin(down))), np.array([math.cos(down), 0, -math.sin(down)])
+            self.assertEqual((len(spots), ahead.tolist()), (len(one.rows), [1, 0]))
+            corner = np.append(spots[0, 0] - eye[:2], 50 + one.most - 62)       # from the eye, at the lower corner of the picture
+            high = np.array([math.sin(down), 0, math.cos(down)])
+            self.assertAlmostEqual(corner @ high / (corner @ forward), -one.sees[1])
+            self.assertLess(-one.sees[0] * (corner @ forward), 0)
+            self.assertGreaterEqual(abs(corner[1]) / (corner @ forward), one.sees[0])
+        self.assertIsNone(one.grid(eye, (0.5, 0, 0.8)))
+
+    def test_the_reflection_comes_first_and_the_texture_over_it(self):
+        frame = pools.RollingSea(rolling()).frame((0, 0, 60), (1, 0, -0.2))
+        self.assertEqual([run[:2] for run in frame['runs']], [('sky', 0x8064), ('flat', 0x4064)])
+        self.assertEqual(frame['runs'][1][3], 0)        # writes depth
+        self.assertEqual(len(frame['positions']), sum(run[5] for run in frame['runs']))
+        self.assertEqual(pools.RollingSea(rolling()).frame((0, 0, 49), (1, 0, -0.2))['runs'], [])
+
+
 class DiscTests(unittest.TestCase):
     def setUp(self):
         path = os.environ.get('RAC3_ISO', '')
@@ -89,6 +131,14 @@ class DiscTests(unittest.TestCase):
             one.step(2, (540, 330, 960), (1, 0, 0))
             frame = one.frame((540, 330, 960), (1, 0, 0))
             self.assertTrue(np.isfinite(frame['positions']).all() and {run[0] for run in frame['runs']} <= set(pictures))
+
+    def test_the_rolling_sea(self):
+        found, pictures = pools.made(level.Level(self.disc, 9))
+        found = [one for one in found if isinstance(one, pools.RollingSea)]
+        self.assertEqual(len(found), 2)       # one of them for the other part of the level
+        drawn = [one.frame((400, 300, 105), (1, 0, -0.3))['runs'] for one in found]
+        self.assertTrue({run[0] for runs in drawn for run in runs} <= set(pictures))
+        self.assertAlmostEqual(found[0].most, 0.13, 2)
 
     def test_levels_without_any(self):
         self.assertEqual(pools.made(level.Level(self.disc, 1)), ([], {}))

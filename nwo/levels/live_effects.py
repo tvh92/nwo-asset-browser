@@ -8,7 +8,8 @@ Beside them it steps and draws the effects that are computed as the level is sho
 ``step(ticks, eye, forward)`` and ``frame(eye, forward)``, which gives a frame's arrays, with the camera in the games' axes.
 One with ``first`` set is drawn between the scenery and the shrubs and objects (``draw(view, first=True)``), as the game has it:
 their see-through texels write no depth, so a sea drawn after them would paint them over. One with ``fogged`` set gets the level's fog,
-as the console mixes it in: into the source, before the blending.
+as the console mixes it in: into the source, before the blending; with a dict there it has that fog of its own. One with ``sees`` is told
+the tangents of half the view's angles, across and up.
 """
 from __future__ import annotations
 
@@ -212,6 +213,8 @@ class Effects:
             weather = getattr(effect, "weather", False)
             if hasattr(effect, "level_time"):   # what the placed characters move by
                 effect.level_time = now
+            if hasattr(effect, "sees"):
+                effect.sees = view_tangents(view)
             if hasattr(effect, "emitters"):
                 effect.clock = round(self.stepped * TICK_RATE) - ticks
             if hasattr(effect, "hidden"):
@@ -429,6 +432,13 @@ class Effects:
         from nwo.levels.vertex_lit import delete_textures
         delete_textures(view, [*self.names.values(), self.sheet_name])
         self.names, self.sheet_name = {}, 0
+
+
+def view_tangents(view):
+    """The tangents of half the view's angles, across and up, from the projection it draws with."""
+    matrix = (ctypes.c_float * 16)()
+    view._gl.glGetFloatv(0x0BA7, matrix)   # GL_PROJECTION_MATRIX
+    return 1 / (matrix[0] or 1.0), 1 / (matrix[5] or 1.0)
 
 
 def left_out(view, effect):

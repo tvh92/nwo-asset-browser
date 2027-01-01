@@ -117,7 +117,7 @@ Not shown:
 
 - What level code changes on the objects a level places: colours, and any animation past the one they start in. Positions and visibility follow the code in Ratchet & Clank ([below](#objects-that-move-by-themselves)), Going Commando ([below](#going-commandos-placed-objects)) and Up Your Arsenal ([below](#up-your-arsenals-placed-objects)) only. Every mission's mobys are in the list at once.
 - Mobys whose class has no mesh (triggers, sounds, logic) or no data on the disc. The status line counts them.
-- Particles, point lights, created objects and most water of Going Commando, and all of these of Deadlocked. Of Up Your Arsenal, particles, point lights and its rolling sea; [its other liquids](#up-your-arsenals-liquids) are shown. Going Commando's open seas ([below](#going-commandos-open-seas)), weather ([below](#going-commandos-weather)) and some lamps ([below](#going-commandos-lamps)) are shown.
+- Particles, point lights, created objects and most water of Going Commando, and all of these of Deadlocked. Of Up Your Arsenal, particles and point lights; [its liquids](#up-your-arsenals-liquids) are shown. Going Commando's open seas ([below](#going-commandos-open-seas)), weather ([below](#going-commandos-weather)) and some lamps ([below](#going-commandos-lamps)) are shown.
 - The star sprites of one Going Commando level (2) and of some Deadlocked levels.
 - The fades between two light sets that level code gives a moby. The placed record has room for one, but none of the four discs uses it, so the set a moby is placed with is the one it starts in.
 
@@ -435,14 +435,18 @@ What differs from the game, or is left out: no enemy notices Ratchet; the Ninjab
 
 ### Up Your Arsenal's liquids
 
-`pools.py` computes two of the game's three liquids from the settings of the objects that draw them, in the **effects** zone:
+`pools.py` computes the game's three liquids from the settings of the objects that draw them, in the **effects** zone:
 
 - **Pools** (class 6576, 15 levels): a strip between the points of a path, such as the sewers' slime, lava and streams. Some bob, turn their texture or fade at their ends.
 - **The sea without an end** (class 2366, levels 7, 10, 24, 28 and 48): a flat colour ahead of the camera and waves around it that fade with the camera's height. Level 5 places one, which its code does not draw.
 
-Both lay two pairs of texture layers over the flat colour: the first of a pair masks the second. The places, colours and texture places were compared with the draw calls of eight levels running in the emulator, and are equal to 0.0001 but for how far the clock had run. Where the sea's textures start is random, as in the game.
+- **The rolling sea** (class 2871, 12 levels: 2, 4, 5, 9, 12, 14, 17 to 20, 22 and 29): a program of the console's vector unit moves a grid of points that fills the view by eight waves. The short ones die down over the first 50 units and the long ones over the next 100. A picture of the sky is placed by the reflection of the view, and a flat texture, lit by the slope of the waves, is laid over it. The sea has a fog of its own.
 
-Not shown: the rolling sea (class 2871, 12 levels: 2, 4, 5, 9, 12, 14, 17 to 20, 22 and 29), which a program of the console's vector unit draws, and the pool of level 35, whose path its code makes.
+The first two lay two pairs of texture layers over the flat colour: the first of a pair masks the second. The places, colours and texture places were compared with the draw calls of eight levels running in the emulator, and are equal to 0.0001 but for how far the clock had run. Where the sea's textures start is random, as in the game.
+
+The rolling sea was compared with the vector program itself, run on what the game's code gives it in all 12 levels: heights, normals, light and texture places are equal to 0.0001. Here a row has up to 129 points where the game has 33, because the viewer shows a wider picture. Blending, fog and the order of the two layers were read from the code.
+
+Not shown: the pool of level 35, whose path its code makes.
 
 ### Scenery that turns
 
