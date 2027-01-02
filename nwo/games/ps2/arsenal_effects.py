@@ -12,8 +12,9 @@ import struct
 
 import numpy as np
 
-from nwo.games.ps2 import ambient, emitters, kinds, later, lights, liquids, particles, spawned
+from nwo.games.ps2 import ambient, anim, arsenal, emitters, kinds, later, lights, liquids, moby, particles, spawned
 from nwo.games.ps2.effects import TICK
+from nwo.games.ps2.mesh import AXES
 
 UNIT = particles.UNIT
 
@@ -304,49 +305,71 @@ def made(level):
 
 # -- point lights ----------------------------------------------------------------------------------------------------
 
-class Aerial:
-    """The light on the aerial of class 5700 (levels 31 and 36): yellow to orange, which swells and trembles. Fitted to the running game: its radius and
-    colour to 0.15, its place to 0.03."""
+def mixed(first, second, share):
+    """The console's blend of two colours: (3,) with 128 a whole."""
+    a, b = (np.array([colour >> shift & 0xFF for shift in (0, 8, 16)], np.float64) for colour in (first, second))
+    return np.trunc(a + (b - a) * share) / 128
 
-    def __init__(self, o):
-        self.stand = ambient._columns(dict(o, scale=1.0))
+
+def cosine(angle):
+    """The console's (0x3E4430 in level 31), which folds an angle once only: past three quarters of a turn it drifts off, and the lights that
+    are fed a whole turn show it."""
+    x = angle + math.pi / 2
+    x = max(min(x, math.pi - x), -math.pi - x)
+    s = x * x
+    return x * (1 + s * (-0.16666656732559204 + s * (0.008333025500178337 + s * (-0.00019807413627859205 + s * 2.601886990305502e-06))))
+
+
+class Aerial:
+    """The light on the aerial of class 5700 (levels 31 and 36, 0x348078 in 31): at the second of the joints the class lists, orange to yellow in
+    127 ticks and a radius of 2 to 3 in 100."""
+
+    COLOURS, COLOUR_LAP, SIZE_LAP, JOINT = (0x0080FF, 0x00FFFF), 127, 100, 1
+
+    def __init__(self, room, o):
+        level = room.level
+        blob = level.block(next(start for number, start, _word, _slots in level.classes('moby') if number == o['number']))
+        skeleton, slot = moby.skeleton(blob, level.game), later.starts(level).idles[o['number']][0]
+        keys = anim.read(blob, dict(anim.sequence_offsets(blob))[slot], len(skeleton['joints']), level.game, skeleton['inherits'])
+        rig = anim.rig(skeleton, anim.own_joints(keys, skeleton['joints']))
+        fps, q, t, s = anim.pose(keys, rig)
+        spots = anim.worlds(q, t, s, [joint['parent'] for joint in rig['joints']])[:, moby.listed_joint(blob, self.JOINT), :3, 3]
+        columns = ambient._columns(o)
+        self.spots, self.rate = spots[:, np.argsort(AXES)] @ columns[:3, :3] + columns[3, :3], fps / TICK
 
     def tick(self, _eye):
-        shake, degrees = math.radians(18.615) * self.now, math.radians
-        spot = (0.9795 - 0.0458 * math.sin(shake + 0.7), 0.0, 0.9037 + 0.0748 * math.sin(shake + 1.759))
-        green = 1.4828 + 0.4774 * math.sin(degrees(2.828) * self.now + 1.97)
-        return np.array(spot) @ self.stand[:3, :3] + self.stand[3, :3], 2.4898 + 0.4808 * math.sin(degrees(3.594) * self.now + 2.077), (1.992, green, 0.0), 0.0
+        clock, at = self.now + arsenal.STARTED, self.now * self.rate % len(self.spots)
+        low = int(at)
+        spot = self.spots[low] + (self.spots[(low + 1) % len(self.spots)] - self.spots[low]) * (at - low)
+        colour, size = (cosine(clock % lap / lap * math.tau) * 0.5 + 0.5 for lap in (self.COLOUR_LAP, self.SIZE_LAP))
+        return spot, 2 + size, mixed(*self.COLOURS, colour), 0.0
 
 
 class Leaping:
-    """The light of the skulls (class 5705) that leap highest: blue with a green that comes and goes twice a leap."""
+    """The light above each skull (class 5705, 0x348C88 in level 31): blue with a green that comes and goes twice a leap. The game gives one only to
+    those in the picture, and has eight lights in all."""
 
-    HEIGHT, LIFT, PACE = 20.0, 0.75, math.tau / 66
+    COLOURS, RADIUS, LIFT = (0xFF9900, 0xFFFF00), 6.0, 0.75
 
-    def __init__(self, level, o):
-        self.where = ambient.Where([o], ambient.movements(level)[0])
-        ahead, self.up, rest = struct.unpack_from('<3i', o['settings'], 0x34)
-        self.lap, self.ahead = self.up + rest, ahead + 3     # as ``arsenal.leaper``
+    def __init__(self, room, o):
+        self.leap = arsenal.Leap(room, o)
 
     def tick(self, _eye):
-        place, since = self.where(self.now)[0][0], (self.now + self.ahead) % self.lap
-        if not np.isfinite(place).all():
-            return None
-        green = 1.59 + (0.395 * math.sin((since - 1.75) * self.PACE) if since < self.up else 0.0)
-        return place + (0, 0, self.LIFT), 6.0, (0.0, green, 1.992), 0.0
+        ticks = np.array([self.now + self.leap.start])
+        place, share = self.leap.place(ticks)[0][0], float(self.leap.share(ticks)[0][0])
+        return place + (0, 0, self.LIFT), self.RADIUS, mixed(*self.COLOURS, math.sin(4 * math.pi * share) * 0.5 + 0.5), 0.0
 
 
 def point_lights(level):
     """[the lights of a level of Up Your Arsenal], or []."""
     if level.game != 'rac3':
         return []
-    found = []
-    for o in liquids.later_objects(level):
-        if o['number'] == 5700:
-            found.append(Aerial(o))
-        elif o['number'] == 5705 and struct.unpack_from('<f', o['settings'], 0x24)[0] == Leaping.HEIGHT:
-            found.append(Leaping(level, o))
+    room = later.Room(level)
+    found = [LIGHTS[o['number']](room, o) for o in liquids.later_objects(level) if o['number'] in LIGHTS]
     return [lights.Lights(found)] if found else []
+
+
+LIGHTS = {5700: Aerial, 5705: Leaping}
 
 
 __all__ = ['GIVERS', 'made', 'point_lights']

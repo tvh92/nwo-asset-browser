@@ -105,7 +105,7 @@ class RealLevelTests(unittest.TestCase):
                     made.step(3, eye, forward)
                     self.assertTrue(np.isfinite(made.frame(eye, forward)['particles']['size']).all())
         self.assertEqual(snow, [19])
-        self.assertEqual(lit, {31: 12, 36: 11})              # two of the Vid-Comics
+        self.assertEqual(lit, {31: 28, 36: 33})              # two of the Vid-Comics
 
     def test_ships_trail_bands_and_halos(self):
         bands, _pictures = trails.bands(self.level(14))

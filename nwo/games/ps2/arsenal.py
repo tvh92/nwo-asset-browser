@@ -113,22 +113,53 @@ def piston(_room, o):
     return ambient.Moves(lap / TICK, place, (ahead + fall + low + 32.5) % lap / TICK)      # measured: where the first of them is at the start
 
 
-def leaper(_room, o):
-    """Class 5705 (levels 31 and 36): leaps up to its height (0x24) in so many ticks (0x38), then is away for some (0x3C); 0x34 is how far ahead it is."""
-    height, ahead, up, rest = _float(o, 0x24), _int(o, 0x34), _int(o, 0x38), _int(o, 0x3C)
-    lap = up + rest
+class Leap:
+    """Class 5705 (levels 31 and 36, 0x348980 in 31): leaps up to its height (0x24) in so many ticks (0x38), then rests (0x3C); 0x34 is how
+    far ahead it is. Where a cuboid is named (0x20) it leaps there and then again, from its start once more or back (0x28)."""
+
+    def __init__(self, room, o):
+        self.height, self.ahead, self.up, self.rest = _float(o, 0x24), _int(o, 0x34), _int(o, 0x38), _int(o, 0x3C)
+        self.first = self.last = np.array(o['position'], np.float64)
+        self.twice, self.back = _int(o, 0x20) >= 0, bool(_int(o, 0x28))
+        if self.twice:
+            self.last = np.array(spot(room, _int(o, 0x20)), np.float64)
+        self.lap = (self.up + self.rest) * (2 if self.twice else 1)
+        self.start = (self.ahead + STARTED) % self.lap
+
+    def share(self, ticks):
+        """(how much of a leap is over, whether it rests, whether it is the second leap)."""
+        at = np.mod(ticks, self.lap)
+        second = at >= self.up + self.rest
+        at = at - second * (self.up + self.rest)
+        return np.clip(at / self.up, 0, 1), at >= self.up, second
+
+    def place(self, ticks):
+        """(places, turns about the first axis)."""
+        share, rests, second = self.share(ticks)
+        ending = np.where(second & self.back, 0.0, 1.0)            # the share that stands for the end of the way
+        along = np.where(second & self.back, 1 - share, share)
+        rows = self.first + along[:, None] * (self.last - self.first)
+        rows[:, 1] = np.where(second ^ rests, self.last[1], self.first[1])      # the code moves it across only between two leaps
+        rows[:, 2] += 4 * self.height * along * (1 - along)
+        if self.twice:
+            rows = np.where((rests & second)[:, None], self.first, rows)
+        last = ending + (1 - 2 * ending) / self.up                 # resting it keeps the turn of the leap's last tick
+        return rows, math.pi / 4 * np.sin(3 * TURN * np.where(rests, last, along))
+
+
+STARTED = 1     # the level's clock when the browser's begins
+
+
+def leaper(room, o):
+    leap = Leap(room, o)
 
     def place(times):
-        ticks = times * TICK
-        share, rows = np.clip(ticks / up, 0, 1), np.repeat(np.array([o['position']], np.float64), len(times), 0)
-        rows[:, 2] += 4 * height * share * (1 - share)
+        rows, tilt = leap.place(times * TICK)
         turns = np.repeat(np.array([o['rotation']], np.float64), len(times), 0)
-        turns[:, 0] += np.where(ticks < up, SHAKE * np.sin(SHAKES * ticks - 0.14), -0.11)
+        turns[:, 0] = tilt
         return rows, turns, o['scale']
-    return ambient.Moves(lap / TICK, place, (ahead + 3) % lap / TICK)
-
-
-SHAKE, SHAKES = 0.7854, TURN / 31.0     # radians; a tick
+    gone = [(at / TICK,) * 2 for at in (leap.up + leap.rest, leap.lap)] if leap.twice and not leap.back else []
+    return ambient.Moves(leap.lap / TICK, place, leap.start / TICK, gone)
 
 
 # -- along paths ---------------------------------------------------------------------------------------------
