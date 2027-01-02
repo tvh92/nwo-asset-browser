@@ -182,8 +182,10 @@ def _fragment(data, table, header, game):
     whole = struct.unpack_from('<b', header, 0x34)[0]
     # Deadlocked's records start with an unknown byte and a scale (0x80 is 1) instead of the position's offset.
     scales = (lights['position'] >> 8) / 128.0 if game == 'rac4' else np.ones(len(lights))
+    uvs = infos[:, :2] / 4096.0
+    uvs[uvs < 0] /= 2   # a negative coordinate is stored doubled: only so do fragments agree along the edges they share
     return dict(positions=(origin + positions[owner]) / UNITS, normals=angle_normals(lights['azimuth'], lights['elevation']),
-                uvs=infos[:, :2] / 4096.0, base=unpack_5551(lights['colour']),
+                uvs=uvs, base=unpack_5551(lights['colour']),
                 select=np.full(len(lights), whole & 0xF) if whole >= 0 else lights['select'].astype(np.int64),
                 scales=scales, faces={k: np.concatenate(v) for k, v in faces.items()}, clamps=wraps)
 

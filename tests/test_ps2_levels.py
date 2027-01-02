@@ -96,7 +96,7 @@ class LightTests(unittest.TestCase):
             self.assertEqual(static._later_normals(bytes(data), 'rac2')[1]['flat'], (9, 8, 7, 6))
 
 
-def terrain_block(strip=(0, 1, 2, 3)):
+def terrain_block(strip=(0, 1, 2, 3), st=(4096, 0)):
     """A block of one fragment: three vertices, and a fourth the finest detail adds on the first one's position."""
     def vif(command, count, *chunks):
         data = b''.join(chunks)
@@ -108,7 +108,7 @@ def terrain_block(strip=(0, 1, 2, 3)):
               + vif(world.V3_16, 3, struct.pack('<9h', 0, 0, 0, 1024, 0, 0, 0, 1024, 0)))
     common += bytes(-len(common) % 16)
     fine = (vif(world.V4_8, 2, struct.pack('<8b', len(strip) - 128, 0, 0, 0, 0, 0, 0, 0)) + vif(world.V4_8, 1, bytes(strip))
-            + vif(world.V4_16, 1, struct.pack('<4h', 4096, 0, 0, 0)))
+            + vif(world.V4_16, 1, struct.pack('<4h', *st, 0, 0)))
     end = len(common) + len(fine)
     header = bytearray(64)
     struct.pack_into('<I', header, 0x10, 64)
@@ -125,6 +125,10 @@ class TerrainTests(unittest.TestCase):
         self.assertEqual(part['faces'][0].tolist(), [[0, 1, 2], [1, 2, 3]])
         self.assertEqual(part['positions'][3].tolist(), part['positions'][0].tolist())
         self.assertEqual(part['uvs'][3].tolist(), [1, 0])
+
+    def test_a_negative_texture_coordinate_is_stored_doubled(self):
+        part, _notes = world.terrain(terrain_block(st=(-8192, 8192)), one_light(), 'rac3')
+        self.assertEqual(part['uvs'][3].tolist(), [-1, 2])
 
     def test_a_strip_that_names_no_vertex_leaves_its_fragment_out(self):
         part, notes = world.terrain(terrain_block((0, 1, 2, 4)), one_light(), 'rac3')

@@ -85,7 +85,7 @@ The Level type lists the disc's levels and loads one as a scene (`scene.py`, `wo
 
 | Zone | Contents |
 | --- | --- |
-| `terrain`, `terrain_chunk_<n>` | The ground and large structures. The chunks are the parts the later games stream while Ratchet moves |
+| `terrain`, `terrain_chunk_<n>` | The ground and large structures. Negative texture coordinates are stored doubled; this follows from the fragments' shared edges (eight levels of the four games), not from the game's code. The chunks are the parts the later games stream while Ratchet moves |
 | `ties`, `shrubs` | Level pieces and small scenery, one instance per placement |
 | `mobys`, `mobys_mission_<nn>` | Placed objects that are part of the level: doors, machines, lamps, traffic, [moving](#what-placed-mobys-play). The later games tie some to a mission |
 | `characters`, `crates` | The other two [kinds](#kinds-of-mobys) of placed objects. They start switched off |
