@@ -66,6 +66,9 @@ def _vertex_colours(decoded, meshes):
         # The stored vertex colours, 128 a whole, read by nwo.viewer.hig_effects and nwo.viewer.vertex_tint only.
         light=np.concatenate([np.asarray(mesh['vertex_colour'],np.float64) for mesh in meshes])
         return dict(vertex_colours=np.rint(np.clip(light*128.0,0.0,255.0)).astype(np.uint8))
+    if decoded.get('game_light') and meshes and all(_present(mesh.get('light_bytes')) for mesh in meshes):
+        # A PS2 Ratchet & Clank model's colours and how each is lit (nwo.games.ps2.model_light), read by nwo.viewer.vertex_light only.
+        return dict(vertex_colours=np.concatenate([mesh['light_bytes'] for mesh in meshes]))
     if decoded.get('game')!='rcra' or not any(_present(mesh.get('colors')) for mesh in meshes):return {}
     parts=[np.rint(np.asarray(mesh['colors'],dtype=np.float64).reshape(-1,4)*255.0) if _present(mesh.get('colors'))
            else np.full((len(mesh['positions']),4),255.0) for mesh in meshes]
@@ -221,6 +224,8 @@ def without_effects(decoded, meshes):
 def mesh_payload(decoded, lod='Highest', look=0, effects=True):
     from nwo.formats.native_model import _selected_meshes
     selected=set(_selected_meshes(decoded['looks'],decoded['mesh_record_count'],lod,look))
+    metal=set(decoded.get('metal_meshes') or ())   # a PS2 body's metal layer, which nwo.viewer.vertex_light draws over it
+    if metal and decoded['looks'][look]['name'].startswith('body'):selected|=metal
     chosen=[m for m in decoded['meshes'] if m['index'] in selected]
     if not effects:
         chosen=without_effects(decoded,chosen);selected={m['index'] for m in chosen}
@@ -902,6 +907,7 @@ class SourcePreviewLoader:
         from nwo.formats.native_model import _selected_meshes
         shown=set(_selected_meshes(current['looks'],current['mesh_record_count'],lod,look))
         result['effect_meshes']=len(effect_meshes(current,[m for m in current['meshes'] if m['index'] in shown]))
+        result['game_light']=current.get('game_light')   # nwo.viewer.vertex_light
         if current.get('glowing'):result.update(glow=bool(effects),platform=current['platform'])   # nwo.viewer.hig_effects
         result.update(info,textures=current['textures'],texture_list=current['texture_list'],
             effect_preview=current.get('effect_preview'),materials=self._material_rows(current),

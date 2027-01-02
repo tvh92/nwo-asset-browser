@@ -74,9 +74,9 @@ def _record(game):
         finally:
             source.close()
 
-    # Models, textures, skeletal animation, export and levels in the level viewer. The Model tab's lighting is a preview.
+    # Models, textures, skeletal animation, export and levels in the level viewer.
     holder['game'] = Game(id=f'ps2_{game}', title=TITLES[game], detect=lambda folder: _image(game, folder) is not None,
-                          open_source=open_source, capabilities=frozenset({'models', 'textures', 'export', 'animation', 'levels', 'merge_normals'}),
+                          open_source=open_source, capabilities=frozenset({'models', 'textures', 'export', 'animation', 'levels', 'merge_normals', 'vertex_light'}),
                           hooks=dict(list_models=list_models, **{name: _hook(name) for name in HOOKS},
                                      **{name: _level_hook(name) for name in ('level_paths', 'load_level')}),
                           display_tonemap='Khronos PBR Neutral')

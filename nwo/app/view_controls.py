@@ -110,14 +110,16 @@ class ViewControls:
             "environment probe and colour-correction LUT, with the game's auto-exposure metered from the level's probe, so every model gets the same exposure. The environment is "
             "turned so the key light comes from the review sun's side. The Blender Scene export uses this atmosphere while it is the "
             'lighting. Not shown: the level around the model, its shadows, local lights and fog.',atmosphere_label)
-        self.atmospheres_available=True
+        self.atmospheres_available,self.vertex_light_available=True,False
+        self.vertex_light_var=remember_var(self.tk.BooleanVar(value=True),'model.vertex_light')   # the choice for the games that have it
+        lighting_box.bind('<<ComboboxSelected>>',lambda _e:self._vertex_light_changed(),add='+')
         tonemap_label=ttk.Label(lighting_group,text='Tonemap')
         tonemap_label.grid(row=1,column=0,sticky='w',pady=(2,0))
         tonemap_box=ttk.Combobox(lighting_group,textvariable=self.tonemap_var,values=self.viewport.TONEMAPS,state='readonly',width=19)
         tonemap_box.grid(row=1,column=1,sticky='w',padx=4,pady=(2,0))
         tonemap_box.bind('<<ComboboxSelected>>',lambda _e:self.viewport.set_lighting(tonemap=self.tonemap_var.get()))
         tip('Master switch for lighting. Off shows the unlit surface colour; self-lit emission stays.',self.lighting_enabled_check)
-        tip('Viewer rig: fixed key, fill and sky light that turns with the camera (what the gallery thumbnails use).\nShared HDRI: the shared review HDRI, as the Blender review render uses (the default).\nGame atmosphere (Rift Apart): a level\'s own key light, probe and auto-exposure; pick the atmosphere below.',lighting_box)
+        tip('Viewer rig: fixed key, fill and sky light that turns with the camera (what the gallery thumbnails use).\nShared HDRI: the shared review HDRI, as the Blender review render uses (the default).\nGame atmosphere (Rift Apart): a level\'s own key light, probe and auto-exposure; pick the atmosphere below.\nGame vertex light (the PS2 Ratchet & Clank games, their default): a level\'s own two lights per vertex, as its first placement of the model gets them, with the chrome and glass layers. Display colours, so the tonemap does nothing.',lighting_box)
         tip('Maps the lit HDR result to screen colours.\nACES fit: filmic, desaturates highlights.\nKhronos PBR Neutral: keeps base colours accurate until highlights.\nGame (captured, the R&C 2016 default, also for its gallery thumbnails): the game\'s exposure and tone curve from one Veldin frame, no level colour grade.\nGame (Rift Apart, its default and thumbnails): Rift Apart\'s ACES display and bloom decoded from the game, without its atmosphere colour grade or auto-exposure.\nThe lighting is still the viewer\'s, so overall brightness is not the game\'s.',tonemap_label,tonemap_box)
         self._atmosphere_changed(apply=False)
         self.viewport.set_lighting(self.lighting_var.get(),self.tonemap_var.get())   # the defaults or the remembered choice
@@ -315,10 +317,31 @@ class ViewControls:
     def use_game_atmospheres(self,available):
         """Offer the Game atmosphere lighting only for a game with atmospheres (Rift Apart)."""
         self.atmospheres_available=bool(available)
-        self.lighting_box.configure(values=[v for v in self.viewport.LIGHTINGS if available or v!=self.viewport.ATMOSPHERE_LIGHTING])
+        self._offer_lightings()
         if not available and self.lighting_var.get()==self.viewport.ATMOSPHERE_LIGHTING:
             self.lighting_var.set('Shared HDRI');self.viewport.set_lighting('Shared HDRI')
         self._atmosphere_changed()
+
+    def _offer_lightings(self):
+        left_out={self.viewport.ATMOSPHERE_LIGHTING:not self.atmospheres_available,self.viewport.GAME_LIGHT:not self.vertex_light_available}
+        self.lighting_box.configure(values=[v for v in self.viewport.LIGHTINGS if not left_out.get(v)])
+
+    def use_vertex_light(self,available):
+        """Offer the Game vertex light only for a game with one (the PS2 Ratchet & Clank games), and start with it there unless another
+        lighting was chosen for such a game."""
+        game_light=self.viewport.GAME_LIGHT
+        self.vertex_light_available=False   # what is set here is not the user's choice
+        if available and self.vertex_light_var.get():chosen=game_light
+        elif self.lighting_var.get()==game_light:chosen='Shared HDRI'
+        else:chosen=None
+        if chosen and self.lighting_var.get()!=chosen:
+            self.lighting_var.set(chosen);self.viewport.set_lighting(chosen)
+            self._atmosphere_changed()
+        self.vertex_light_available=bool(available)
+        self._offer_lightings()
+
+    def _vertex_light_changed(self):
+        if self.vertex_light_available:self.vertex_light_var.set(self.lighting_var.get()==self.viewport.GAME_LIGHT)
 
     def use_game_tonemap(self,tonemap):
         """Show the open game's own display tonemap when the one shown is another game's; a tonemap the user picked

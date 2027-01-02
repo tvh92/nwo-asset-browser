@@ -304,8 +304,8 @@ def parts(data, game, packet_file=None):
             raise ValueError(f'{name} uses joint {joints} of {head["joints"]}')
         found.append(state.part(name, role, head['scale']))
     if any(p['role'] == 'metal' for p in found):
-        notes.append('The metal layer (chrome or glass reflections the game draws over the body) is a look of its own and '
-                     'is shown untextured by its map')
+        notes.append('The metal layer (chrome or glass reflections the game draws over the body) is shown under Game vertex light; '
+                     'by itself it is a look of its own, without its reflection in the other lightings')
     return found, notes
 
 

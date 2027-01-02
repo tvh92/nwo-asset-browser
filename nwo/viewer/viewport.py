@@ -11,6 +11,7 @@ except ImportError:  # Blender's bundled Python may omit Tk; keep pure math impo
 from ctypes import wintypes
 
 from nwo.app.theme import gl_color, listen, track
+from nwo.viewer import vertex_light
 
 _TkFrame = tk.Frame if tk is not None else object
 
@@ -416,7 +417,8 @@ class _PIXELFORMATDESCRIPTOR(ctypes.Structure):
 
 class ModelViewport(_TkFrame):
     """Interactive fixed-pipeline preview for decoded source triangles."""
-    LIGHTINGS = ("Viewer rig", "Shared HDRI", "Game atmosphere")   # nwo.viewer.environment.LIGHTINGS + atmospheres
+    GAME_LIGHT = "Game vertex light"   # a PS2 level's light per vertex (nwo.viewer.vertex_light); other models keep the viewer rig
+    LIGHTINGS = ("Viewer rig", "Shared HDRI", "Game atmosphere", GAME_LIGHT)   # nwo.viewer.environment.LIGHTINGS + the games' own
     # The lightings that draw from lighting maps (SH, bands, sun). "Game atmosphere" is a Rift Apart atmosphere's key
     # light and probe (nwo.games.rcra.atmosphere, set_atmosphere), exposed by the game's metering of its probe.
     ENVIRONMENT_LIGHTINGS = ("Shared HDRI", "Game atmosphere")
@@ -1118,7 +1120,7 @@ class ModelViewport(_TkFrame):
         """One material's texture_preview entry with its textures uploaded: {role: (GL id, sRGB)} + parameters.
 
         ``by_path`` maps texture path -> (GL id, sRGB) or None and is shared across materials."""
-        uploaded = {key: entry[key] for key in ("k", "g_mode", "self_lit", "spec", "gloss", "pick", "tint", "spec_tint", "forward", "arch_sequence", "vehicle", "facing_glow", "bright_center", "flat_surface", "liquid_flow", "no_shadow_cast", "shadow_only", "zurkon", "vertex_lit", "hig_effect", "slide", "vertex_tint", "unlit", "shine") if key in entry}
+        uploaded = {key: entry[key] for key in ("k", "g_mode", "self_lit", "spec", "gloss", "pick", "tint", "spec_tint", "forward", "arch_sequence", "vehicle", "facing_glow", "bright_center", "flat_surface", "liquid_flow", "no_shadow_cast", "shadow_only", "zurkon", "vertex_lit", "hig_effect", "slide", "vertex_tint", "unlit", "shine", "metal_layer", "opaque_blend") if key in entry}
         if "two_color_metal" in entry:
             uploaded["two_color_metal"] = entry["two_color_metal"]
         if "puddles" in entry:
@@ -1592,7 +1594,7 @@ class ModelViewport(_TkFrame):
             # issues no draw at all for "not_drawn" ones (Rift Apart: rcra.material.draw_skip_note).
             textures = (self._payload or {}).get("textures") or {}
             batches = [b for b in batches if not (textures.get(b[0]) or {}).get("shadow_only")]
-            batches = [b for b in batches if not (textures.get(b[0]) or {}).get("not_drawn")]
+            batches = vertex_light.visible(self, [b for b in batches if not (textures.get(b[0]) or {}).get("not_drawn")])
             if self._gl_textures is None and uv_array is not None:
                 self._upload_textures()
             drawn = False
@@ -1799,6 +1801,10 @@ class ModelViewport(_TkFrame):
             sh.glUniform3f(u["uColor"], 0.72, 0.74, 0.78)
             # Shaded: forward (glass) batches are drawn after every opaque one, see _draw_glass.
             effects = [b for b in batches if level and ((self._gl_textures or {}).get(b[0]) or {}).get('hig_effect')]
+            if vertex_light.shown(self):   # a PS2 level's own light, in display space: all of the model, by its own program
+                vertex_light.draw(self, index_array, batches, skin)
+                sh.glUseProgram(program)
+                batches = []
             if effects:   # the High Impact Games' blending, sphere mapping and glow (nwo.viewer.hig_effects)
                 batches = [b for b in batches if b not in effects]
             opaque, glass = split_forward(batches, self._gl_textures, self.native_translation) if level == 2 else (batches, [])

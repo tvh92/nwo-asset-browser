@@ -84,7 +84,8 @@ def mesh_dict(index, part, slot, tris, material, as_arrays, joint_count):
                 packed_normals=None, raw_vectors=None, uv0_secondary_packed=None, static_vector_eligible=False,
                 weights=weights if weights is not None else [None] * count,
                 unweighted_vertices=0 if weights is not None else count, skinned=weights is not None, material=material,
-                index_base='local', vertex_colour=None if colours is None else colours[used], memberships=[dict(look=0, lod=0)], part=part['name'], texture_slot=slot)
+                index_base='local', vertex_colour=None if colours is None else colours[used],
+                light_bytes=part['light_bytes'][used] if part.get('light_bytes') is not None else None, memberships=[dict(look=0, lod=0)], part=part['name'], texture_slot=slot)
 
 
 def _lod(index, meshes):

@@ -1044,6 +1044,7 @@ class AssetBrowserApp:
             self.browser.level_panel.show()   # another source's levels
         self.browser.use_game_tonemap(game.display_tonemap)
         self.browser.use_game_atmospheres(game.has("atmospheres"))
+        self.browser.use_vertex_light(game.has("vertex_light"))
         if not game.has("decoded_shading") and self.shading_var.get() != "All":
             self.shading_var.set("All")
         self._options_changed()

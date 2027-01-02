@@ -16,6 +16,7 @@ from typing import Callable, Mapping
 CAPABILITIES = frozenset({'models', 'textures', 'export', 'animation', 'root_motion', 'face_performances',
                           'layer_partners', 'vertex_animation', 'levels', 'flash', 'pipeline', 'decoded_shading',
                           'visual_effects', 'atmospheres', 'dress',   # atmospheres: a level's own lighting for models (Rift Apart, games.rcra.atmosphere)
+                          'vertex_light',   # a level's light per vertex for models (PS2, viewer.vertex_light)
                           'merge_normals'})   # exports can merge the normals of vertices at one place (PS2, export.merge_normals)
 CACHE_ROOT = Path(__file__).resolve().parents[2] / '.cache'
 APP_TITLE = 'NWO Asset Browser'

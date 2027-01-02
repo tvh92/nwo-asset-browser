@@ -30,6 +30,7 @@ Module map:
 | `nwo/viewer/shading.py` | GLSL 1.20 programs, shared deferred lighting and glass/forward paths |
 | `nwo/viewer/native_glsl.py` | Material-bound native DAG emission, selection and CPU surface evaluation |
 | `nwo/viewer/textures.py` | Texture decoding/upload, material slot tables, `GRAPH_RULES`, texture export |
+| `nwo/viewer/vertex_light.py` | The Model tab's Game vertex light of the PS2 Ratchet & Clank games ([PS2](ps2.md#the-model-tabs-light)) |
 | `nwo/viewer/animation.py` | Clip library and skinning matrices |
 | `nwo/viewer/environment.py` | Shared review HDRI as lighting maps: built-in EXR reader, sun extraction, diffuse SH and prefiltered specular |
 | `nwo/formats/links.py` | Archive-wide asset links table (`build_links`, `AssetLinks`) and material rule coverage (`rule_coverage`) |

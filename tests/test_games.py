@@ -86,7 +86,7 @@ class DetectionTests(unittest.TestCase):
 class GameRecordTests(unittest.TestCase):
     def test_rc2016_declares_everything_but_root_motion_and_faces_and_keeps_its_caches_in_place(self):
         self.assertEqual(RC2016.capabilities, games.CAPABILITIES - {'root_motion', 'face_performances', 'layer_partners',
-                                                                       'vertex_animation', 'atmospheres', 'merge_normals'})
+                                                                       'vertex_animation', 'atmospheres', 'vertex_light', 'merge_normals'})
         # The exact folder the loader and level viewer used before the seam, so nothing is rescanned.
         self.assertEqual(RC2016.cache_dir(), Path(__file__).resolve().parents[1] / '.cache')
         self.assertEqual(RCRA.cache_dir(), CACHE_ROOT / 'rcra')
@@ -427,7 +427,7 @@ class CapabilityGatingTests(unittest.TestCase):
                               shading_var=tk.StringVar(master=self.root, value='Generic reading'),
                               backend_var=tk.StringVar(master=self.root, value='Transform only'),
                               browser=SimpleNamespace(show_asset_type=shown.append, use_game_tonemap=tonemaps.append,
-                                                      use_game_atmospheres=atmospheres.append))
+                                                      use_game_atmospheres=atmospheres.append, use_vertex_light=lambda _on: None))
         for name in ('_tip', '_gate', '_game_has', '_pipeline_backend', '_apply_game'):
             setattr(app, name, getattr(AssetBrowserApp, name).__get__(app))
         app._options_changed = lambda: setattr(app, 'options_changed', app.options_changed + 1)

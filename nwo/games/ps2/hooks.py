@@ -5,14 +5,15 @@ from pathlib import Path
 
 import numpy as np
 
-from nwo.games.ps2 import anim, mesh, moby, static
+from nwo.games.ps2 import anim, mesh, moby, model_light, static
 
 CODEC = 'ps2-wad'
 ALPHA_CUT = 0.5
 SOLID_SHARE = 0.1   # below this share of solid texels a texture is a see-through one, not a cut-out
 RULE_KIND = 'ps2 preview'
+METAL = ('chrome', 'glass')   # the names of the metal layers' maps
 LIMITATION = ('PS2 preview: the texture only, lit by the viewer. The games light each vertex from the level\'s own light sets and '
-              'blend in display space; neither is drawn. Texels under half alpha are cut out where a texture has both kinds, '
+              'blend in display space, which only Game vertex light draws. Texels under half alpha are cut out where a texture has both kinds, '
               'which stands in for the games\' alpha test and blending. A mostly see-through texture is drawn solid.')
 
 
@@ -61,12 +62,21 @@ def decode_model(source, model_id, source_path, as_arrays):
                      'it runs')
     if asset.packets is not None:
         notes.append('An armour pack holds packets only; it is drawn on Ratchet\'s own skeleton')
+    light = None
+    if as_arrays:   # the viewer's "Game vertex light"
+        light, colours = model_light.describe(source, row, asset, parts)
+        if light:
+            parts = [dict(p, light_bytes=c) for p, c in zip(parts, colours)]
+            notes.append(model_light.note(light))
     decoded = mesh.assemble(asset.kind, source_path, parts, _namer(source, asset.textures, opaque), as_arrays=as_arrays,
                             joints=joints, notes=notes, units='1/1024 of the class scale')
     data, digest = source.bytes(model_id)
     levels = sorted({source.level_name(r[1]) for r in row['references'] if r[0] in ('level', 'hand', 'scene', 'mission')})
     decoded.update(packed_sha256=digest, source_sha256=digest, codec=CODEC, levels=levels, undrawn_materials={},
                    material_notes={}, joint_count=len(joints))
+    if light:
+        metal = [m['index'] for m in decoded['meshes'] if m['part'] == 'metal layer']
+        decoded.update(game_light=light, metal_meshes=metal if any(look['name'] == 'body' for look in decoded['looks']) else [])
     if len(levels) > 1:
         decoded['notes'].append(f'The same model is in {len(levels)} levels; read from {source.level_name(row["references"][0][1])}.')
     return decoded, data
@@ -182,6 +192,7 @@ def material_textures(source, materials, cache, translations=None, hd=False):
             info = None
         if info is not None and info['texture']:
             entry['_c'] = _cached(source, cache, info['texture'])
+            entry.update(opaque_blend=bool(info['opaque']), metal_layer=info['texture'].rsplit('/', 1)[-1] in METAL)
             if cut_out(entry['_c'], info['opaque'], info.get('solid_share', SOLID_SHARE)):
                 entry['alpha_cut'] = ALPHA_CUT
         if translations is not None and material.get('path'):
