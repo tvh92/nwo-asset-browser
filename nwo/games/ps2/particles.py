@@ -804,12 +804,26 @@ def bubble(p, _e):
     return over
 
 
-def darting(p, _e):
-    """Kind 86 of Up Your Arsenal: a streak of a jet, which grows while its colour goes."""
+class Streak:
+    """What kind 86 of Up Your Arsenal goes through: colours, sizes (a thousand of them make the stored size) and the ticks that go with each."""
+
+    def __init__(self, colours, sizes, times, life):
+        self.colours, self.sizes, self.times, self.life = np.array(colours, np.uint32), np.array(sizes, np.float64), np.array(times), life
+
+    def at(self, ages):
+        """(the colours, the stored sizes) after so many ticks."""
+        key = np.clip(np.searchsorted(self.times, ages, 'left') - 1, 0, len(self.times) - 2)
+        share = (ages - self.times[key]) / (self.times[key + 1] - self.times[key])
+        return tween(self.colours[key], self.colours[key + 1], share), (self.sizes[key] + (self.sizes[key + 1] - self.sizes[key]) * share) * 1000
+
+
+def darting(p, e):
+    """Kind 86 of Up Your Arsenal (level 13, 0x44C2D0): a streak of a jet, which goes through its ``Streak`` (``e.streaks``) and turns."""
     p.position[:] += p.f[:, 8:11]
-    p.size[:] += p.f[:, 12]
-    p.colour[:] -= p.w[:, 13]
-    p.spin[:] -= 1
+    p.spin[:] += p.b[:, 0x38]
+    for which in np.unique(p.i[:, 12]):
+        own, streak = p.i[:, 12] == which, e.streaks[which]
+        p.colour[own], p.size[own] = streak.at(streak.life - p.life[own].astype(np.int64))
     return timer(p.life)
 
 

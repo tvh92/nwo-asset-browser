@@ -52,6 +52,12 @@ class KindTests(unittest.TestCase):
         self.assertFalse(over.any())
         self.assertTrue(particles.draining(rows, e).all())
 
+    def test_a_jet_streak_goes_through_its_keys(self):
+        streak = arsenal_effects.Tyhrranoids.STREAKS[0]
+        colours, sizes = streak.at(np.array([0, 1, 2, 3, 4]))
+        self.assertEqual(sizes.tolist(), [90000, 110000, 130000, 215000, 300000])
+        self.assertEqual((colours[0], colours[2], colours[4]), (0xAA00AAAA, 0x400060AA, 0x60))
+
 
 class DrawTests(unittest.TestCase):
     def test_sprites_and_layered_surfaces_say_how_many_numbers_a_place_in_a_texture_has(self):
@@ -89,9 +95,19 @@ class RealLevelTests(unittest.TestCase):
                 made = self.run_one(number, kind)
                 self.assertEqual({k: sorted(set(r.b[:, 2].tolist())) for k, r in made.living.items()}, {k: [t] for k, t in own.items()})
 
-    def test_a_force_field_keeps_as_many_specks_as_the_games(self):
-        self.assertEqual(len(self.run_one(8, 6775)), 312)
-        self.assertEqual(len(self.run_one(11, 7415)), 156)
+    def test_a_force_field_gives_ten_specks_a_tick_up_close_and_fewer_further_off(self):
+        self.assertEqual(len(self.run_one(8, 6775)), 390)
+        self.assertEqual(len(self.run_one(11, 7415)), 390)
+        field = arsenal_effects.Fields.__new__(arsenal_effects.Fields)
+        field.boxes, field.colours = np.array([[[2.0, 0, 0], [0, 3.0, 0], [0, 0, 4.0], [100.0, 100, 100]]]), np.array([0x80802020], np.uint32)
+        for far, count in ((20, 10), (34, 6), (50, 0)):
+            e = engine()
+            e.eye = np.array([100.0 + far, 100, 100])
+            field.give(e, np.array([0]), field.boxes[:, 3], None)
+            rows = particles.Rows(e.new[53][0])
+            self.assertEqual(len(rows), count)
+            spots = (rows.position - (100, 100, 100.05)) / (2, 3, 4)
+            self.assertTrue((np.isclose(np.abs(spots), 1, atol=1e-3).sum(1) >= 2).all())          # on an edge of its box
 
     def test_every_level_runs(self):
         snow, lit, eye, forward = [], {}, np.array([200.0, 200.0, 100.0]), np.array([1.0, 0, 0])
