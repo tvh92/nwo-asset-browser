@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from nwo.games.ps2 import ambient, arsenal, attached, disc, kinds, later, level, movers
+from nwo.games.ps2 import ambient, arsenal, attached, disc, kinds, later, level, movers, patrols
 
 ISO = os.environ.get('RAC3_ISO', '')
 LEVELS = (*range(1, 15), *range(16, 25), *range(26, 37))
@@ -41,6 +41,32 @@ class RuleTests(unittest.TestCase):
         found = arsenal.hand(None, thing(3741))
         quarter = at(found, 14.5)[0, :3, :3]
         np.testing.assert_allclose(quarter @ quarter @ quarter @ quarter, np.eye(3), atol=1e-6)
+
+
+class GoerTests(unittest.TestCase):
+    """The walkers' mover, on no ground."""
+
+    def goer(self, **more):
+        room = SimpleNamespace(random=lambda o: np.random.default_rng(1))
+        return patrols.Goer(room, thing(1), **dict(dict(most=6, gain=16, turn=800, spin=1000, flies=True), **more))
+
+    def test_it_strides_the_way_it_faces_and_stops_near_its_goal(self):
+        goer = self.goer()
+        for _tick in range(20):
+            goer.strides((0.0, 20.0, 0.0))                  # which is to its left
+        self.assertAlmostEqual(goer.speed() * 60, 20 * 16 / 60, places=6)
+        self.assertAlmostEqual(goer.y, 0.0)
+        goer = self.goer()
+        for _tick in range(200):
+            goer.strides((5.0, 0.0, 0.0))
+        self.assertAlmostEqual(goer.x, 4.5, places=1)
+
+    def test_one_that_banks_leans_as_far_as_it_slides(self):
+        goer = self.goer(banks=True)
+        goer.vx, goer.yaw = 0.05, -np.pi / 2                # it turned faster than its speed can follow
+        goer.strides((0.05, -20.0, 0.0))
+        side = goer.vx
+        self.assertAlmostEqual(goer.row()[3], 0.3 * np.radians(70) * side / 0.1)
 
 
 class MoverTests(unittest.TestCase):
@@ -102,6 +128,26 @@ class DiscTests(unittest.TestCase):
                     ticks = np.append(np.arange(0, movement.seconds, 1 / 60), 0.0)
                     steps = np.linalg.norm(np.diff(movement.sample(ticks)[:, 3, :3], axis=0), axis=1)
                     self.assertLess(steps.max(), 0.4, f'level {n}, object {row}')
+
+    def test_those_on_a_path_take_as_long_as_in_the_running_game(self):
+        # there and back with both rests, in ticks: the least and the most of the running levels; where the rests differ, a few more
+        for n, row, least, most in ((1, 465, 640, 650), (2, 354, 740, 860), (4, 545, 825, 860), (10, 653, 695, 710)):
+            seconds = ambient.movements(self.levels[n])[0][row].seconds
+            self.assertTrue(least <= seconds * 60 <= most, f'level {n}, object {row}: {seconds * 60:.0f} ticks')
+
+    def test_those_that_stray_stay_about_their_place(self):
+        for n, number, reach, most in ((5, 7132, 10, 2.5), (8, 6505, 10, 2.0), (16, 5821, 8, 1.5), (2, 6619, 8, 6.0)):
+            lv = self.levels[n]
+            found, things = ambient.movements(lv)[0], later.Room(lv).objects
+            rows = [row for row in later.starts(lv).roams if things[row]['number'] == number]
+            self.assertTrue(rows)
+            for row in rows:
+                if not isinstance(found.get(row), ambient.Moves):
+                    continue
+                places = found[row].sample(np.arange(0, found[row].seconds, 1 / 60))[:, 3, :3]
+                self.assertLess(np.linalg.norm(places[:, :2] - things[row]['position'][:2], axis=1).max(), reach + 2, f'level {n}, object {row}')
+                pace = np.linalg.norm(np.diff(places[:, :2], axis=0), axis=1) * 60
+                self.assertLess(np.percentile(pace, 75), most * 1.1, f'level {n}, object {row}')
 
     def test_scenery_turns_where_the_game_turns_it(self):
         counts = {n: len(movers.made(self.levels[n])['ties']) for n in (5, 11, 21)}

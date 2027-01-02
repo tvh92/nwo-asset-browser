@@ -437,10 +437,10 @@ Up Your Arsenal's single-player levels (1 to 36) go by the same rules as [Going 
 
 - **`data/rac3.starts`** is its counterpart of `rac2.starts`. It also lists what the code of a level makes and leaves where it is (`makes`): cage doors, refractor parts, spinning blades, pieces of the Vid-Comics.
 - **`arsenal.py`** has the movements: ships on their paths, birds, the cars of level 23, platforms, pistons and lifts, Titanium Bolts and trophies, and what bobs or turns on the spot. Paths, heights and times are the level's own; swings and turns are fitted to the running objects.
-- **`patrols.py`** has the enemies and animals that go about while Ratchet is away, 12 classes: Tyhrranoids, Scoutbots, Soldier Bots, Amoeboids, fireflies and others. Their speeds, turns, rests and reach are measured, not read from the code. Those on a path keep to the one their settings name; the others stray at random, so their walks are like the game's but not the same.
+- **`patrols.py`** has the enemies and animals that go about while Ratchet is away, 12 classes: Tyhrranoids, Scoutbots, Soldier Bots, Amoeboids, fireflies and others. Their speeds, turns, rests and reach are read from the code. Those on a path go to and fro on the one their settings name, with a lap within a few percent of the running game's; the others stray at random about their place, and some keep to an area their settings name. The goals are drawn anew, so these walks follow the game's rules but not its steps. Given the goals that the running game drew, a tick of the mover ends within 0.0001 units of the game's wherever nothing is bumped into.
 - **`attached.py`** adds what an object's code puts on a point of its model, with its place and turn: the upper halves of Soldier Bots, Galactic Rangers and Megabots, and what the three-eyed and four-eyed Tyhrranoids hold. It hides with the zone of what it is on. The upper half keeps one sequence, where the game's changes with the legs.
 
-What differs from the game, or is left out: no enemy notices Ratchet; the Ninjabots of level 6, which vanish and run again and again, stand; Scoutbots on lifts the level's collision leaves out stay on their spot; the multiplayer levels show everything as placed. Scoutbots, Tyhrranoids and fireflies keep to no path in the running game, also where their settings name one, so they stray here too.
+What differs from the game, or is left out: no enemy notices Ratchet; the Ninjabots of level 6, which vanish and run again and again, stand; Scoutbots on lifts the level's collision leaves out stay on their spot; the multiplayer levels show everything as placed. The game lets its walkers run into walls and each other and slide along; here a place behind a wall is not chosen, and one that cannot go on turns home. Which objects go by themselves is measured.
 
 ### Up Your Arsenal's liquids
 
@@ -465,13 +465,13 @@ The rolling sea was compared with the vector program itself, run on what the gam
 | Jets | 7132 (Scoutbots), 6969 (green four-eyed Tyhrranoids), 6598 (Hover Bots) |
 | A band of light and two halos behind each engine | 6776, 7303, 7572, 7238; 7245 has bands only |
 | Flames, and drains that pull streaks in | 5705, 5589 and 7292, in the Vid-Comics |
-| Lights that rise from a jump pad; flashes around a satellite; specks in a force field; signal lights | 2489; 7080; 6775 in level 8 and 7415 in level 11; 7583 and 7588 in level 19 |
+| Lights that rise from a jump pad; flashes around a satellite; specks in a force field; signal lights | 2489; 7080; 6775 and 7415, where they are on; 7583 in level 19 |
 | Snow | 1400, level 19, by Going Commando's rule |
-| Point lights | 5700 and the three highest leaping 5705, in levels 31 and 36 |
+| Point lights | 5700 and the leaping 5705, in levels 31 and 36 |
 
-The particles were followed through their lives in the running levels, and the rules were fitted to them: the number alive, sizes, colours and places have the same spread, and each uses the game's picture. Widths, lengths and colours of the ships' trails were read from the code of level 1, their places from the running ships. The point lights are fitted: on average they are within 0.07 of the game's in place, radius and colour. Random numbers are drawn anew, so single sparks differ.
+The rules are read from the functions that make and move the particles, and were compared with particles followed through their lives in the running levels: the number alive, sizes, colours and places have the same spread, and each uses the game's picture. Widths, lengths and colours of the ships' trails were read from the code of level 1, their places from the running ships. The point lights and the leaps they follow are read from the code too: a skull's place equals the game's to 0.0001. The game has eight lights in all and gives them to skulls in the picture; here each skull has its own. Random numbers are drawn anew, so single sparks differ.
 
-Left out: what bursts only now and then (the Mecha-Tyhrranoids, the splashes of level 10's class 5988, the blobs of class 5587, the ship platform of level 6) and the second light below each 7588. Force fields of other levels were not seen giving anything off. The survey looked at one object of each class for a third of a second, so a class that seldom gives something off can be missing.
+Left out: what bursts only now and then (the Mecha-Tyhrranoids, the splashes of level 10's class 5988, the blobs of class 5587, the ship platform of level 6) and the sparks between the two ends of 7583. The lights at the ends of 7588 are over in the tick that makes them and never show in the game either. Two force fields of level 9 are switched off as the level starts, which is measured. The survey looked at one object of each class for a third of a second, so a class that seldom gives something off can be missing.
 
 ### Scenery that turns
 

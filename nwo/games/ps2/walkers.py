@@ -38,8 +38,13 @@ def keys(room, number, slot):
     return _sequences(room, number).get(slot, (60.0, 0))[1]
 
 
+def plays_out(room, number, slot):
+    """The ticks to its last key frame, where Up Your Arsenal takes it as over."""
+    return _sequences(room, number).get(slot, (60.0, 0, 60.0))[2]
+
+
 def _sequences(room, number):
-    """{slot: (ticks, key frames)} of a class."""
+    """{slot: (ticks, key frames, the ticks to the last of them)} of a class."""
     if ('sequences', number) not in room.kept:
         lengths = room.kept['sequences', number] = {}
         start = next((start for n, start, *_more in room.level.classes('moby') if n == number), 0)
@@ -49,7 +54,7 @@ def _sequences(room, number):
             skeleton = moby.skeleton(blob, game)
             for own, at in anim.sequence_offsets(blob):
                 read = anim.read(blob, at, len(skeleton['joints']), game, skeleton['inherits'])
-                lengths[own] = max(read.ticks, 1.0), len(read.steps)
+                lengths[own] = max(read.ticks, 1.0), len(read.steps), float(sum(read.steps[:-1]))
     return room.kept['sequences', number]
 
 
